@@ -31,6 +31,10 @@ Scenarios
            scripts/dress_rehearsal_v4_seat.py)
   v5_flip  protocol v5 across its activation block (not part of "all"; see
            scripts/dress_rehearsal_v5.py, and scripts/rehearsal_v5.py)
+  inference_mech1  a second incentive mechanism: the owner's trim and count
+           calls, both mechanisms' weights, mechanism 1 burned (not part of
+           "all"; runs on a subtensor v493 chain; see
+           scripts/dress_rehearsal_inference.py)
 
 No API spend is possible: model replies are stubbed deterministically and
 priced through the real pinned table.
@@ -50,6 +54,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 CHAIN_NAME = "fugal_rehearsal_chain"
 CHAIN_IMAGE = "ghcr.io/raofoundation/subtensor-localnet:v432"
 CHAIN_DIGEST = "sha256:2354832a7c45ceb35703d64bd6f9477439f9a966e34a1d460965b8faf19439e2"
+# Scenario inference_mech1 needs the chain finney runs (spec 493 on
+# 2026-11-22): the rule that MaxAllowedUids x mechanisms <= 256, and the
+# owner's trim and count calls as they are there. The other scenarios stay on
+# the image they were written and are run nightly against; --chain-image moves
+# any of them.
+CHAIN_IMAGE_MECH1 = ("ghcr.io/raofoundation/subtensor-localnet:v493"
+                     "@sha256:fc8f97b6e4c68228fc8b1ffc2b6c9607146619d6aa4295ade9671fd15e0e6b24")
 ENDPOINT = "ws://127.0.0.1:9944"
 RESULTS = os.path.join(os.path.dirname(__file__), "..", "results", "rehearsal")
 
@@ -172,17 +183,17 @@ def chain_running() -> bool:
     return CHAIN_NAME in out.stdout
 
 
-def start_chain(extra_ports: tuple[int, ...] = ()) -> None:
+def start_chain(extra_ports: tuple[int, ...] = (), image: str | None = None) -> None:
     if chain_running():
         print("  Chain already running, reusing", flush=True)
         return
     subprocess.run(["docker", "rm", "-f", CHAIN_NAME],
                    capture_output=True, text=True)
-    print(f"  Starting pinned chain ({CHAIN_IMAGE})...", flush=True)
+    image = image or f"{CHAIN_IMAGE}@{CHAIN_DIGEST}"
+    print(f"  Starting pinned chain ({image.split('@')[0]})...", flush=True)
     ports = [arg for p in (9944, 9945, *extra_ports) for arg in ("-p", f"{p}:{p}")]
     proc = subprocess.run([
-        "docker", "run", "-d", "--name", CHAIN_NAME, *ports,
-        f"{CHAIN_IMAGE}@{CHAIN_DIGEST}",
+        "docker", "run", "-d", "--name", CHAIN_NAME, *ports, image,
     ], capture_output=True, text=True)
     if proc.returncode != 0:
         raise RuntimeError(f"could not start chain: {proc.stderr.strip()}")
@@ -515,7 +526,9 @@ def setup_subnet(subtensor, coldkeys: list[str]) -> tuple[int, dict]:
 
     wallets = {}
     for name in coldkeys:
-        w = bt.Wallet(name=name, hotkey="default")
+        # FUGAL_WALLET_PATH, which both neurons read for --wallet-path, keeps
+        # a rehearsal's throwaway wallets out of ~/.bittensor when it is set.
+        w = bt.Wallet(name=name, hotkey="default", path=os.getenv("FUGAL_WALLET_PATH") or None)
         if not w.coldkey_file.exists_on_device():
             # suppress=True keeps mnemonics out of the log and, with
             # use_password=False, keeps creation non-interactive — a prompt
@@ -680,6 +693,8 @@ def run_scenarios(args, report: Report) -> int:
         "v4_seat_menu": lambda p: _scenario_v4_seat_menu(report, subtensor, netuid, wallets, p,
                                                          args),
         "v5_flip": lambda p: _scenario_v5_flip(report, subtensor, netuid, wallets, p, args),
+        "inference_mech1": lambda p: _scenario_inference_mech1(report, subtensor, netuid, wallets,
+                                                               pool_path, p, args),
     }
 
     try:
@@ -720,6 +735,13 @@ def _scenario_v5_flip(report, subtensor, netuid, wallets, procs, args):
 
     dress_rehearsal_v5.scenario_v5_flip(sys.modules[__name__], report, subtensor, netuid,
                                         wallets, procs, args)
+
+
+def _scenario_inference_mech1(report, subtensor, netuid, wallets, pool_path, procs, args):
+    from scripts import dress_rehearsal_inference
+
+    dress_rehearsal_inference.scenario_inference_mech1(
+        sys.modules[__name__], report, subtensor, netuid, wallets, pool_path, procs, args)
 
 
 def _stop(procs) -> None:
@@ -1903,7 +1925,7 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scenario", default="all",
                     choices=["a", "b", "c", "d", "e", "v2_flip", "v3_flip", "v4_flip",
-                             "v4_seat_menu", "v5_flip", "all"])
+                             "v4_seat_menu", "v5_flip", "inference_mech1", "all"])
     ap.add_argument("--keep-chain", action="store_true",
                     help="Leave the chain container running afterwards")
     ap.add_argument("--epochs", type=int, default=12,
@@ -1915,6 +1937,11 @@ def main() -> int:
     ap.add_argument("--v4-epoch-seconds", type=int, default=None,
                     help=f"Epoch length for scenario v4_flip (default {V4_FLIP_EPOCH_SECONDS}) "
                          f"or v4_seat_menu (default {V4_SEAT_EPOCH_SECONDS})")
+    ap.add_argument("--inference-epochs", type=int, default=3,
+                    help="Most epochs scenario inference_mech1 runs with the weights landing, "
+                         "waiting for the router to pay a miner (default 3)")
+    ap.add_argument("--chain-image", default=None,
+                    help="Local chain image (name[@digest]) instead of the scenario's pinned one")
     args = ap.parse_args()
     if args.v4_epoch_seconds is None:
         args.v4_epoch_seconds = (V4_SEAT_EPOCH_SECONDS if args.scenario == "v4_seat_menu"
@@ -1932,7 +1959,9 @@ def main() -> int:
         from scripts.dress_rehearsal_v4 import ARCHIVE_PORT
         # v5_flip reuses v4_flip's world: its archive node and epoch length.
         v4 = args.scenario in ("v4_flip", "v4_seat_menu", "v5_flip")
-        start_chain((ARCHIVE_PORT,) if v4 else ())
+        start_chain((ARCHIVE_PORT,) if v4 else (),
+                    image=args.chain_image or (CHAIN_IMAGE_MECH1 if args.scenario
+                                               == "inference_mech1" else None))
         subtensor0 = wait_for_chain()
         from scripts.setup_local_testnet import calibrate_epoch_interval
         global EPOCH_INTERVAL_S

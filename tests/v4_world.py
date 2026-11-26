@@ -66,6 +66,7 @@ class Chain:
         self.block = 0
         self.commits: dict[str, list[tuple[int, str]]] = {}
         self.weights: list[tuple[int, str, list, list]] = []
+        self.mechanism_count_reads = 0
         self.fail_metagraph_at: dict[str, int] = {}
         # Pinned reads of a block the chain has not produced yet, as (thread,
         # block asked, chain block). A real node answers them with nothing,
@@ -206,6 +207,12 @@ class Subtensor:
 
     def get_subnet_owner_hotkey(self, netuid, block=None):
         return OWNER[0]
+
+    def get_mechanism_count(self, netuid=None):
+        # One mechanism, as finney's subnet runs today: the validator's
+        # mechanism-1 step reads this and does nothing (fugal_subnet/inference).
+        self.chain.mechanism_count_reads += 1
+        return 1
 
     def close(self):
         pass

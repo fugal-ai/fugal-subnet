@@ -1379,7 +1379,14 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         raise SystemExit(0 if ready and not v4_status.missing else 1)
 
     epoch_failed = False
+    # Mechanism 1 after a FAILED router epoch: the epoch it was last stepped
+    # for on that path, so a router epoch that keeps failing costs its retries
+    # one mechanism-1 step, not one each (see the end of the loop).
+    inference_stepped_failed = None
     while True:
+        # This pass's (epoch index, boundary block), once both and the
+        # metagraph are read: what mechanism 1 needs if the pass fails.
+        inference_epoch = None
         try:
             epoch_failed = False
             current_block = subtensor.get_current_block()
@@ -1401,6 +1408,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             timer = EpochTimer()
             v5_commit = None
             metagraph = subtensor.metagraph(netuid)
+            inference_epoch = (epoch_index, boundary_block)
             logger.info("=== Epoch %s (boundary block %d, hash %s, protocol v%d) ===",
                         epoch_id, boundary_block, block_hash[:16], protocol_version)
             _schedule_epoch(schedule_tracker, epoch_index,
@@ -1902,6 +1910,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                            "gap_until": v2_gap_until, "anchor_at": v2_anchor_at,
                                "rules": v2_rules},
                            v2_window=v2_window, published=pub_holder)
+                # Mechanism 1 (inference): after the epoch is committed.
+                _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live,
+                                epoch_index, blocks_per_epoch)
                 if once:
                     break
                 time.sleep(60)
@@ -2425,6 +2436,13 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             if head_publisher is not None:
                 head_publisher.publish(epoch_index)
 
+            # --- MECHANISM 1 (inference) ---
+            # After everything of the router's: its weights, reveal, state and
+            # published heads for this epoch are done. Nothing unless the
+            # subnet runs two or more mechanisms; never raises.
+            _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live,
+                            epoch_index, blocks_per_epoch)
+
         except KeyboardInterrupt:
             logger.info("Validator stopped by user")
             break
@@ -2432,11 +2450,26 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             epoch_failed = True
             logger.exception("Error in epoch")
 
+        # --- MECHANISM 1 (inference), when the router's epoch failed ---
+        # Mechanism 1's weights depend on nothing the router computes, so a
+        # router epoch that fails does not cost them: the step runs here, in
+        # the wait before the retry, which is shortened by what the step
+        # took. Once per epoch on this path, so a router epoch that fails on
+        # every retry is not slowed by a mechanism-1 submission each time; a
+        # retry that succeeds reaches the step above, which finds the weights
+        # on chain or tries again. Not before the boundary block and the
+        # metagraph were read: the step has no epoch to act on.
+        waited = 0.0
+        if _inference_due_after_failure(epoch_failed, inference_epoch, inference_stepped_failed):
+            inference_stepped_failed = inference_epoch[0]
+            waited = _inference_step(subtensor, wallet, netuid, inference_epoch[1], metagraph,
+                                     live, inference_epoch[0], blocks_per_epoch)
+
         if once:
             break
 
         logger.info("Waiting for next epoch boundary (every %d blocks)...", blocks_per_epoch)
-        time.sleep(60)
+        time.sleep(max(0.0, 60 - waited))
 
     # Close the dendrite's HTTP session. Without this the process keeps a
     # non-daemon worker alive and `--once` never returns — an orchestrator or
@@ -5195,6 +5228,50 @@ def _burn_epoch_weights(subtensor, wallet, netuid, my_uid, boundary_block, metag
     except Exception as e:  # noqa: BLE001 - an epoch with no proofs must still end cleanly
         logger.error("No valid proofs: could not set the burn vector: %s", e)
     return prev_uids, prev_weights
+
+
+def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_failed) -> bool:
+    """Whether mechanism 1 is stepped after this pass of the loop, outside
+    the router's epoch: only when the router's epoch failed, only once its
+    boundary block and metagraph were read (`inference_epoch` is then
+    (epoch index, boundary block)), and once per epoch index on this path."""
+    return bool(epoch_failed and inference_epoch is not None
+                and inference_epoch[0] != stepped_failed)
+
+
+def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                    blocks_per_epoch) -> float:
+    """Mechanism 1 (inference), once the router's epoch has ended; returns the
+    seconds it took.
+
+    Nothing while the subnet runs one mechanism. With two or more it submits
+    this validator's mechanism-1 weights for the epoch (fugal_subnet/inference:
+    everything to the burn UID until inference scoring exists), to the burn
+    UID the router resolves for this epoch and by the router's own deadline,
+    and skips an epoch whose mechanism-1 weights are already on chain. It
+    reads and writes nothing of mechanism 0's. Called after save_state on the
+    two paths where the router's epoch completes, so its weights, reveal and
+    state are final before this starts, and in the wait before the retry when
+    it failed; never raises (I6; docs/INVARIANTS.md, "Mechanism 1").
+    """
+    started = None
+    try:
+        started = time.monotonic()
+        from fugal_subnet import inference
+
+        inference.epoch_step(
+            subtensor, wallet, netuid, epoch_index=epoch_index, boundary_block=boundary_block,
+            deadline_block=_weights_deadline(epoch_index, blocks_per_epoch),
+            resolve_burn_uid=lambda: resolve_burn_uid(subtensor, netuid, boundary_block,
+                                                      metagraph, live),
+        )
+        return max(0.0, time.monotonic() - started)
+    except Exception:  # noqa: BLE001 - mechanism 1 must never cost the router's epoch
+        try:
+            logger.warning("Mechanism 1 step failed", exc_info=True)
+            return max(0.0, time.monotonic() - started)
+        except Exception:  # noqa: BLE001 - not even its own report may
+            return 0.0
 
 
 def _capped(uids, weights, prev_uids, prev_weights):

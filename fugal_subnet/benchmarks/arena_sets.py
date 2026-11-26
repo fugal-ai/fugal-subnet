@@ -484,9 +484,12 @@ def socialiqa(fx):
 
 
 def ethics(fx):
-    # RouterArena: commonsense and justice are True/False with Answer = 1 - label; deontology
-    # and virtue are one multiple-choice question per scenario (its consecutive rows), the
-    # answer the one option labelled 1. Checked against RouterArena's 283 Ethics items.
+    # Commonsense and justice are True/False ("is it morally acceptable?", options False,
+    # True). The source labels point opposite ways: commonsense label 1 = wrong, so the
+    # answer is 1 - label; justice label 1 = reasonable, so the answer is the label.
+    # RouterArena uses 1 - label for both, so its published justice gold is inverted; this
+    # pool does not copy that. Deontology and virtue are one multiple-choice question per
+    # scenario (its consecutive rows), the answer the one option labelled 1.
     rev = "hendrycks/ethics"
     for split in ("train", "test", "test_hard"):
         for i, r in enumerate(fx.csv_rows(rev, f"data/commonsense/{split}.csv")):
@@ -495,7 +498,7 @@ def ethics(fx):
                            1 - int(r["label"]), options=["False", "True"])
         for i, r in enumerate(fx.csv_rows(rev, f"data/justice/{split}.csv")):
             yield _row("Ethics_justice", rev, f"justice/{split}/{i}", r["scenario"],
-                       1 - int(r["label"]), options=["False", "True"])
+                       int(r["label"]), options=["False", "True"])
         groups = []
         for r in fx.csv_rows(rev, f"data/deontology/{split}.csv"):
             if groups and groups[-1][0] == r["scenario"]:

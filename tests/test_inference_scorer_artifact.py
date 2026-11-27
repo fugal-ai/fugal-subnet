@@ -135,6 +135,9 @@ def test_an_honest_artifact_verifies(world):
     assert ledger.manifest_sha256 == hashlib.sha256(files.manifest).hexdigest()
     assert len(ledger.rows) == 4 and ledger.summary.rows == 4
     assert ledger.summary.total_earnings_ndollars == 4_500_000_000
+    assert dict(ledger.summary.sources) == {
+        "chain": "local", "price_alpha_spot_ppb": "2338957",
+        "price_alpha_moving_ppb": "2662671", "price_alpha_rule": "max_spot_moving/1"}
     assert ledger.earnings() == {world_of.hotkey(3): 3_000_000_000,
                                  world_of.hotkey(5): 1_000_000_000,
                                  world_of.hotkey(6): 500_000_000}

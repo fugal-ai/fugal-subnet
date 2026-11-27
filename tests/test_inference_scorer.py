@@ -203,7 +203,7 @@ def test_an_honest_ledger_scores_to_the_contracts_vector(world):
     uids, vector, report = score_files(world, files)
     want = expected_honest(world)
     assert dict(zip(uids, vector)) == {0: TOTAL - sum(want.values()), **want}
-    assert report["denominator_ndollars"] == report["pool_ndollars"] == 10_544_878_365
+    assert report["denominator_ndollars"] == report["pool_ndollars"] == 12_004_300_131
     assert report["total_earnings_ndollars"] == 4_500_000_000
     assert (report["hotkeys_earning"], report["uids_paid"]) == (3, 3)
     assert report["unregistered_ndollars"] == 0
@@ -278,8 +278,15 @@ def test_a_perturbed_rows_file_is_refused_even_when_it_is_signed_again(world, wh
 def test_the_pool_must_be_the_validators_own(world):
     files = world_of.publish(world, world_of.honest_rows(world))
     chain = world_of.Chain(world)
-    chain.price_rao += 1
+    chain.storage["SubnetMovingPrice"]["bits"] += 5          # the moving price, one unit up
     with pytest.raises(pool.PoolMismatch, match="alpha_price_tao_ppb"):
+        score_files(world, files, reads_for(world, chain))
+    # a spot price below the moving one does not change the pool, and is still
+    # part of what the ledger states and the validator checks
+    chain = world_of.Chain(world)
+    chain.price_rao += 1
+    assert chain.inputs().alpha_price_tao_ppb == world_of.Chain(world).inputs().alpha_price_tao_ppb
+    with pytest.raises(pool.PoolMismatch, match="sources.price_alpha_spot_ppb"):
         score_files(world, files, reads_for(world, chain))
 
 
@@ -414,7 +421,7 @@ def test_a_refused_artifact_burns_at_once_not_at_the_cutoff(world):
 
 @pytest.mark.parametrize("read", ["block_hash", "SubnetEmissionWeights", "MechanismCountCurrent",
                                   "MechanismEmissionSplit", "SubnetAlphaOutEmission", "price",
-                                  "TaoUsdPrice", "metagraph"])
+                                  "SubnetMovingPrice", "TaoUsdPrice", "metagraph"])
 def test_a_chain_read_that_fails_is_pending_then_burn_and_never_a_payment(world, read):
     chain = world_of.Chain(world)
     files = world_of.publish(world, world_of.honest_rows(world), chain=chain)

@@ -187,6 +187,14 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: uv run python -m fugal_subnet.attacks.run_miner_attacks
 
+      # Mechanism 1's ledger scorer (built, off): hostile ledgers, a hostile
+      # store, a field that moves. Offline, on a constructed chain and a test
+      # signing key; it lives inside the package because nothing outside it
+      # may import mechanism 1.
+      - name: Run mechanism-1 ledger attack suite
+        if: needs.changes.outputs.code == 'true'
+        run: uv run python -m fugal_subnet.inference.attacks
+
       # I8/I3. Every case here verified against production code before the
       # attestation was bound to what it claims to prove. The attacker is
       # modelled as owning real Intel TDX hardware, so DCAP genuinely passes

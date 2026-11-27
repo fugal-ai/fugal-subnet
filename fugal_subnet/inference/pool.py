@@ -11,40 +11,51 @@ pool figures must be what the formulas give (`check`). All integers:
     pool_ndollars  = pool_alpha_rao * alpha_price_tao_ppb * tao_usd_micro
                      // 10**15
 
-Where each input comes from (subtensor runtime v493, pallet `SubtensorModule`
-unless said otherwise; every read is pinned to the block):
+The rules a ledger's writer and its readers share. Storage names are the
+chain's pallet `SubtensorModule`; every read is at the summary's pinned block.
 
-`emission_alpha_rao`
-    `SubnetAlphaOutEmission[netuid]`, the alpha the chain creates for the
-    subnet's participants in one block (rao), times the blocks in one of this
-    subnet's epochs (`slicer.blocks_per_epoch`). The chain adds the miners'
-    slot of that amount to `PendingServerEmission[netuid]` every block and
-    pays the sum out when the subnet's tempo comes round.
+1. `tao_usd_micro` is the chain's TAO/USD price as the runtime accepts it at
+   the pinned block (`TaoUsdPrice`: `accepted` raised by 66 parts per million
+   of itself, rounded up, for each block since `fed_at`, never above `feed`;
+   the chain's unit is 10**-9 dollars per TAO), divided by 1000 and rounded
+   down. A feed more than 300 blocks old at the pinned block is not a price:
+   there is no pool and nothing is paid.
+2. `emission_alpha_rao` is `SubnetAlphaOutEmission[netuid]` at the pinned
+   block (alpha created for the subnet's participants in one block, in rao)
+   times the number of blocks in one epoch.
+3. `mech_split_u16` is `MechanismEmissionSplit[netuid][mechid]` when a split
+   with one entry per mechanism is set, and `65535 // MechanismCountCurrent`
+   when none is.
+4. The ledger of epoch E is the one scored in the validator's epoch E + 1.
+5. last block of the ledger's epoch <= pinned block <= published_at_block
+   <= the chain's current block when the ledger is read.
+
+The other two inputs:
 
 `miner_share_ppb`
     Slot 4 (miner) of `SubnetEmissionWeights[netuid]`, the owner-set vector
     `[burn, recycle, owner, validator, miner]` in parts of 2**64 - 1, as
     parts per billion, rounded down.
 
-`mech_split_u16`
-    `MechanismEmissionSplit[netuid][mechid]`, in parts of 65535, when the
-    subnet has set a split of the right length. With no split the chain
-    divides the miner budget evenly (`budget // count`), which no u16 states
-    exactly: this module then uses `65535 // MechanismCountCurrent[netuid]`,
-    a rounding-down of at most one part in 65535. A subnet that wants the
-    pool exact sets its split.
-
 `alpha_price_tao_ppb`
-    The pool's spot price of alpha in TAO, times 10**9, rounded down: the
-    runtime call `SwapRuntimeApi.current_alpha_price(netuid)`.
+    Rule `max_spot_moving/1`: the larger of the pool's spot price (the
+    runtime call `SwapRuntimeApi.current_alpha_price(netuid)`: TAO per alpha
+    times 10**9, rounded down by the chain) and the chain's moving price
+    (`SubnetMovingPrice[netuid]`, a 32-bit binary fraction, brought to the
+    same unit rounded up). A smaller pool pays miners a larger share, so the
+    price worth moving is a lower one, and the spot price of one block can be
+    moved by a trade in that block; the moving price cannot. The summary's
+    `sources` map records both parts and the rule as strings
+    (`price_alpha_spot_ppb`, `price_alpha_moving_ppb`, `price_alpha_rule`),
+    and a validator requires all three, and the chosen value, to be its own.
 
-`tao_usd_micro`
-    The chain's TAO/USD price, `TaoUsdPrice` (`accepted`, `feed`, `fed_at`),
-    as the runtime accepts it at the pinned block: `accepted` raised by 66
-    parts per million of itself, rounded up, for each block since `fed_at`,
-    never above `feed`. The chain's unit is 10**-9 dollars per TAO; the pool
-    takes microdollars, rounded down. A feed older than 300 blocks is not a
-    price (the runtime refuses it too) and there is no pool.
+What the pool is and is not. The chain adds the miners' slot of each block's
+alpha to `PendingServerEmission[netuid]` and pays the sum out when the
+subnet's tempo comes round, each mechanism taking its split. The pool is that
+slot for one epoch's worth of blocks at the pinned block's values: a rate,
+not a receipt. With no split the chain divides evenly (`budget // count`),
+which no u16 states exactly; rule 3 is below it by at most one part in 65535,
+and a subnet that wants the pool exact sets its split.
 
 The formulas and the checks are pure. `read_inputs` is the only function that
 reads the chain.
@@ -71,6 +82,14 @@ TAO_USD_MAX_STEP_PPB = 66_000
 # The chain's price is in 10**-9 dollars per TAO.
 TAO_USD_UNITS_PER_MICRO = 1000
 
+# The alpha price: the rule's name, the summary's `sources` keys that record
+# its two parts, and the moving price's fixed point (a signed 96.32 number).
+PRICE_RULE = "max_spot_moving/1"
+SOURCE_SPOT = "price_alpha_spot_ppb"
+SOURCE_MOVING = "price_alpha_moving_ppb"
+SOURCE_RULE = "price_alpha_rule"
+MOVING_PRICE_FRACTION_BITS = 32
+
 INPUT_FIELDS = ("emission_alpha_rao", "miner_share_ppb", "mech_split_u16", "alpha_price_tao_ppb",
                 "tao_usd_micro")
 
@@ -86,21 +105,49 @@ class PoolMismatch(ValueError):
 
 
 @dataclass(frozen=True)
-class PoolInputs:
-    """The five inputs, in the units of the ledger's summary."""
+class AlphaPrice:
+    """The two prices of alpha in TAO, times 10**9, the rule chooses from."""
 
-    emission_alpha_rao: int   # alpha created for the subnet over one epoch, rao
-    miner_share_ppb: int      # the miners' share of it, parts per billion
-    mech_split_u16: int       # this mechanism's share of the miners', of 65535
-    alpha_price_tao_ppb: int  # TAO per alpha, times 10**9
-    tao_usd_micro: int        # microdollars per TAO
+    spot_ppb: int             # the pool's spot price, as the chain rounds it (down)
+    moving_ppb: int           # the chain's moving price, rounded up
 
     def __post_init__(self):
         for name, value in asdict(self).items():
             if type(value) is not int or value < 0:
                 raise ValueError(f"{name} is {value!r}, not a non-negative integer")
+
+    @property
+    def chosen(self) -> int:
+        """Rule `max_spot_moving/1`."""
+        return max(self.spot_ppb, self.moving_ppb)
+
+    def sources(self) -> dict[str, str]:
+        """What the summary's `sources` map says of the price."""
+        return {SOURCE_SPOT: str(self.spot_ppb), SOURCE_MOVING: str(self.moving_ppb),
+                SOURCE_RULE: PRICE_RULE}
+
+
+@dataclass(frozen=True)
+class PoolInputs:
+    """The five inputs, in the units of the ledger's summary, and (from a
+    chain read) the two prices `alpha_price_tao_ppb` was chosen from."""
+
+    emission_alpha_rao: int   # alpha created for the subnet over one epoch, rao
+    miner_share_ppb: int      # the miners' share of it, parts per billion
+    mech_split_u16: int       # this mechanism's share of the miners', of 65535
+    alpha_price_tao_ppb: int  # TAO per alpha, times 10**9: AlphaPrice.chosen
+    tao_usd_micro: int        # microdollars per TAO
+    price: AlphaPrice | None = None
+
+    def __post_init__(self):
+        for name in INPUT_FIELDS:
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} is {value!r}, not a non-negative integer")
         if self.miner_share_ppb > PPB or self.mech_split_u16 > U16_MAX:
             raise ValueError("a share above one")
+        if self.price is not None and self.price.chosen != self.alpha_price_tao_ppb:
+            raise ValueError("the alpha price is not the rule's choice of its two parts")
 
 
 def pool_alpha_rao(inputs: PoolInputs) -> int:
@@ -150,6 +197,17 @@ def mech_split_u16(split, count: int, mechid: int) -> int:
     return U16_MAX // count
 
 
+def moving_price_ppb(value) -> int:
+    """A `SubnetMovingPrice` value (the chain's signed 96.32 fixed point,
+    read as its raw bits) as TAO per alpha times 10**9, rounded UP: the
+    rule takes a maximum, so the moving price never rounds below itself."""
+    value = getattr(value, "value", value)
+    bits = value.get("bits") if isinstance(value, dict) else value
+    if type(bits) is not int or bits < 0:
+        raise ValueError(f"the chain's moving price read as {value!r}, not fixed-point bits")
+    return -(-bits * PPB // 2**MOVING_PRICE_FRACTION_BITS)
+
+
 def tao_usd_at(state, block: int) -> int:
     """The runtime's accepted TAO/USD price at `block`, in its own unit
     (10**-9 dollars per TAO), from a `TaoUsdPrice` value."""
@@ -196,26 +254,35 @@ def read_inputs(subtensor, netuid: int, block: int, *, mechid: int,
     count = _integer(storage("MechanismCountCurrent", [netuid]) or 1, "mechanism count")
     split = storage("MechanismEmissionSplit", [netuid])
     per_block = _integer(storage("SubnetAlphaOutEmission", [netuid]), "alpha emission per block")
-    price = chain_reads.pinned(subtensor, block,
-                               lambda s: s.get_subnet_price(netuid=netuid, block=block),
-                               what="Mechanism 1 pool input alpha price")
+    spot = chain_reads.pinned(subtensor, block,
+                              lambda s: s.get_subnet_price(netuid=netuid, block=block),
+                              what="Mechanism 1 pool input alpha price")
+    price = AlphaPrice(spot_ppb=_integer(getattr(spot, "rao", spot), "alpha price"),
+                       moving_ppb=moving_price_ppb(storage("SubnetMovingPrice", [netuid])))
     tao_usd = tao_usd_at(storage("TaoUsdPrice", []), block)
     return PoolInputs(
         emission_alpha_rao=per_block * int(blocks_per_epoch),
         miner_share_ppb=miner_share_ppb(weights),
         mech_split_u16=mech_split_u16(None if split is None else list(split), count, mechid),
-        alpha_price_tao_ppb=_integer(getattr(price, "rao", price), "alpha price"),
+        alpha_price_tao_ppb=price.chosen,
         tao_usd_micro=tao_usd // TAO_USD_UNITS_PER_MICRO,
+        price=price,
     )
 
 
 def check(summary, own: PoolInputs) -> None:
-    """The summary's five inputs are this validator's, and its two pool
-    figures are the formulas'. Raises PoolMismatch naming every difference."""
+    """The summary's five inputs are this validator's, its two pool figures
+    are the formulas', and its `sources` state the two prices and the rule
+    this validator used. Raises PoolMismatch naming every difference."""
+    if own.price is None:
+        raise ValueError("the validator's own inputs carry no spot and moving price")
     expected = {name: getattr(own, name) for name in INPUT_FIELDS}
     expected["pool_alpha_rao"] = pool_alpha_rao(own)
     expected["pool_ndollars"] = pool_ndollars(own)
     wrong = [f"{name}: the ledger says {getattr(summary, name)}, the chain gives {value}"
              for name, value in expected.items() if getattr(summary, name) != value]
+    stated = dict(summary.sources)
+    wrong += [f"sources.{key}: the ledger says {stated.get(key)!r}, the chain gives {value!r}"
+              for key, value in own.price.sources().items() if stated.get(key) != value]
     if wrong:
         raise PoolMismatch("; ".join(wrong))

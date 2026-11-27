@@ -7081,8 +7081,16 @@ pool_ndollars  = pool_alpha_rao * alpha_price_tao_ppb * tao_usd_micro // 10**15
 | `emission_alpha_rao` | `SubnetAlphaOutEmission[netuid]` (alpha created for the subnet's participants per block, rao) × the blocks in one epoch (`slicer.blocks_per_epoch`) |
 | `miner_share_ppb` | slot 4 (miner) of `SubnetEmissionWeights[netuid]`, in parts of 2^64 − 1, as parts per billion, rounded down |
 | `mech_split_u16` | `MechanismEmissionSplit[netuid][1]` when a split of the right length is set; otherwise `65535 // MechanismCountCurrent[netuid]` |
-| `alpha_price_tao_ppb` | the runtime call `SwapRuntimeApi.current_alpha_price(netuid)`: the pool's spot price, TAO per alpha × 10^9, rounded down |
+| `alpha_price_tao_ppb` | rule `max_spot_moving/1`: the larger of the pool's spot price (the runtime call `SwapRuntimeApi.current_alpha_price(netuid)`, TAO per alpha × 10^9, rounded down by the chain) and the moving price (`SubnetMovingPrice[netuid]`, a 32-bit binary fraction, brought to the same unit rounded up) |
 | `tao_usd_micro` | `TaoUsdPrice` as the runtime accepts it at that block (`accepted` raised 66 parts per million a block since `fed_at`, never above `feed`), in 10^-9 dollars, as microdollars rounded down; a feed more than 300 blocks old is no price and there is no pool |
+
+A smaller pool pays miners a larger share, so the price worth moving is a
+lower one, and the spot price of one block can be moved by a trade in that
+block; the moving price cannot. The summary's `sources` map records both
+prices and the rule's name as strings (`price_alpha_spot_ppb`,
+`price_alpha_moving_ppb`, `price_alpha_rule`), and the validator requires
+all three, and the chosen value, to be its own. The five rules a ledger's
+writer and its readers share are listed at the top of `inference/pool.py`.
 
 The ledger's blocks are held to its epoch: the pinned block is the epoch's
 last block or later, the ledger was published at or after it and not after
@@ -7099,9 +7107,9 @@ Known limits, stated so they are not rediscovered:
 - With no split set the chain gives each mechanism `budget // count`, which
   no u16 states exactly; `65535 // count` is below it by at most one part in
   65535. A subnet that wants the pool exact sets its split.
-- The alpha price is the spot price at one block. A trade in that block moves
-  it. A slower price (the chain keeps moving averages) would resist that; the
-  contract names one price, and the spot price is the one whose unit it is.
+- The alpha price can be pushed UP for one block by a trade (the spot side
+  of the maximum): the pool is then larger and more burns for that epoch.
+  Nobody is paid more by it.
 - A pool of zero (no emission, no price) makes the denominator the total
   earned: the whole vector goes to the earners.
 
@@ -7110,6 +7118,9 @@ Checks: `tests/test_inference_scorer_pool.py`
 `test_every_input_is_read_at_the_pinned_block`,
 `test_one_unit_off_in_any_figure_is_a_mismatch`,
 `test_the_tao_usd_price_is_the_runtimes_accepted_price_at_the_block`,
+`test_the_moving_price_is_brought_to_the_spot_prices_unit_rounding_up`,
+`test_a_spot_price_pushed_down_in_the_pinned_block_does_not_shrink_the_pool`,
+`test_the_summary_states_both_prices_and_the_rule_and_each_is_checked`,
 `test_the_even_split_understates_the_chains_by_at_most_one_part_in_65535`,
 `test_a_discarded_block_is_read_from_the_archive`,
 `test_an_emission_vector_that_reads_empty_is_not_taken_for_zero`) and
@@ -7250,8 +7261,8 @@ moves: a forged or altered manifest, another epoch's artifact or rows, a
 wrong netuid or mechanism, money that is a float, a bool, a string, negative
 or enormous, duplicate rows and duplicate fields, rows out of order or in
 another byte form, unknown fields, oversize files and rows, a total that is
-understated or above the pool, a pool that is not the chain's, a pinned
-block that suits, a UID that changed hands, an unregistered earner, one
+understated or above the pool, a pool that is not the chain's, a spot price
+pushed down in the pinned block, a pinned block that suits, a UID that changed hands, an unregistered earner, one
 miner listed twice under another spelling, dust earners, a store that
 withholds or is slow, an empty field, a stale price. Each case names what it
 would gain; BLOCKED means nothing is paid on it, SURVIVED that it is scored

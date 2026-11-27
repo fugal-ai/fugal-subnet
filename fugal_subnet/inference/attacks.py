@@ -103,7 +103,8 @@ class Chain:
             "TaoUsdPrice": {"accepted": 183_265_960_521, "feed": 183_265_960_521,
                             "fed_at": None},
         }
-        self.price_rao = 2_338_957
+        self.price_rao = 2_338_957                                 # spot: 0.002338957 TAO
+        self.storage["SubnetMovingPrice"] = {"bits": 11_436_084}   # moving: 0.002662672 TAO
         self.hotkeys_pinned = [hotkey(i) for i in range(world.n_uids)]
         self.hotkeys_now = list(self.hotkeys_pinned)
         self.genesis = block_hash(0)
@@ -242,7 +243,8 @@ def publish(world: World, rows: list[dict], *, chain: Chain | None = None, key=N
             "tao_usd_micro": inputs.tao_usd_micro, "pool_ndollars": pool.pool_ndollars(inputs),
             "total_earnings_ndollars": sum(r.get("earnings_ndollars", 0) for r in rows
                                            if type(r.get("earnings_ndollars")) is int),
-            "rows": len(rows), "carried_from": [], "sources": {"chain": "local"},
+            "rows": len(rows), "carried_from": [],
+            "sources": {"chain": "local", **inputs.price.sources()},
             "finalizer_version": "test",
         }
         if edit_summary:
@@ -462,6 +464,45 @@ def case_pool_inputs_right_total_wrong(world):
     return publish(world, honest_rows(world), edit_summary=edit), None, _blocked("pool_mismatch")
 
 
+def case_price_pushed_down_in_the_pinned_block(world):
+    """A sale in the pinned block drops the spot price to a hundredth: a
+    smaller pool would pay the same dollars a larger share."""
+    calm = pool.pool_ndollars(Chain(world).inputs())
+    chain = Chain(world)
+    chain.price_rao //= 100
+
+    def check(decision, world):
+        got = paid(decision, world)
+        if decision.wait:
+            return "BROKEN", f"nothing submitted ({decision.detail})"
+        want = {3: 65535 * 3 * NANO // calm, 5: 65535 * NANO // calm,
+                6: 65535 * 500_000_000 // calm}
+        if got != want or decision.report.get("pool_ndollars") != calm:
+            return "BROKEN", f"the shares moved with the spot price: {got}, expected {want}"
+        return "SURVIVED", "the pool is valued at the moving price; no share changed"
+    return publish(world, honest_rows(world), chain=chain), chain, check
+
+
+def case_ledger_takes_the_pushed_down_price(world):
+    """The same sale, and a ledger that values the pool at the spot price."""
+    chain = Chain(world)
+    chain.price_rao //= 100
+
+    def edit(body):
+        body["alpha_price_tao_ppb"] = chain.price_rao
+        body["pool_ndollars"] = (body["pool_alpha_rao"] * chain.price_rao
+                                 * body["tao_usd_micro"] // pool.NDOLLAR_DIVISOR)
+    return (publish(world, honest_rows(world), chain=chain, edit_summary=edit), chain,
+            _blocked("pool_mismatch"))
+
+
+def case_price_rule_not_the_agreed_one(world):
+    """A ledger that names another rule for the price it chose."""
+    def edit(body):
+        body["sources"][pool.SOURCE_RULE] = "spot/1"
+    return publish(world, honest_rows(world), edit_summary=edit), None, _blocked("pool_mismatch")
+
+
 def case_pinned_before_the_epoch_ended(world):
     """A pinned block chosen inside the epoch, where the price suited."""
     def edit(body):
@@ -630,6 +671,12 @@ CASES = [
     ("pool_understated", case_pool_understated, "shrink the pool so nothing burns"),
     ("pool_inputs_right_total_wrong", case_pool_inputs_right_total_wrong,
      "shrink the pool figure under honest inputs"),
+    ("price_pushed_down_in_the_pinned_block", case_price_pushed_down_in_the_pinned_block,
+     "shrink the pool with one trade in the pinned block"),
+    ("ledger_takes_the_pushed_down_price", case_ledger_takes_the_pushed_down_price,
+     "have the ledger value the pool at a pushed-down price"),
+    ("price_rule_not_the_agreed_one", case_price_rule_not_the_agreed_one,
+     "choose the price by a rule the validators did not agree"),
     ("pinned_before_the_epoch_ended", case_pinned_before_the_epoch_ended,
      "choose the block whose price suits"),
     ("another_chains_block", case_another_chains_block, "be paid here on another chain's ledger"),

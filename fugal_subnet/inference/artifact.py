@@ -182,6 +182,7 @@ class Summary:
     total_earnings_ndollars: int
     rows: int
     carried_from: tuple[str, ...]
+    sources: tuple[tuple[str, str], ...]   # the free string map, sorted by key
     finalizer_version: str
 
 
@@ -645,6 +646,7 @@ def _summary(data: bytes, ident: dict, epoch_id_of: Callable[[int], str]) -> Sum
     _conforms(obj, schema("epoch_summary"), SUMMARY)
     return Summary(netuid=obj["netuid"], epoch_id=obj["epoch_id"], epoch_index=obj["epoch_index"],
                    pinned_block_hash=block_hash, carried_from=tuple(carried),
+                   sources=tuple(sorted(sources.items())),
                    finalizer_version=version, **amounts)
 
 

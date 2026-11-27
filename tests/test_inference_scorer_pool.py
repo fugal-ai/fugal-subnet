@@ -20,7 +20,7 @@ from hypothesis import strategies as st
 
 from fugal_subnet.inference import attacks as world_of
 from fugal_subnet.inference import pool
-from fugal_subnet.inference.pool import PoolInputs, PoolMismatch, PoolUnavailable
+from fugal_subnet.inference.pool import AlphaPrice, PoolInputs, PoolMismatch, PoolUnavailable
 
 FINNEY_WEIGHTS = [0, 0, 3320329489486196244, 7563207292111677685, 7563207292111677686]
 
@@ -132,6 +132,89 @@ def test_the_tao_usd_price_is_the_runtimes_accepted_price_at_the_block():
     assert pool.TAO_USD_MAX_AGE_BLOCKS == 300 and pool.TAO_USD_MAX_STEP_PPB == 66_000
 
 
+# ── the alpha price: the larger of spot and moving ──────────────────────────
+
+def test_the_moving_price_is_brought_to_the_spot_prices_unit_rounding_up():
+    """The chain keeps the moving price as a binary fraction with 32
+    fractional bits. In parts per billion it rounds UP, never below itself:
+    the rule takes a maximum, and a floor would let the chosen price sit a
+    unit under the chain's."""
+    one = 2**32
+    assert pool.moving_price_ppb({"bits": 0}) == 0
+    assert pool.moving_price_ppb({"bits": one}) == 10**9                 # exactly 1 TAO
+    assert pool.moving_price_ppb({"bits": one // 2}) == 500_000_000     # exact: no rounding
+    assert pool.moving_price_ppb({"bits": 1}) == 1                      # 0.23 ppb -> 1
+    assert pool.moving_price_ppb({"bits": 4}) == 1                      # 0.93 ppb -> 1
+    assert pool.moving_price_ppb({"bits": 5}) == 2                      # 1.16 ppb -> 2
+    # finney, netuid 70, block 9,594,577: 11436084 / 2**32 = 0.0026626709...
+    assert pool.moving_price_ppb({"bits": 11_436_084}) == 2_662_671
+    assert 2_662_670 * one < 11_436_084 * 10**9 < 2_662_671 * one
+    assert pool.moving_price_ppb(SimpleNamespace(value={"bits": 7})) == 2
+    assert pool.moving_price_ppb(11_436_084) == 2_662_671
+    assert pool.MOVING_PRICE_FRACTION_BITS == 32
+
+
+@given(bits=st.integers(0, 2**40))
+@settings(max_examples=300, deadline=None)
+def test_the_rounded_moving_price_is_the_least_integer_not_below_the_exact_one(bits):
+    ppb = pool.moving_price_ppb({"bits": bits})
+    exact = Fraction(bits * 10**9, 2**32)
+    assert type(ppb) is int and ppb - 1 < exact <= ppb
+
+
+def test_the_price_is_the_larger_of_spot_and_moving():
+    assert AlphaPrice(spot_ppb=2_338_957, moving_ppb=2_662_671).chosen == 2_662_671
+    assert AlphaPrice(spot_ppb=3_000_000, moving_ppb=2_662_671).chosen == 3_000_000
+    assert AlphaPrice(spot_ppb=5, moving_ppb=5).chosen == 5
+    assert AlphaPrice(spot_ppb=0, moving_ppb=0).chosen == 0
+    assert AlphaPrice(spot_ppb=7, moving_ppb=9).sources() == {
+        "price_alpha_spot_ppb": "7", "price_alpha_moving_ppb": "9",
+        "price_alpha_rule": "max_spot_moving/1"}
+    assert pool.PRICE_RULE == "max_spot_moving/1"
+    for bad in (dict(spot_ppb=-1, moving_ppb=1), dict(spot_ppb=1.0, moving_ppb=1),
+                dict(spot_ppb=True, moving_ppb=1)):
+        with pytest.raises(ValueError):
+            AlphaPrice(**bad)
+    with pytest.raises(ValueError, match="rule's choice"):
+        PoolInputs(1, 1, 1, 7, 1, price=AlphaPrice(spot_ppb=7, moving_ppb=9))
+
+
+def test_a_spot_price_pushed_down_in_the_pinned_block_does_not_shrink_the_pool():
+    world = world_of.World()
+    calm = world_of.Chain(world)
+    pushed = world_of.Chain(world)
+    pushed.price_rao //= 100
+    assert pushed.inputs().price.spot_ppb == 23_389
+    assert pushed.inputs().alpha_price_tao_ppb == calm.inputs().alpha_price_tao_ppb == 2_662_671
+    assert pool.pool_ndollars(pushed.inputs()) == pool.pool_ndollars(calm.inputs())
+    # a spot price above the moving one is the price: the pool only grows
+    lifted = world_of.Chain(world)
+    lifted.price_rao = 9_000_000
+    assert lifted.inputs().alpha_price_tao_ppb == 9_000_000
+    assert pool.pool_ndollars(lifted.inputs()) > pool.pool_ndollars(calm.inputs())
+
+
+def test_the_summary_states_both_prices_and_the_rule_and_each_is_checked():
+    world = world_of.World()
+    inputs = world_of.Chain(world).inputs()
+    honest = dict(_summary(inputs).sources)
+    for key, value in (("price_alpha_spot_ppb", "2338958"), ("price_alpha_moving_ppb", "2662670"),
+                       ("price_alpha_rule", "spot/1"), ("price_alpha_rule", "max_spot_moving/2"),
+                       ("price_alpha_spot_ppb", "2338957.0"), ("price_alpha_spot_ppb", " 2338957")):
+        stated = tuple(sorted((honest | {key: value}).items()))
+        with pytest.raises(PoolMismatch, match=f"sources.{key}"):
+            pool.check(_summary(inputs, sources=stated), inputs)
+    for key in ("price_alpha_spot_ppb", "price_alpha_moving_ppb", "price_alpha_rule"):
+        missing = tuple(sorted((k, v) for k, v in honest.items() if k != key))
+        with pytest.raises(PoolMismatch, match=f"sources.{key}"):
+            pool.check(_summary(inputs, sources=missing), inputs)
+    # the validator's own inputs must carry the two prices: there is nothing
+    # to hold the ledger to otherwise
+    bare = PoolInputs(*(getattr(inputs, name) for name in pool.INPUT_FIELDS))
+    with pytest.raises(ValueError, match="spot and moving"):
+        pool.check(_summary(inputs), bare)
+
+
 # ── the reads ───────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -145,10 +228,11 @@ def test_every_input_is_read_at_the_pinned_block(world):
                               blocks_per_epoch=world.bpe)
     assert inputs == PoolInputs(
         emission_alpha_rao=world.bpe * 10**9, miner_share_ppb=410_002_288, mech_split_u16=13_107,
-        alpha_price_tao_ppb=2_338_957, tao_usd_micro=183_265_960)
+        alpha_price_tao_ppb=2_662_671, tao_usd_micro=183_265_960,
+        price=AlphaPrice(spot_ppb=2_338_957, moving_ppb=2_662_671))
     assert {what for what, _ in chain.reads} == {
         "SubnetEmissionWeights", "MechanismCountCurrent", "MechanismEmissionSplit",
-        "SubnetAlphaOutEmission", "price", "TaoUsdPrice"}
+        "SubnetAlphaOutEmission", "price", "SubnetMovingPrice", "TaoUsdPrice"}
     assert {block for _, block in chain.reads} == {world.pinned_block}
 
 
@@ -189,7 +273,7 @@ def test_no_fresh_price_no_pool(world):
 
 @pytest.mark.parametrize("read", ["SubnetEmissionWeights", "MechanismCountCurrent",
                                   "MechanismEmissionSplit", "SubnetAlphaOutEmission", "price",
-                                  "TaoUsdPrice"])
+                                  "SubnetMovingPrice", "TaoUsdPrice"])
 def test_a_read_that_fails_raises_what_the_chain_raised(world, read):
     chain = world_of.Chain(world)
     chain.fail.add(read)
@@ -234,6 +318,10 @@ def test_a_discarded_block_is_read_from_the_archive(world, monkeypatch):
                                         ("SubnetAlphaOutEmission", {"bits": 5}),
                                         ("SubnetAlphaOutEmission", None),
                                         ("MechanismCountCurrent", "2"),
+                                        ("SubnetMovingPrice", {"bits": -1}),
+                                        ("SubnetMovingPrice", {"bits": 1.5}),
+                                        ("SubnetMovingPrice", 0.0026),
+                                        ("SubnetMovingPrice", None),
                                         ("SubnetEmissionWeights", [0, 0, 0, 0, "x"])])
 def test_a_value_that_does_not_decode_to_an_integer_is_an_error_not_a_guess(world, name, value):
     chain = world_of.Chain(world)
@@ -249,6 +337,7 @@ def _summary(inputs: PoolInputs, **over):
     body = {name: getattr(inputs, name) for name in pool.INPUT_FIELDS}
     body["pool_alpha_rao"] = pool.pool_alpha_rao(inputs)
     body["pool_ndollars"] = pool.pool_ndollars(inputs)
+    body["sources"] = tuple(sorted({"chain": "local", **inputs.price.sources()}.items()))
     body.update(over)
     return SimpleNamespace(**body)
 

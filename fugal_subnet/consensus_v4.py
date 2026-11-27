@@ -662,7 +662,10 @@ _MECH1_NAMES: dict[str, tuple[str, ...]] = {
     "fugal_subnet.inference.pool": (
         "PPB", "U16_MAX", "NDOLLAR_DIVISOR", "EMISSION_WEIGHT_ONE", "EMISSION_WEIGHT_SLOTS",
         "MINER_SLOT", "TAO_USD_MAX_AGE_BLOCKS", "TAO_USD_MAX_STEP_PPB",
-        "TAO_USD_UNITS_PER_MICRO", "INPUT_FIELDS"),
+        "TAO_USD_UNITS_PER_MICRO", "INPUT_FIELDS",
+        # the alpha price rule: its name, its `sources` keys, the moving price's fixed point
+        "PRICE_RULE", "SOURCE_SPOT", "SOURCE_MOVING", "SOURCE_RULE",
+        "MOVING_PRICE_FRACTION_BITS"),
     "fugal_subnet.inference.ledger_scorer": (
         "WEIGHT_TOTAL", "LEDGER_EPOCH_LAG", "CUTOFF_BLOCKS", "WEIGHTS", "PENDING", "DEFERRED"),
 }
@@ -792,7 +795,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and PENDING, DEFERRED, U16_WEIGHT_TOTAL, COMMIT_REVEAL_VERSION (the ledger
     # scorer's "not yet" outcomes and the integer submission)
     "fugal_subnet.inference.mech1": ("5febb38fda99a0ec", "4f53cda18c2baa0c"),
-    "fugal_subnet.inference.pool": ("68f44b2c73a478ed", "4f53cda18c2baa0c"),
+    "fugal_subnet.inference.pool": ("4b7642089b77372a", "4f53cda18c2baa0c"),
     "fugal_subnet.join_step": ("2c5665a618be04e3", "4f53cda18c2baa0c"),
     "fugal_subnet.labels_v4": ("732ff1197514ee96", "4f53cda18c2baa0c"),
     "fugal_subnet.logging_setup": ("5589929081090786", "4f53cda18c2baa0c"),

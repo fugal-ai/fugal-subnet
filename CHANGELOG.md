@@ -55,7 +55,9 @@ All notable changes to this project will be documented here. Releases follow [Se
   (integers that are not floats or bools, no duplicate or out-of-order row,
   no unknown field, the right netuid, mechanism and epoch, totals that add
   up), and the pool the summary states is the pool the validator computes
-  from the chain at the summary's pinned block. Anything else is all-burn.
+  from the chain at the summary's pinned block (alpha valued at the larger
+  of the pool's spot price and the chain's moving price, so one trade in
+  that block cannot shrink the pool). Anything else is all-burn.
   A ledger not published 30 blocks before the weights deadline is all-burn
   too; before that nothing is submitted and the step asks again.
 - A hotkey is paid only for a UID it held at the ledger's pinned block and
@@ -67,7 +69,7 @@ All notable changes to this project will be documented here. Releases follow [Se
   ignored on finney). **The v4 and v5 digests are unchanged by this entry.**
 - `docs/INVARIANTS.md`, "Mechanism 1: the ledger scorer" (L1-L8), each with
   checks in `tests/test_inference_scorer*.py`; a mechanism-1 attack suite,
-  `python -m fugal_subnet.inference.attacks` (36 cases, 0 broken).
+  `python -m fugal_subnet.inference.attacks` (39 cases, 0 broken).
 
 ### Added — a signed protocol schedule (built, off) and a release tool
 - `fugal_subnet/protocol_schedule.py`: a switch whose code ships in a

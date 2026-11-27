@@ -624,6 +624,15 @@ _SCHEDULE_NAMES: dict[str, tuple[str, ...]] = {
 for _module, _names in _SCHEDULE_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _SCHEDULE_ONLY))
 
+# Mechanism 1's consensus inputs (the inference relay's approved list): read
+# only by fugal_subnet/inference, which nothing a mechanism-0 epoch scores,
+# proves, reveals or digests imports. In no section of mechanism 0's digest.
+NOT_V4.setdefault("fugal_subnet.config", {}).update({
+    "CONSENSUS_ENV_INPUTS_MECH1": (
+        "mechanism 1 (inference) only: the relay's approved-list variable, read by "
+        "fugal_subnet/inference/approved.py; no mechanism-0 score, proof, reveal or digest "
+        "reads it")})
+
 # The names each pre-v4 module had in the v3 release. They are classified
 # by the v1-v3 mechanisms (the scoring block, the protocol identity, the
 # environment lists); v4 reads them through those. A name added since is
@@ -724,7 +733,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and FINNEY_V5_COMMIT_FIX_BLOCK (v0.8.1: raw commitment blocks in v5)
     # and the protocol schedule's five names (SIGNED_SCHEDULE.md; off on finney,
     # registered by consensus_v5)
-    "fugal_subnet.config": ("e84ee856ef19fbdd", "2b9b61905b4c5c4f"),
+    # and CONSENSUS_ENV_INPUTS_MECH1 (the inference relay's approved-list
+    # variable: mechanism 1 only, in no digest)
+    "fugal_subnet.config": ("015428e85ccc784f", "2b9b61905b4c5c4f"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),

@@ -1747,6 +1747,18 @@ OPERATIONAL_ENV_VARS_V5 = (
     "FUGAL_EMBEDDINGS_V5_FILE",
 )
 
+# Mechanism 1's consensus inputs, in a list of their own: CONSENSUS_ENV_INPUTS
+# is hashed by the v4 section and CONSENSUS_ENV_INPUTS_V5 by the v5 section,
+# and mechanism 1 is in neither, so adding a name here moves no digest a
+# mechanism-0 epoch publishes. Classified like the lists above
+# (check_safety_invariants' env classification reads this one too).
+CONSENSUS_ENV_INPUTS_MECH1 = (
+    # The inference relay's approved entries (fugal_subnet/inference/approved.py):
+    # the published list, as FUGAL_TEE_MEASUREMENTS is the router miner's, and
+    # never mixed with it (docs/APPROVED_ENTRY_ROTATION.md, "Relay image list").
+    "FUGAL_INFERENCE_TEE_MEASUREMENTS",
+)
+
 
 # --- v5 ---
 # Protocol v5 (~/fugal-v2-handoff/v5/DESIGN.md; docs/INVARIANTS.md, the v5

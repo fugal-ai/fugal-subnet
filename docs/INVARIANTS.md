@@ -6878,11 +6878,18 @@ second mechanism cannot reach the first.
    `_inference_step`, when the step runs: importing the validator does not
    load the package, and a package that failed to import could not stop a
    validator starting. The package imports its own modules, `config` (its
-   switch) and `epoch_logger` (where the log goes), nothing else of the
-   repository.
-2. **No digest.** No mechanism-1 name is in a consensus digest. Its variable
-   (`FUGAL_INFERENCE_MECH1`) is classified in `OPERATIONAL_ENV_VARS_MECH1`, a
-   list neither `consensus_v4` nor `consensus_v5` hashes; its constants are
+   switch), `epoch_logger` (where the log goes) and `tee.verify` (only
+   `inference/approved.py`, for `parse_approved`: a relay entry has the
+   router miner's entry format and one parser reads both), nothing else of
+   the repository.
+2. **No digest.** No mechanism-1 name is in a consensus digest. Its variables
+   are classified in two lists neither `consensus_v4` nor `consensus_v5`
+   hashes, and in no other: `OPERATIONAL_ENV_VARS_MECH1`
+   (`FUGAL_INFERENCE_MECH1`) and `CONSENSUS_ENV_INPUTS_MECH1`
+   (`FUGAL_INFERENCE_TEE_MEASUREMENTS`, the relay's approved list, kept apart
+   from the router miner's: `docs/APPROVED_ENTRY_ROTATION.md`, "Relay image
+   list"). A mechanism-1 variable in a list a mechanism-0 digest covers, in
+   both lists, or in a third list fails the check. Its constants are
    classified `NOT_V4` name by name, so a constant added to the package fails
    `consensus_v4.problems()` until it is classified, and none is registered.
    A release that adds mechanism-1 code publishes the digests it published
@@ -6892,8 +6899,11 @@ Checks: `check_safety_invariants.check_mechanism_1_isolated` (the imports on
 both sides, the registries and the lists), `tests/test_inference_mech1.py`
 (`test_the_shape_check_catches`: the check fails on a planted import, on
 either side; `test_importing_the_validator_does_not_import_mechanism_1`;
-`test_the_switch_is_in_no_digest_mechanism_0_publishes`), and
-`tests/test_consensus_v4_frozen.py` (the v4 section's bytes).
+`test_the_switch_is_in_no_digest_mechanism_0_publishes`;
+`test_the_check_catches_a_misclassified_mechanism_1_variable`),
+`tests/test_inference_approved.py` (the relay list is read on its own and no
+digest names it), and `tests/test_consensus_v4_frozen.py` (the v4 section's
+bytes).
 
 ### M2 — a mechanism-1 failure never changes or delays mechanism 0's weights
 

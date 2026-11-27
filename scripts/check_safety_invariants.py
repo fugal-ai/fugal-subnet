@@ -1940,7 +1940,17 @@ MECH1_PACKAGE = "fugal_subnet.inference"
 MECH1_MAY_IMPORT = frozenset({
     "fugal_subnet.inference.mech1", "fugal_subnet.inference.scoring",
     "fugal_subnet.config", "fugal_subnet.epoch_logger",
+    # inference/approved.py parses relay entries with the router's parse_approved
+    # (one entry format, one parser); it reads the module and changes nothing in it.
+    "fugal_subnet.tee.verify",
 })
+# The lists a mechanism-1 environment variable is classified in, and the only
+# ones: no digest of mechanism 0's covers either.
+MECH1_ENV_LISTS = ("CONSENSUS_ENV_INPUTS_MECH1", "OPERATIONAL_ENV_VARS_MECH1")
+# The lists a mechanism-0 digest covers (the v4 and v5 sections, and the
+# consensus variables themselves).
+_MECH0_ENV_LISTS = ("CONSENSUS_ENV_VARS", "CONSENSUS_ENV_INPUTS", "OPERATIONAL_ENV_VARS",
+                    "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5")
 # The router's own end-of-epoch calls: none may follow the mechanism-1 step.
 _ROUTER_EPOCH_CALLS = ("set_weights_with_retry", "_burn_epoch_weights", "save_state",
                        "write_epoch_log", "reveal_epoch", "publish_due_reveals")
@@ -1990,8 +2000,10 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
        router's epoch completes, with nothing of the router's after it; and
        once outside the epoch's `try`, under `_inference_due_after_failure`.
     4. No mechanism-1 name is in a digest of mechanism 0's: its variables are
-       in OPERATIONAL_ENV_VARS_MECH1 only, and neither registry (consensus_v4,
-       consensus_v5) registers a constant of the package or of that list.
+       in the two lists of MECH1_ENV_LISTS only (consensus inputs in one,
+       operational in the other, no name in both, and no third list), and
+       neither registry (consensus_v4, consensus_v5) registers a constant of
+       the package, either list, or a mechanism-1 name of config.
     """
     root = ROOT if root is None else Path(root)
     package_dir = root / "fugal_subnet" / "inference"
@@ -2105,16 +2117,27 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
     sys.path.insert(0, str(ROOT))
     from fugal_subnet import config, consensus_v4, consensus_v5
 
-    mech1_env = set(getattr(config, "OPERATIONAL_ENV_VARS_MECH1", ()))
-    for label in ("CONSENSUS_ENV_VARS", "CONSENSUS_ENV_INPUTS", "OPERATIONAL_ENV_VARS",
-                  "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"):
+    both = " or ".join(MECH1_ENV_LISTS)
+    mech1_lists = {label: set(getattr(config, label, ())) for label in MECH1_ENV_LISTS}
+    mech1_env = set().union(*mech1_lists.values())
+    for name in sorted(set.intersection(*mech1_lists.values())):
+        errors.append(f"fugal_subnet/config.py: {name} is in both {' and '.join(MECH1_ENV_LISTS)}; "
+                      "a variable is a consensus input or operational, not both")
+    for label in sorted(n for n in vars(config) if n.endswith("_MECH1") and "_ENV_" in n
+                        and n not in MECH1_ENV_LISTS):
+        errors.append(f"fugal_subnet/config.py: {label} is a mechanism-1 environment list nothing "
+                      f"reads; a mechanism-1 variable belongs in {both}")
+    for label in _MECH0_ENV_LISTS:
         for name in sorted(mech1_env & set(getattr(config, label, ()))):
-            errors.append(f"fugal_subnet/config.py: {name} is in OPERATIONAL_ENV_VARS_MECH1 and "
+            errors.append(f"fugal_subnet/config.py: {name} is in a mechanism-1 list and "
                           f"in {label}, which a mechanism-0 digest covers")
-        for name in sorted(n for n in getattr(config, label, ()) if "MECH1" in n):
+        for name in sorted(n for n in getattr(config, label, ())
+                           if "MECH1" in n or n.startswith("FUGAL_INFERENCE_")):
             errors.append(f"fugal_subnet/config.py: {label} lists {name}; a mechanism-1 variable "
-                          "belongs in OPERATIONAL_ENV_VARS_MECH1, which no digest covers")
-    mech1_config = set(consensus_v4._MECH1_NAMES.get("fugal_subnet.config", ()))
+                          f"belongs in {both}, which no digest covers")
+    mech1_config = set(consensus_v4._MECH1_NAMES.get("fugal_subnet.config", ())) | set(MECH1_ENV_LISTS)
+    for name in sorted(set(MECH1_ENV_LISTS) - set(consensus_v4.NOT_V4.get("fugal_subnet.config", {}))):
+        errors.append(f"consensus_v4.NOT_V4 does not classify fugal_subnet.config:{name}")
     for registry, label in ((consensus_v4.REGISTERED, "consensus_v4"),
                             (consensus_v5.REGISTERED, "consensus_v5")):
         for module, names in sorted(registry.items()):

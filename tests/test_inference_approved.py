@@ -172,10 +172,19 @@ def _imports(path: pathlib.Path) -> set[str]:
 
 
 def test_nothing_outside_the_package_imports_the_relay_list():
+    """No module outside the package names the relay list, and the only one
+    that names the package at all is the validator, whose mechanism-1 hook
+    loads it when the router's epoch has ended (where it may is held by
+    check_safety_invariants.check_mechanism_1_isolated)."""
+    importers = set()
     for path in list((ROOT / "fugal_subnet").rglob("*.py")) + list((ROOT / "neurons").glob("*.py")):
         if "inference" in path.relative_to(ROOT).parts:
             continue
-        assert not any(m.startswith("fugal_subnet.inference") for m in _imports(path)), path
+        named = {m for m in _imports(path) if m.startswith("fugal_subnet.inference")}
+        assert not any("approved" in m for m in named), path
+        if named:
+            importers.add(path.relative_to(ROOT).as_posix())
+    assert importers <= {"neurons/validator.py"}, importers
 
 
 def test_the_relay_list_reads_only_parse_approved_of_the_router():

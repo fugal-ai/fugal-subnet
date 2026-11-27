@@ -27,6 +27,17 @@ All notable changes to this project will be documented here. Releases follow [Se
   downgrade). Operational, and classified in a list of its own,
   `OPERATIONAL_ENV_VARS_MECH1`, that no consensus section hashes: **the v4
   and v5 digests are unchanged by this entry.**
+- The inference relay's approved images are a list of their own,
+  `FUGAL_INFERENCE_TEE_MEASUREMENTS` (`CONSENSUS_ENV_INPUTS_MECH1`, in no
+  consensus section), read by `fugal_subnet/inference/approved.py` and never
+  mixed with the router miner's `FUGAL_TEE_MEASUREMENTS`: signed
+  `inference-image-v*` tags, `approved-inference-entry` lines, and
+  `--list inference` in `scripts/publish_approved_entry.py` and
+  `scripts/fetch_approved_entries.py` (`docs/APPROVED_ENTRY_ROTATION.md`,
+  "Relay image list"). Without `--list` both scripts behave as before.
+  Nothing reads the list yet.
+- `docs/INFERENCE_MINING.md` and `docs/INFERENCE_MINER_TERMS.md`: drafts of
+  the inference miner's guide and terms. The mechanism is not live.
 - `docs/INVARIANTS.md`, "Mechanism 1" (M1-M4), with
   `check_safety_invariants.check_mechanism_1_isolated` and
   `tests/test_inference_mech1.py`: nothing of mechanism 0 imports the

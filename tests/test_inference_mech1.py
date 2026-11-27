@@ -335,19 +335,76 @@ def test_the_switch_defaults_to_on(monkeypatch, chain):
 
 
 def test_the_switch_is_in_no_digest_mechanism_0_publishes():
-    """Mechanism 1's variable is classified, in a list of its own that
-    neither consensus section hashes: adding a mechanism-1 name moves no
-    digest (tests/test_consensus_v4_frozen.py pins the v4 section's bytes)."""
+    """Mechanism 1's variables are classified, in two lists of their own
+    (consensus inputs, operational) that neither consensus section hashes:
+    adding a mechanism-1 name moves no digest (tests/test_consensus_v4_frozen.py
+    pins the v4 section's bytes)."""
     from fugal_subnet import config, consensus_v4, consensus_v5
 
     assert config.OPERATIONAL_ENV_VARS_MECH1 == ("FUGAL_INFERENCE_MECH1",)
+    assert config.CONSENSUS_ENV_INPUTS_MECH1 == ("FUGAL_INFERENCE_TEE_MEASUREMENTS",)
+    mech1 = set(config.OPERATIONAL_ENV_VARS_MECH1) | set(config.CONSENSUS_ENV_INPUTS_MECH1)
     for label in ("CONSENSUS_ENV_VARS", "CONSENSUS_ENV_INPUTS", "OPERATIONAL_ENV_VARS",
                   "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"):
-        assert "FUGAL_INFERENCE_MECH1" not in getattr(config, label), label
+        assert not mech1 & set(getattr(config, label)), label
+    # those two lists and no third one
+    assert sorted(n for n in vars(config) if n.endswith("_MECH1") and "_ENV_" in n) == [
+        "CONSENSUS_ENV_INPUTS_MECH1", "OPERATIONAL_ENV_VARS_MECH1"]
+    assert tuple(_safety().MECH1_ENV_LISTS) == ("CONSENSUS_ENV_INPUTS_MECH1",
+                                                "OPERATIONAL_ENV_VARS_MECH1")
     for section in (consensus_v4.section(), consensus_v5.section()):
         text = json.dumps(section, sort_keys=True)
         assert "MECH1" not in text and "fugal_subnet.inference" not in text
+        assert "FUGAL_INFERENCE_" not in text
     assert consensus_v4.problems() == []           # and every constant here is classified
+
+
+MISCLASSIFIED = {
+    "the switch in a list the v4 section hashes": (
+        "OPERATIONAL_ENV_VARS", "FUGAL_INFERENCE_MECH1", "which a mechanism-0 digest covers"),
+    "the relay list in the router's consensus inputs": (
+        "CONSENSUS_ENV_INPUTS", "FUGAL_INFERENCE_TEE_MEASUREMENTS",
+        "which a mechanism-0 digest covers"),
+    "a new inference variable in a list the v5 section hashes": (
+        "CONSENSUS_ENV_INPUTS_V5", "FUGAL_INFERENCE_LEDGER_URL",
+        "belongs in CONSENSUS_ENV_INPUTS_MECH1 or OPERATIONAL_ENV_VARS_MECH1"),
+    "a new mechanism-1 variable among the consensus variables": (
+        "CONSENSUS_ENV_VARS", "FUGAL_MECH1_SHARE",
+        "belongs in CONSENSUS_ENV_INPUTS_MECH1 or OPERATIONAL_ENV_VARS_MECH1"),
+    "one variable in both mechanism-1 lists": (
+        "CONSENSUS_ENV_INPUTS_MECH1", "FUGAL_INFERENCE_MECH1", "not both"),
+    "a third mechanism-1 list": (
+        "CONSENSUS_ENV_VARS_MECH1", "FUGAL_INFERENCE_SOMETHING",
+        "is a mechanism-1 environment list nothing reads"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(MISCLASSIFIED))
+def test_the_check_catches_a_misclassified_mechanism_1_variable(case, monkeypatch):
+    """Both mechanism-1 lists are recognised, and nothing else is: a
+    mechanism-1 variable anywhere a mechanism-0 digest reaches, in both
+    lists, or in a list of its own is refused."""
+    from fugal_subnet import config
+
+    label, name, expected = MISCLASSIFIED[case]
+    monkeypatch.setattr(config, label, tuple(getattr(config, label, ())) + (name,), raising=False)
+    errors = []
+    _safety().check_mechanism_1_isolated(errors)
+    assert any(expected in e for e in errors), errors
+
+
+def test_the_check_catches_a_registered_mechanism_1_list(monkeypatch):
+    from fugal_subnet import consensus_v4, consensus_v5
+
+    for registry, label, listed in ((consensus_v4.REGISTERED, "consensus_v4", "CONSENSUS_ENV_INPUTS_MECH1"),
+                                    (consensus_v5.REGISTERED, "consensus_v5", "OPERATIONAL_ENV_VARS_MECH1")):
+        with monkeypatch.context() as m:
+            m.setitem(registry, "fugal_subnet.config",
+                      tuple(registry.get("fugal_subnet.config", ())) + (listed,))
+            errors = []
+            _safety().check_mechanism_1_isolated(errors)
+        assert any(f"{label}.REGISTERED registers fugal_subnet.config:{listed}" in e
+                   for e in errors), errors
 
 
 def test_a_report_that_cannot_be_written_or_logged_is_not_raised(chain, monkeypatch, tmp_path):

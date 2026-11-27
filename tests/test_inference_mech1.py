@@ -635,3 +635,46 @@ def test_scoring_is_pure():
     imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | \
                {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert imported <= {"__future__", "math", "collections.abc", "dataclasses"}
+
+
+# ------------------------------------------------- the local-chain rehearsal --
+
+def _rehearsal():
+    spec = importlib.util.spec_from_file_location(
+        "dress_rehearsal_inference_under_test", ROOT / "scripts" / "dress_rehearsal_inference.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_rehearsal_scenario_is_wired_into_the_driver():
+    """`--scenario inference_mech1` exists, is not part of "all", runs on its
+    own pinned chain image and calls the scenario this tree ships."""
+    src = (ROOT / "scripts" / "dress_rehearsal.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    (choices,) = [k.value for n in ast.walk(tree) if isinstance(n, ast.Call)
+                  and any(isinstance(a, ast.Constant) and a.value == "--scenario" for a in n.args)
+                  for k in n.keywords if k.arg == "choices"]
+    assert "inference_mech1" in ast.literal_eval(choices)
+    (everything,) = [n.body for n in ast.walk(tree) if isinstance(n, ast.IfExp)
+                     and "args.scenario == 'all'" in ast.unparse(n.test)]
+    assert "inference_mech1" not in ast.literal_eval(everything)
+    assert "dress_rehearsal_inference.scenario_inference_mech1(" in src
+    assert 'CHAIN_IMAGE_MECH1 if args.scenario\n' in src and "@sha256:" in src
+    module = _rehearsal()
+    assert callable(module.scenario_inference_mech1) and module.S == "inference_mech1"
+
+
+def test_the_rehearsal_reads_what_the_step_writes(tmp_path, chain):
+    """The scenario's rows read the step's own log and the storage index the
+    step uses; held here so a rename on one side fails without Docker."""
+    module = _rehearsal()
+    assert module.STRIDE == mech1.STORAGE_INDEX_STRIDE
+    chain.log_dir = str(tmp_path / "val1_mech1")
+    assert step(chain, burn_uid=0).status == mech1.SET
+    (line,) = module._inference_lines("val1_mech1", str(tmp_path))
+    assert (line["status"], line["uids"], line["weights"], line["commit_reveal"],
+            line["mechanism_count"]) == ("set", [0], [1.0], True, 2)
+    assert module._inference_lines("val2_mech1", str(tmp_path)) == []
+    assert module._ints([1, {"bits": 7}, "3"]) == [1, 7, 3] and module._ints(None) == []
+    assert module._both([{"ok": True}, {"ok": 1}], "ok") and not module._both([{"ok": True}, {}], "ok")

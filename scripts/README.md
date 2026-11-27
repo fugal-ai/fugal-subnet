@@ -25,6 +25,7 @@ Each script's docstring is its manual: `python scripts/<name>.py --help`.
 |---|---|
 | `dress_rehearsal.py` | The shipped miner and validator against a real local chain (Docker): scenarios a–e and `v2_flip`. Nightly CI |
 | `rehearsal_v2.py` | The v2 flip in process, in seconds; also the v2 probes `dress_rehearsal` uses |
+| `dress_rehearsal_inference.py` | Scenario `inference_mech1` of `dress_rehearsal` (not part of `all`; a subtensor v493 local chain): the owner raises the mechanism count to 2, both mechanisms' weights are set in their own storage, mechanism 1 burns. Not run directly |
 | `setup_local_testnet.py` | Local-chain helpers for `dress_rehearsal` (subnet, funds, stake, stub upstream). Not run directly |
 | `stub_upstream.py` | A deterministic fake OpenRouter for `--mock` miners, v1 and v2 models |
 

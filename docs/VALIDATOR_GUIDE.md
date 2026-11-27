@@ -497,6 +497,7 @@ are consensus state, their values are in the digest every reveal carries, and
 | `FUGAL_ARCHIVE_ENDPOINTS` | — | Comma-separated archive-capable subtensor endpoints. **Set it on mainnet**: the validator pins reads to the boundary and collection blocks, and a non-archive node refuses blocks older than ~300 |
 | `FUGAL_FALLBACK_ENDPOINTS` | — | Comma-separated endpoints the SDK falls back to when the primary drops |
 | `FUGAL_WEIGHTS_SET_RETRIES` | `3` | In-epoch re-submits of `set_weights` after a failure, while blocks remain and the rate limit allows |
+| `FUGAL_INFERENCE_MECH1` | `1` | Whether the validator also sets its mechanism-1 (inference) weights when the subnet runs two or more mechanisms: everything to the burn UID until an inference score exists, once an epoch, after the router's epoch has ended. Does nothing while the subnet runs one mechanism. `0` switches the step off without a downgrade; a validator that leaves mechanism 1 unset stops burning its share of that mechanism's miner emission, so off is for emergencies. Operational: no router score, reveal or digest reads it. Outcomes other than "nothing to do" are appended to `inference.jsonl` beside the epoch log |
 | `FUGAL_COLLATERAL_MAX_TIMEOUTS` | `10` | Consecutive abandoned collateral fetches before the validator stops dialling the PCCS for the epoch |
 | `FUGAL_STATE_PATH` | `results/success-v1/validator_state.json` | Persisted scoring state. Put it on durable disk |
 | `FUGAL_EPOCH_DIR` | `results/success-v1/epochs` | Where each epoch's `reveal.json` is written |

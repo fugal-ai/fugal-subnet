@@ -4,6 +4,42 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [Unreleased]
 
+### Added — mechanism 1 (inference): the validator's plumbing, burning everything
+- `fugal_subnet/inference/`: a subnet can run a second incentive mechanism
+  with its own weights and its own share of emission. When the subnet's
+  mechanism count is 2 or more, the validator sets its mechanism-1 weights
+  once an epoch, and until an inference score exists the whole vector goes to
+  the burn UID (`scoring.burn_everything`). **While the subnet runs one
+  mechanism, as it does today, the step reads the count and does nothing**:
+  no submission, no log line, no behaviour change.
+- The step runs when the router's epoch has ended (`_inference_step` in
+  `neurons/validator.py`): after its weights and saved state on a scored or a
+  no-proof epoch, and, when the router's epoch failed, once in the wait
+  before its retry. It never raises, makes one submission attempt by the
+  router's own deadline, and reads and writes nothing of mechanism 0's. An
+  epoch is submitted once however often it is retried: the record is
+  mechanism 1's own `LastUpdate` on chain (storage index `netuid + 4096`).
+  It submits through the SDK's weight extrinsics with `mechid=1`, because
+  `subtensor.set_weights(mechid=1)` in bittensor 10.5.0 decides from
+  mechanism 0's `LastUpdate` and sends nothing right after the router's
+  weights.
+- `FUGAL_INFERENCE_MECH1` (default on; `0` switches the step off without a
+  downgrade). Operational, and classified in a list of its own,
+  `OPERATIONAL_ENV_VARS_MECH1`, that no consensus section hashes: **the v4
+  and v5 digests are unchanged by this entry.**
+- `docs/INVARIANTS.md`, "Mechanism 1" (M1-M4), with
+  `check_safety_invariants.check_mechanism_1_isolated` and
+  `tests/test_inference_mech1.py`: nothing of mechanism 0 imports the
+  package, a mechanism-1 failure pays no miner and cannot change or delay the
+  router's weights, and one mechanism means no step.
+- `scripts/dress_rehearsal.py --scenario inference_mech1` (Docker, a
+  subtensor v493 local chain, not part of `all`): the owner's trim and count
+  calls, both mechanisms' weights each in its own storage, mechanism 1's
+  miner emission burned. `--chain-image` moves any scenario to another local
+  chain image; the rehearsal's wallets honour `FUGAL_WALLET_PATH`.
+- Validators: nothing to set. Miners: nothing changes; mechanism 1 pays
+  nobody.
+
 ### Added — a signed protocol schedule (built, off) and a release tool
 - `fugal_subnet/protocol_schedule.py`: a switch whose code ships in a
   release can take its block from a document the release key signs. The

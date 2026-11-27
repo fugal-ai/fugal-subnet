@@ -1384,11 +1384,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     # one mechanism-1 step, not one each (see the end of the loop).
     inference_stepped_failed = None
     while True:
-        # This pass's (epoch index, boundary block), once both and the
-        # metagraph are read: what mechanism 1 needs if the pass fails.
-        inference_epoch = None
         try:
             epoch_failed = False
+            # This pass's (epoch index, boundary block), once both and the
+            # metagraph are read: what mechanism 1 needs if the pass fails.
+            inference_epoch = None
             current_block = subtensor.get_current_block()
             epoch_index = _epoch_to_run(current_block, blocks_per_epoch, last_epoch_index, once)
             if epoch_index is None:

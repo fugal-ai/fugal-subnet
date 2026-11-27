@@ -6916,7 +6916,11 @@ either side, and between the relay and the validator's side;
 `test_the_check_catches_a_misclassified_mechanism_1_variable`),
 `tests/test_inference_approved.py` (the relay list is read on its own and no
 digest names it), `tests/test_inference_relay_image.py` (what the relay loads
-when it runs is that list and nothing heavy), and
+when it runs is that list and nothing heavy; the image copies only the relay
+package, the package `__init__` files on its import path and that list, none
+of the validator's side:
+`test_the_images_copied_paths_are_within_the_relays_import_list`,
+`test_the_relay_runs_from_exactly_the_files_the_image_copies`), and
 `tests/test_consensus_v4_frozen.py` (the v4 section's bytes).
 
 ### M2 — a mechanism-1 failure never changes or delays mechanism 0's weights

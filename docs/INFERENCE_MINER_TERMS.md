@@ -10,9 +10,13 @@ These terms are between you (the "miner") and **[CONTRACTING PARTY LEGAL NAME -
 PLACEHOLDER, TO BE FILLED IN BEFORE USE]** (the "operator"). The operator runs
 the gateway that sends buyer requests to miners' relays.
 
-You accept these terms once, before your provider API keys are first pushed
-into a relay. Acceptance is recorded against your hotkey. When the version of
-this document changes, you are asked to accept again.
+You accept these terms before your provider API keys are first pushed into a
+relay: the provisioning script (`scripts/inference_provision.py`) shows the
+version the gateway publishes and pushes no key until you accept it. Your
+worker registration then names that version, and acceptance is recorded
+against your hotkey. When the version of this document changes, you are asked
+to accept again (`scripts/inference_provision.py --terms-only`) and to
+register again.
 
 ## 1. Provider-account compliance (your representation)
 

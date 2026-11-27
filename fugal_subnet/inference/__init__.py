@@ -21,9 +21,24 @@ an activation block. `attacks` is its attack suite.
 Nothing here is read by mechanism 0: no score, no weight, no reveal, no
 consensus constant. It runs when the router's epoch has ended and cannot fail
 it (docs/INVARIANTS.md, "Mechanism 1").
+
+The names below load their module on first use, not when the package is
+imported: the relay (`relay/`, a separate program in its own image) imports
+this package on its way to its own modules, and its image carries this file
+and `relay/` only, none of the validator's side.
 """
-from fugal_subnet.inference.mech1 import INFERENCE_MECHID, Outcome, epoch_step
-from fugal_subnet.inference.scoring import InferenceEpoch, burn_everything, weight_vector
 
 __all__ = ["INFERENCE_MECHID", "InferenceEpoch", "Outcome", "burn_everything", "epoch_step",
            "weight_vector"]
+
+
+def __getattr__(name: str):
+    if name in ("INFERENCE_MECHID", "Outcome", "epoch_step"):
+        from fugal_subnet.inference import mech1
+
+        return getattr(mech1, name)
+    if name in ("InferenceEpoch", "burn_everything", "weight_vector"):
+        from fugal_subnet.inference import scoring
+
+        return getattr(scoring, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

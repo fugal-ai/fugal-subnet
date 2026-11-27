@@ -60,15 +60,17 @@ def _key_args(tmp_path) -> list[str]:
 
 
 def test_provision_verifies_pushes_verifies_again_and_writes_a_public_record(
-        make_world, tmp_path, capsys):
+        make_world, registry, tmp_path, capsys):
     w = make_world()
     out = tmp_path / "worker.json"
     secret_file = _private_file(tmp_path / "node.secret", NODE_SECRET + "\n")
     rc = prov.main(["--mock", "--provision-address", w.provision_url, "--relay", w.relay_url,
                     "--hotkey-ss58", ALICE, "--node-secret-file", secret_file,
-                    *_key_args(tmp_path), "--out", str(out), "--timeout", "10"])
+                    *_key_args(tmp_path), "--out", str(out), "--timeout", "10",
+                    *_terms_args(registry, tmp_path, "--accept-terms", "2026-11-26")])
     printed = capsys.readouterr()
     assert rc == 0, printed.err
+    assert "miner terms        version 2026-11-26" in printed.out
     _no_secret_in(printed.out + printed.err)
     assert "MOCK" in printed.out
 
@@ -279,9 +281,41 @@ class FakeRegistry:
         self.terms = {"version": "2026-11-26", "url": "https://example.invalid/terms"}
         self.status = 200
         self.echo = False
-        self.miner = {"hotkey": ALICE, "workers": 1, "node_key": "REGISTRYSECRET",
-                      "td_pubkey": "ab" * 32, "earned": {"input_tokens": 5}}
+        self.miner = {"hotkey": ALICE, "view": "detailed", "node_key": "REGISTRYSECRET",
+                      "td_pubkey": "ab" * 32, "earned": {"input_tokens": 5},
+                      "terms": {"accepted_version": "2026-11-26",
+                                "current_version": "2026-11-26", "current": True},
+                      "workers": [{"worker_id": "w1", "state": "active", "reason": ""}],
+                      "offers": [{"provider": "anthropic", "model": "claude-test-1",
+                                  "eligible": True}]}
+        self.public = {"hotkey": ALICE, "view": "public", "registered": True, "active": True,
+                       "workers": {"total": 1, "active": 1},
+                       "offers": {"total": 1, "eligible": 1}}
+        self.seen_status: list[dict] = []
         registry = self
+
+        def status_reply(path: str, headers: dict):
+            """The registry's rule: no credentials, the public view; credentials
+            that verify for the path's hotkey, the detailed one; else 401/409."""
+            from bittensor_wallet import Keypair
+
+            hotkey = path.rsplit("/", 1)[1]
+            names = ("x-fugal-timestamp", "x-fugal-nonce", "x-fugal-signature")
+            got = [headers.get(n) for n in names]
+            if not any(got):
+                return 200, {**registry.public, "hotkey": hotkey}
+            if not all(got):
+                return 400, {"error": "bad_status_auth"}
+            ts, nonce, sig = got
+            doc = {"schema": "fugal.inference.miner_status_request/1", "hotkey": hotkey,
+                   "nonce": nonce, "timestamp": int(ts)}
+            message = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
+            if nonce in [s["nonce"] for s in registry.seen_status]:
+                return 409, {"error": "replay"}
+            registry.seen_status.append(doc)
+            if not Keypair(ss58_address=hotkey).verify(message, bytes.fromhex(sig)):
+                return 401, {"error": "bad_signature"}
+            return 200, registry.miner
 
         class Handler(BaseHTTPRequestHandler):
             def _answer(self):
@@ -294,7 +328,7 @@ class FakeRegistry:
                 if self.path == "/registry/v1/terms":
                     code, reply = 200, registry.terms
                 elif self.path.startswith("/registry/v1/miners/"):
-                    code, reply = 200, registry.miner
+                    code, reply = status_reply(self.path, registry.requests[-1]["headers"])
                 elif self.path in ("/registry/v1/workers", "/registry/v1/offers") \
                         or self.path.startswith("/registry/v1/offers/"):
                     code = registry.status
@@ -362,16 +396,20 @@ def _worker_file(tmp_path, record: dict) -> str:
     return str(path)
 
 
-def _register_args(registry, tmp_path, record, *more) -> list[str]:
+def _register_args(registry, tmp_path, record, *more, accepted: str | None = "2026-11-26"
+                   ) -> list[str]:
+    record_path = tmp_path / "terms.json"
+    if accepted is not None:
+        prov.record_terms(str(record_path), registry.url, record["hotkey"],
+                          {"version": accepted, "text_sha256": ""})
     return ["register", "--registry", registry.url, "--insecure-registry",
             "--worker-file", _worker_file(tmp_path, record),
             "--node-secret-file", _private_file(tmp_path / "node.secret", NODE_SECRET + "\n"),
-            *more]
+            "--terms-record", str(record_path), *more]
 
 
 def test_register_sends_a_signed_worker_registration(world, registry, alice, tmp_path, capsys):
-    rc = miner.main(_register_args(registry, tmp_path, world.record,
-                                   "--accept-terms", "2026-11-26"))
+    rc = miner.main(_register_args(registry, tmp_path, world.record))
     printed = capsys.readouterr()
     assert rc == 0, printed.err
     assert [r["path"] for r in registry.requests] == ["/registry/v1/terms", "/registry/v1/workers"]
@@ -398,31 +436,45 @@ def test_register_sends_a_signed_worker_registration(world, registry, alice, tmp
         assert key not in json.dumps(sent)
 
 
-def test_register_refuses_terms_the_operator_did_not_name(world, registry, alice, tmp_path,
-                                                         capsys):
-    rc = miner.main(_register_args(registry, tmp_path, world.record,
-                                   "--accept-terms", "2025-01-01"))
-    assert rc == 1 and "--accept-terms" in capsys.readouterr().err
+def test_register_sends_only_the_recorded_current_acceptance(world, registry, alice, tmp_path,
+                                                             capsys):
+    """The version a registration names is the one recorded when the terms
+    were accepted before the push: none recorded, or one the registry no
+    longer publishes, sends nothing."""
+    rc = miner.main(_register_args(registry, tmp_path, world.record, accepted="2025-01-01"))
+    err = capsys.readouterr().err
+    assert rc == 1 and "now version '2026-11-26'" in err and "--terms-only" in err
+    assert registry.posts("/registry/v1/workers") == []
+    (tmp_path / "terms.json").unlink()
+    rc = miner.main(_register_args(registry, tmp_path, world.record, accepted=None))
+    err = capsys.readouterr().err
+    assert rc == 1 and "no terms acceptance is recorded" in err
+    assert registry.posts("/registry/v1/workers") == []
+    # an acceptance of another hotkey, or at another registry, is not this one's
+    prov.record_terms(str(tmp_path / "terms.json"), "https://other.invalid", ALICE,
+                      {"version": "2026-11-26", "text_sha256": ""})
+    assert miner.main(_register_args(registry, tmp_path, world.record, accepted=None)) == 1
+    assert "no terms acceptance" in capsys.readouterr().err
     assert registry.posts("/registry/v1/workers") == []
 
 
 def test_register_refuses_a_record_of_another_hotkey(world, registry, alice, tmp_path, capsys):
     record = {**world.record, "hotkey": contract.ss58_encode(bytes(range(32)))}
-    rc = miner.main(_register_args(registry, tmp_path, record, "--accept-terms", "2026-11-26"))
+    rc = miner.main(_register_args(registry, tmp_path, record))
     assert rc == 1 and "not the hotkey this document names" in capsys.readouterr().err
     assert registry.posts("/registry/v1/workers") == []
 
 
 def test_register_refuses_an_endpoint_that_is_not_https(world, registry, alice, tmp_path, capsys):
-    rc = miner.main(_register_args(registry, tmp_path, world.record, "--accept-terms",
-                                   "2026-11-26", "--endpoint", "http://198.51.100.7:8443"))
+    rc = miner.main(_register_args(registry, tmp_path, world.record,
+                                   "--endpoint", "http://198.51.100.7:8443"))
     assert rc == 1 and "malformed" in capsys.readouterr().err
     assert registry.posts("/registry/v1/workers") == []
 
 
 def test_the_node_secret_is_not_sent_in_the_clear_and_never_shown(
         world, registry, alice, tmp_path, capsys):
-    args = _register_args(registry, tmp_path, world.record, "--accept-terms", "2026-11-26")
+    args = _register_args(registry, tmp_path, world.record)
     # plain http is refused for a secret unless the operator says it is a rehearsal
     assert miner.main([a for a in args if a != "--insecure-registry"]) == 1
     assert "plain http" in capsys.readouterr().err
@@ -447,8 +499,7 @@ def test_the_node_secret_is_not_sent_in_the_clear_and_never_shown(
     assert miner.main(swapped) == 1 and "chmod 600" in capsys.readouterr().err
     assert len(registry.posts("/registry/v1/workers")) == before
     with pytest.raises(SystemExit):
-        miner.main(["register", "--registry", registry.url, "--worker-file", "x",
-                    "--accept-terms", "1"])
+        miner.main(["register", "--registry", registry.url, "--worker-file", "x"])
     capsys.readouterr()
 
 
@@ -499,21 +550,187 @@ def test_a_refusal_by_the_registry_is_a_failed_run(registry, alice, capsys):
 
 
 def test_status_and_terms_read_the_registry_and_blank_anything_secret(registry, alice, capsys):
-    assert miner.main(["status", "--registry", registry.url, "--hotkey-ss58", ALICE]) == 0
+    assert miner.main(["status", "--registry", registry.url]) == 0     # the wallet's, signed
     out = capsys.readouterr().out
     assert registry.requests[-1]["path"] == f"/registry/v1/miners/{ALICE}"
+    assert "view               detailed" in out
     assert "REGISTRYSECRET" not in out and "(not shown)" in out
     # public fields that merely contain the word stay readable
     assert ALICE in out and "ab" * 32 in out and '"input_tokens": 5' in out
-    assert miner.main(["status", "--registry", registry.url]) == 0     # the wallet's hotkey
+    assert miner.main(["status", "--registry", registry.url, "--hotkey-ss58", ALICE]) == 0
     assert registry.requests[-1]["path"] == f"/registry/v1/miners/{ALICE}"
-    capsys.readouterr()
+    assert "x-fugal-signature" not in registry.requests[-1]["headers"]
+    assert "view               public" in capsys.readouterr().out
 
     assert miner.main(["terms", "--registry", registry.url]) == 0
     assert "2026-11-26" in capsys.readouterr().out
     assert miner.terms_version({"terms_version": "7"}) == "7"
     with pytest.raises(miner.Refusal):
         miner.terms_version({"text": "no version here"})
+
+
+def test_status_is_signed_by_the_hotkey_with_a_fresh_nonce(registry, alice, capsys,
+                                                            monkeypatch):
+    """The detailed view needs X-Fugal-Timestamp, X-Fugal-Nonce and
+    X-Fugal-Signature: the hotkey's sr25519 signature, hex, over the
+    canonical JSON of the miner_status_request. Each request has a new nonce.
+    Unsigned (--public, or another address), the public view is shown."""
+    import time
+
+    from bittensor_wallet import Keypair
+
+    for _ in range(2):
+        assert miner.main(["status", "--registry", registry.url]) == 0
+    first, second = [r["headers"] for r in registry.requests[-2:]]
+    for headers in (first, second):
+        ts, nonce, sig = (headers[n] for n in ("x-fugal-timestamp", "x-fugal-nonce",
+                                                "x-fugal-signature"))
+        assert ts.isdigit() and abs(int(ts) - time.time()) < 60
+        assert len(nonce) == 64 and int(nonce, 16) >= 0 and nonce == nonce.lower()
+        body = {"schema": "fugal.inference.miner_status_request/1", "hotkey": ALICE,
+                "nonce": nonce, "timestamp": int(ts)}
+        message = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        assert message == contract.canonical_json(body)
+        assert Keypair(ss58_address=ALICE).verify(message, bytes.fromhex(sig))
+        assert len(bytes.fromhex(sig)) == 64
+    assert first["x-fugal-nonce"] != second["x-fugal-nonce"]
+    assert [d["nonce"] for d in registry.seen_status] == [first["x-fugal-nonce"],
+                                                           second["x-fugal-nonce"]]
+    out = capsys.readouterr().out
+    assert "terms              accepted 2026-11-26, current 2026-11-26" in out
+    assert "worker             w1 active" in out
+
+    headers = miner.status_headers(ALICE, alice, timestamp=1795000000, nonce="ab" * 16)
+    assert headers["X-Fugal-Timestamp"] == "1795000000" and headers["X-Fugal-Nonce"] == "ab" * 16
+    other = contract.ss58_encode(bytes(range(32)))
+    with pytest.raises(miner.Refusal, match="not the hotkey"):
+        miner.status_headers(other, alice)
+
+    assert miner.main(["status", "--registry", registry.url, "--public"]) == 0
+    assert "x-fugal-nonce" not in registry.requests[-1]["headers"]
+    out = capsys.readouterr().out
+    assert "view               public" in out and "workers            1 active of 1" in out
+    assert "offers             1 eligible of 1" in out
+
+    # a signature the registry refuses (another key's) is a failed run, with a hint
+    bob = Keypair.create_from_uri("//Bob")
+    impostor = type("Impostor", (), {"ss58_address": ALICE, "sign": staticmethod(bob.sign)})()
+    monkeypatch.setattr(miner, "load_keypair", lambda *a, **k: impostor)
+    assert miner.main(["status", "--registry", registry.url]) == 1
+    out = capsys.readouterr().out
+    assert "HTTP 401" in out and "refused the signature" in out
+
+
+def test_status_summaries_read_either_shape():
+    public = miner.status_summary({"view": "public", "registered": False, "active": False,
+                                   "workers": {"total": 0, "active": 0},
+                                   "offers": {"total": 0, "eligible": 0}})
+    assert public[0].startswith("view               public")
+    assert "registered         False   active False" in public
+    detailed = miner.status_summary({"view": "detailed", "terms": {
+        "accepted_version": "1", "current_version": "2", "current": False},
+        "suspended_by_operator": True, "workers": [], "offers": []})
+    assert any("not current" in line for line in detailed)
+    assert "suspended          by the operator" in detailed
+    assert miner.status_summary(None) == [] and miner.status_summary({"x": 1}) == []
+
+
+# --- the terms are accepted before keys are pushed ------------------------------
+
+
+def _terms_args(registry, tmp_path, *more) -> list[str]:
+    return ["--registry", registry.url, "--terms-record", str(tmp_path / "terms.json"), *more]
+
+
+def _push_args(tmp_path, *more) -> list[str]:
+    return ["--mock", "--provision-address", "http://127.0.0.1:9",
+            "--relay", "https://127.0.0.1:9", "--hotkey-ss58", ALICE,
+            "--node-secret-file", _private_file(tmp_path / "node.secret", NODE_SECRET + "\n"),
+            *_key_args(tmp_path), "--out", str(tmp_path / "worker.json"), *more]
+
+
+@pytest.fixture
+def push_log(monkeypatch, tmp_path, registry):
+    calls = []
+
+    def push(provision_address, relay_url, payload, **kw):
+        calls.append(prov.recorded_terms(str(tmp_path / "terms.json"), registry.url,
+                                         payload["hotkey_ss58"]))
+        return {"hotkey": payload["hotkey_ss58"], "td_pubkey": "ab" * 32,
+                "tls_spki_sha256": "cd" * 32, "providers": [], "relay": relay_url,
+                "relay_version": "x", "attested": {"kind": "mock"}}
+
+    monkeypatch.setattr(prov, "provision", push)
+    return calls
+
+
+def test_keys_are_not_pushed_before_the_current_terms_are_accepted(registry, push_log,
+                                                                    tmp_path, capsys,
+                                                                    monkeypatch):
+    # no registry, no push
+    assert prov.main(_push_args(tmp_path)) == 1
+    assert "--registry is required" in capsys.readouterr().err
+    # no acceptance, and no terminal to ask at: refused before the relay
+    monkeypatch.setattr(prov.sys.stdin, "isatty", lambda: False, raising=False)
+    assert prov.main(_push_args(tmp_path, *_terms_args(registry, tmp_path))) == 1
+    printed = capsys.readouterr()
+    assert "--accept-terms 2026-11-26" in printed.err and "Nothing was pushed" in printed.err
+    assert "miner terms        version 2026-11-26" in printed.out     # shown before asking
+    # a version that is not the current one
+    assert prov.main(_push_args(tmp_path, *_terms_args(registry, tmp_path, "--accept-terms",
+                                                       "2025-01-01"))) == 1
+    assert "says '2025-01-01'" in capsys.readouterr().err
+    assert push_log == [] and not (tmp_path / "terms.json").exists()
+    assert [r["path"] for r in registry.requests] == ["/registry/v1/terms"] * 2
+
+    # accepted: recorded first, then pushed
+    assert prov.main(_push_args(tmp_path, *_terms_args(registry, tmp_path, "--accept-terms",
+                                                       "2026-11-26"))) == 0, \
+        capsys.readouterr().err
+    assert len(push_log) == 1 and push_log[0]["version"] == "2026-11-26"
+    assert stat.S_IMODE(os.stat(tmp_path / "terms.json").st_mode) == 0o600
+    _no_secret_in((tmp_path / "terms.json").read_text())
+    # a later push of the same hotkey needs no second acceptance
+    assert prov.main(_push_args(tmp_path, *_terms_args(registry, tmp_path))) == 0
+    assert len(push_log) == 2 and "terms accepted" in capsys.readouterr().out
+    # new terms: refused again until the new version is accepted
+    registry.terms = {"version": "2026-12-01", "text_sha256": "ef" * 32}
+    assert prov.main(_push_args(tmp_path, *_terms_args(registry, tmp_path))) == 1
+    assert len(push_log) == 2 and "2026-12-01" in capsys.readouterr().err
+
+
+def test_terms_are_accepted_at_a_terminal_or_with_terms_only(registry, push_log, tmp_path,
+                                                             capsys):
+    record = str(tmp_path / "terms.json")
+    asked = []
+    row = prov.accept_terms(registry.url, ALICE, record_path=record, interactive=True,
+                            ask=lambda prompt: asked.append(prompt) or "2026-11-26")
+    assert row["version"] == "2026-11-26" and "2026-11-26" in asked[0]
+    assert prov.recorded_terms(record, registry.url + "/", ALICE)["version"] == "2026-11-26"
+    with pytest.raises(prov.Refusal, match="not accepted"):
+        prov.accept_terms(registry.url, ALICE, record_path=str(tmp_path / "other.json"),
+                          interactive=True, ask=lambda prompt: "yes")
+    capsys.readouterr()
+
+    # --terms-only: a new version accepted without contacting a relay or pushing
+    registry.terms = {"version": "2026-12-01", "text_sha256": "ef" * 32}
+    assert prov.main(["--terms-only", "--hotkey-ss58", ALICE, "--accept-terms", "2026-12-01",
+                      *_terms_args(registry, tmp_path)]) == 0
+    assert prov.recorded_terms(record, registry.url, ALICE)["text_sha256"] == "ef" * 32
+    assert push_log == []
+    assert prov.main(["--terms-only", "--hotkey-ss58", "5Fnot-an-address",
+                      *_terms_args(registry, tmp_path)]) == 1
+    assert prov.main(["--terms-only", "--hotkey-ss58", ALICE]) == 1
+    assert "--registry" in capsys.readouterr().err
+
+
+def test_the_recorded_acceptance_is_what_register_reads(registry, tmp_path):
+    record = str(tmp_path / "terms.json")
+    prov.record_terms(record, registry.url, ALICE, {"version": "7", "text_sha256": ""})
+    assert miner.terms_record(record, registry.url, ALICE)["version"] == "7"
+    assert miner.terms_record(record, registry.url, "5Other") is None
+    assert prov.TERMS_RECORD_SCHEMA == miner.TERMS_RECORD_SCHEMA
+    assert prov.DEFAULT_TERMS_RECORD == miner.DEFAULT_TERMS_RECORD
 
 
 def test_an_unreachable_registry_is_a_refusal_not_a_traceback(alice, capsys):
@@ -533,3 +750,28 @@ def test_the_documents_are_signed_over_canonical_json_without_the_signature(alic
     # signing again replaces an old signature instead of signing over it
     again = miner.signed({**doc, "signature": "stale"}, alice)
     assert alice.verify(contract.canonical_json(body), bytes.fromhex(again["signature"]))
+
+
+def test_the_guides_put_the_terms_before_the_push():
+    """docs/INFERENCE_MINING.md, docs/INFERENCE_MINER_TERMS.md and the relay's
+    README describe the order the scripts enforce: the terms are accepted at
+    provisioning, before any key is pushed, and registration sends the
+    recorded version (it takes no version of its own)."""
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    guide = (root / "docs" / "INFERENCE_MINING.md").read_text(encoding="utf-8")
+    step3 = guide.split("### Step 3", 1)[1].split("### Step 4", 1)[0]
+    step4 = guide.split("### Step 4", 1)[1].split("### Step 5", 1)[0]
+    assert "--registry https://<gateway>" in step3 and "--accept-terms" in step3
+    assert step3.index("The terms come first") < step3.index("Keys never go on the command line")
+    assert "--accept-terms" not in step4 and "--terms-only" in step4
+    assert "X-Fugal-Signature" in guide.split("### Step 5", 1)[1]
+    terms = (root / "docs" / "INFERENCE_MINER_TERMS.md").read_text(encoding="utf-8")
+    assert "before your provider API keys are first pushed into a\nrelay" in terms
+    readme = (root / "deploy" / "relay" / "README.md").read_text(encoding="utf-8")
+    assert readme.index("--registry https://<gateway> \\\n    --provision-address") < \
+        readme.index("inference_miner.py register")
+    for text in (guide, readme):
+        for block in text.split("inference_miner.py register")[1:]:
+            assert "--accept-terms" not in block.split("```")[0].split("python ")[0]

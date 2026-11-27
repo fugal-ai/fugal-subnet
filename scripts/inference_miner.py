@@ -4,7 +4,7 @@
     python scripts/inference_miner.py terms    --registry https://<gateway>
     python scripts/inference_miner.py register --registry https://<gateway> \
         --worker-file relay-worker.json --node-secret-file ~/.fugal/relay-node.secret \
-        --accept-terms <version> --wallet <coldkey name> --hotkey <hotkey name>
+        --wallet <coldkey name> --hotkey <hotkey name>
     python scripts/inference_miner.py offer    --registry https://<gateway> \
         --provider anthropic --model <model id> --discount-bp 1500 \
         --wallet <coldkey name> --hotkey <hotkey name>
@@ -12,7 +12,9 @@
         --provider anthropic --model <model id> \
         --wallet <coldkey name> --hotkey <hotkey name>
     python scripts/inference_miner.py status   --registry https://<gateway> \
-        --hotkey-ss58 <address>
+        --wallet <coldkey name> --hotkey <hotkey name>
+    python scripts/inference_miner.py status   --registry https://<gateway> \
+        --hotkey-ss58 <address>                  # the public view of any hotkey
 
 `register` sends a `worker_registration` document built from the public
 record `scripts/inference_provision.py` wrote (the hotkey, the relay's
@@ -34,9 +36,20 @@ the signature is sent as hex. The hotkey is read from the local wallet
 directory and never leaves this machine; nothing this script prints holds a
 key or the node secret.
 
-TERMS. Registering accepts the registry's terms, so it is never done for you:
-read them (`terms`), then pass the version you accept as --accept-terms. The
-run refuses when that is not the version the registry currently publishes.
+TERMS. The terms are accepted before any key is pushed into a relay, by
+`scripts/inference_provision.py` (which shows them, asks, and records the
+version you accepted in --terms-record). `register` sends that recorded
+version, and refuses when there is none for the hotkey at this registry or
+when the registry now publishes another version: accept the new one with
+`scripts/inference_provision.py --terms-only` first. It is never done for you.
+
+STATUS. The registry gives the detailed view of a hotkey (endpoints,
+per-offer eligibility and reasons, attestation and probe failures) only to a
+request signed by that hotkey: `status` signs one with the wallet's hotkey
+(three headers: X-Fugal-Timestamp, X-Fugal-Nonce, X-Fugal-Signature over the
+canonical JSON of a `miner_status_request`). With --hotkey-ss58 for another
+address, or --public, the request is unsigned and the registry answers its
+short public view: registered or not, active or not, and counts.
 """
 from __future__ import annotations
 
@@ -44,6 +57,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import stat
 import sys
 import time
@@ -57,6 +71,12 @@ WORKERS_PATH = "/registry/v1/workers"
 OFFERS_PATH = "/registry/v1/offers"
 MINERS_PATH = "/registry/v1/miners/"
 TERMS_PATH = "/registry/v1/terms"
+# The signed status request (the gateway's registry, "Status").
+STATUS_REQUEST_SCHEMA = "fugal.inference.miner_status_request/1"
+# The local record scripts/inference_provision.py writes when the terms are
+# accepted (one row per registry and hotkey).
+TERMS_RECORD_SCHEMA = "fugal.inference.terms_acceptance/1"
+DEFAULT_TERMS_RECORD = "~/.fugal/inference-terms.json"
 
 # Field names a registry answer is not printed under. Public names that only
 # contain the word (hotkey, td_pubkey, input_tokens) are left alone.
@@ -132,6 +152,77 @@ def offer_withdrawal(*, hotkey: str, provider: str, model: str, keypair,
     }, keypair)
     _validate(doc, "offer_withdrawal")
     return doc
+
+
+def status_headers(hotkey: str, keypair, *, timestamp: int | None = None,
+                   nonce: str | None = None) -> dict:
+    """The three headers of a signed status request: the hotkey's sr25519
+    signature, hex, over the canonical JSON of
+    {"schema", "hotkey", "nonce", "timestamp"}, with a fresh random nonce."""
+    from fugal_subnet.inference.relay.contract import canonical_json
+
+    if getattr(keypair, "ss58_address", None) != hotkey:
+        raise Refusal("the wallet's hotkey is not the hotkey whose status is asked for")
+    ts = int(time.time()) if timestamp is None else int(timestamp)
+    nonce = secrets.token_hex(32) if nonce is None else nonce
+    body = {"schema": STATUS_REQUEST_SCHEMA, "hotkey": hotkey, "nonce": nonce, "timestamp": ts}
+    return {"X-Fugal-Timestamp": str(ts), "X-Fugal-Nonce": nonce,
+            "X-Fugal-Signature": bytes(keypair.sign(canonical_json(body))).hex()}
+
+
+def status_summary(body) -> list[str]:
+    """A few readable lines for either view the registry answers: the public
+    one (unsigned) or the detailed one (signed by the hotkey)."""
+    if not isinstance(body, dict):
+        return []
+    lines = []
+    workers, offers = body.get("workers"), body.get("offers")
+    if body.get("view") == "public":
+        w = workers if isinstance(workers, dict) else {}
+        o = offers if isinstance(offers, dict) else {}
+        lines.append("view               public (sign with the hotkey for the detailed view)")
+        lines.append(f"registered         {body.get('registered')}   active {body.get('active')}")
+        lines.append(f"workers            {w.get('active')} active of {w.get('total')}")
+        lines.append(f"offers             {o.get('eligible')} eligible of {o.get('total')}")
+        return lines
+    if body.get("view") == "detailed":
+        terms = body.get("terms") if isinstance(body.get("terms"), dict) else {}
+        lines.append("view               detailed (signed by the hotkey)")
+        lines.append(f"terms              accepted {terms.get('accepted_version')}, current "
+                     f"{terms.get('current_version')}"
+                     + ("" if terms.get("current", True) else
+                        "  <- not current: accept them again and register again"))
+        if body.get("suspended_by_operator"):
+            lines.append("suspended          by the operator")
+        for w in workers if isinstance(workers, list) else []:
+            if isinstance(w, dict):
+                reason = f" ({w.get('reason')})" if w.get("reason") else ""
+                lines.append(f"worker             {w.get('worker_id')} {w.get('state')}{reason}")
+        for o in offers if isinstance(offers, list) else []:
+            if isinstance(o, dict):
+                lines.append(f"offer              {o.get('provider')} {o.get('model')} "
+                             f"eligible {o.get('eligible')}")
+    return lines
+
+
+def terms_record(path: str, registry: str, hotkey: str) -> dict | None:
+    """The acceptance scripts/inference_provision.py recorded for this hotkey
+    at this registry, or None."""
+    path = os.path.expanduser(path)
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        raise Refusal(f"the terms record at {path} is unreadable") from None
+    if not isinstance(doc, dict) or doc.get("schema") != TERMS_RECORD_SCHEMA:
+        raise Refusal(f"the terms record at {path} is not one inference_provision.py wrote")
+    for row in doc.get("acceptances") or []:
+        if isinstance(row, dict) and row.get("registry") == registry \
+                and row.get("hotkey") == hotkey and isinstance(row.get("version"), str):
+            return row
+    return None
 
 
 def withdrawal_path(provider: str, model: str) -> str:
@@ -241,14 +332,20 @@ def cmd_register(args) -> int:
     with open(os.path.expanduser(args.worker_file), encoding="utf-8") as f:
         record = json.load(f)
     endpoint = args.endpoint or record.get("relay", "")
+    accept_first = ("accept them with scripts/inference_provision.py --terms-only --registry "
+                    f"{base} --hotkey-ss58 {record.get('hotkey', '<address>')}")
+    accepted = terms_record(args.terms_record, base, record.get("hotkey", ""))
+    if accepted is None:
+        raise Refusal(f"no terms acceptance is recorded for this hotkey at {base} "
+                      f"({args.terms_record}): the terms are accepted before keys are pushed; "
+                      + accept_first)
     status, body = call("GET", base + TERMS_PATH, timeout=args.timeout)
     if status != 200:
         raise Refusal(f"could not read the registry's terms (HTTP {status})")
     current = terms_version(body)
-    if args.accept_terms != current:
-        raise Refusal(f"the registry's terms are version {current!r} and --accept-terms says "
-                      f"{args.accept_terms!r}: read them (the `terms` command) and pass the "
-                      "version you accept")
+    if accepted["version"] != current:
+        raise Refusal(f"the registry's terms are now version {current!r} and you accepted "
+                      f"{accepted['version']!r}: read the new version and " + accept_first)
     if not base.startswith("https://") and not args.insecure_registry:
         raise Refusal("a registration carries the node secret and is refused over plain http "
                       "(--insecure-registry allows it, for a local rehearsal)")
@@ -285,11 +382,21 @@ def cmd_withdraw(args) -> int:
 
 
 def cmd_status(args) -> int:
-    hotkey = args.hotkey_ss58
-    if not hotkey:
-        hotkey = load_keypair(args.wallet, args.hotkey, args.wallet_path).ss58_address
+    headers = None
+    if args.hotkey_ss58:
+        hotkey = args.hotkey_ss58                      # anyone's: the public view
+    else:
+        keypair = load_keypair(args.wallet, args.hotkey, args.wallet_path)
+        hotkey = keypair.ss58_address
+        if not args.public:
+            headers = status_headers(hotkey, keypair)
     status, body = call("GET", _registry(args.registry) + MINERS_PATH + quote(hotkey, safe=""),
-                        timeout=args.timeout)
+                        headers=headers, timeout=args.timeout)
+    for line in status_summary(body) if 200 <= status < 300 else []:
+        print(line)
+    if status == 401 and headers:
+        print("the registry refused the signature: is the wallet's hotkey this one, and is "
+              "this machine's clock right (the timestamp must be within minutes)?")
     return _report("status", status, body)
 
 
@@ -317,8 +424,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--endpoint", default="",
                    help="https://<host>:<port> the gateway reaches the relay at "
                         "(default: the address it was provisioned at)")
-    p.add_argument("--accept-terms", required=True, metavar="VERSION",
-                   help="the terms version you have read and accept")
+    p.add_argument("--terms-record", default=DEFAULT_TERMS_RECORD,
+                   help="where scripts/inference_provision.py recorded the terms you accepted")
     p.add_argument("--node-secret-file", required=True,
                    help="the 0600 file the provisioning push read the node secret from")
     p.add_argument("--insecure-registry", action="store_true",
@@ -341,7 +448,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("status", help="what the registry holds for a hotkey")
     common(p, wallet=True)
-    p.add_argument("--hotkey-ss58", default="", help="address to look up (else the wallet's)")
+    p.add_argument("--hotkey-ss58", default="",
+                   help="another address to look up: unsigned, the public view only")
+    p.add_argument("--public", action="store_true",
+                   help="send the wallet hotkey's request unsigned (the public view)")
     p.set_defaults(run=cmd_status)
     return ap
 

@@ -49,9 +49,11 @@ Validators turn that record into mechanism-1 weights.
   a model maker called directly, or from one of the attested hosts on the fixed
   list inside the relay image. Resellers and aggregators are not allowed.
 - **A GCP project with Intel TDX VMs.** The relay image is approved on GCP only.
-- **Acceptance of the [miner terms](INFERENCE_MINER_TERMS.md).** You accept when
-  you register the worker (Step 4), by naming the version the registry
-  publishes. Acceptance is recorded against your hotkey.
+- **Acceptance of the [miner terms](INFERENCE_MINER_TERMS.md).** You accept
+  before your provider keys are first pushed into a relay (Step 3): the
+  provisioning script shows the version the registry publishes and pushes
+  nothing until you accept it. Registering (Step 4) sends that version, and
+  the registry records it against your hotkey.
 - Python 3.11-3.12 and the repo set up as in the Miner Guide, to run the
   scripts (`scripts/inference_provision.py` and `scripts/inference_miner.py`).
 
@@ -108,10 +110,11 @@ attests to. The first two must be the approved entry
 (`<base_measurement>:<compose_hash>`); the instance id must be the one you
 created.
 
-### Step 3: Push your keys
+### Step 3: Accept the terms and push your keys
 
 ```bash
 python scripts/inference_provision.py \
+    --registry https://<gateway> \
     --provision-address http://<ip>:8444 --relay https://<ip>:8443 \
     --approved <base_measurement>:<compose_hash> --instance-id <from --inspect> \
     --hotkey-ss58 <your hotkey's address> \
@@ -119,6 +122,21 @@ python scripts/inference_provision.py \
     --key-file anthropic=~/.fugal/anthropic.keys \
     --key-file openai=~/.fugal/openai.keys \
     --out relay-worker.json
+```
+
+**The terms come first.** Before it contacts the relay, the script reads the
+registry's current terms (`GET /registry/v1/terms`: a version and the sha256
+of the exact text), prints them with a short summary, and asks you to type the
+version to accept. For a run without a terminal, pass `--accept-terms
+<version>` once you have read them; a version that is not the current one is
+refused. The acceptance is recorded on your machine (`--terms-record`, default
+`~/.fugal/inference-terms.json`, mode 0600), and no key is pushed without it.
+A later push for the same hotkey and the same terms does not ask again. When
+the registry publishes a new version, accept it without a push:
+
+```bash
+python scripts/inference_provision.py --terms-only --registry https://<gateway> \
+    --hotkey-ss58 <your hotkey's address>
 ```
 
 Keys never go on the command line. Each `--key-file` is `PROVIDER=PATH`: a file
@@ -140,15 +158,16 @@ push and a new registration.
 
 ### Step 4: Register and declare offers
 
-Read the miner terms the registry publishes, then register and offer. You
-accept the terms by passing their version to `register`; it is never done for
-you, and the run refuses a version that is not the current one.
+Register and offer. `register` sends the terms version you accepted in Step 3
+(read from `--terms-record`); it refuses when none is recorded for the hotkey
+at this registry, or when the registry now publishes another version (accept
+it with `--terms-only` first). `inference_miner.py terms` prints the current
+terms at any time.
 
 ```bash
-python scripts/inference_miner.py terms --registry https://<gateway>
 python scripts/inference_miner.py register --registry https://<gateway> \
     --worker-file relay-worker.json --node-secret-file ~/.fugal/relay-node.secret \
-    --accept-terms <version> --wallet <coldkey name> --hotkey <hotkey name>
+    --wallet <coldkey name> --hotkey <hotkey name>
 python scripts/inference_miner.py offer --registry https://<gateway> \
     --provider anthropic --model <model id> --discount-bp 1500 \
     --wallet <coldkey name> --hotkey <hotkey name>
@@ -181,15 +200,24 @@ withdrawal first: to be confirmed.*
 
 ```bash
 python scripts/inference_miner.py status --registry https://<gateway> \
-    --hotkey-ss58 <your hotkey's address>
+    --wallet <coldkey name> --hotkey <hotkey name>
 ```
 
-It prints what the registry holds for the hotkey. You want to see that the
-worker is registered, that its attestation was accepted, and that it is
-eligible. If it is not eligible, see
-[What Makes a Worker Ineligible](#what-makes-a-worker-ineligible).
+The registry gives the detailed view (each worker's state and reason, its
+attestation and health, each offer's eligibility, whether your accepted terms
+are current) only to a request signed by that hotkey. The script signs it with
+your wallet's hotkey: three headers, `X-Fugal-Timestamp` (Unix seconds),
+`X-Fugal-Nonce` (fresh random hex) and `X-Fugal-Signature` (the hotkey's
+sr25519 signature over the canonical JSON of
+`{"schema":"fugal.inference.miner_status_request/1","hotkey":...,"nonce":...,"timestamp":...}`).
+Keep your clock right: the timestamp must be within a few minutes of the
+gateway's. With `--hotkey-ss58 <address>` (any hotkey) or `--public` the
+request is unsigned and the registry answers a short public view: registered
+or not, active or not, and counts of workers and offers.
 
-*The fields of the status output: to be confirmed.*
+You want to see that the worker is registered, that its attestation was
+accepted, and that it is eligible. If it is not eligible, see
+[What Makes a Worker Ineligible](#what-makes-a-worker-ineligible).
 
 ## How Payment Works
 

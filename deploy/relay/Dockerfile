@@ -37,15 +37,20 @@ RUN uv venv /app/.venv \
 
 # The code, and only the code the relay imports. Every file here is measured
 # surface; tests/test_inference_relay_image.py holds this list equal to what
-# `import fugal_subnet.inference.relay.server` actually loads.
-#   inference/        the relay, with upstreams.json: the only hosts it calls
-#   tee/dstack_client the guest agent socket (quotes)
-#   tee/provision     the sealed channel's primitives
-#   tee/runtime, config   the synthetic quote of --mock-attestation only
+# `import fugal_subnet.inference.relay.server` actually loads, and to the
+# relay's import list (scripts/check_safety_invariants.py,
+# MECH1_RELAY_MAY_IMPORT): none of the validator's side of the package.
+#   inference/__init__  the package file on the relay's import path (it loads
+#                       nothing of the validator's side on import)
+#   inference/relay/    the relay, with upstreams.json: the only hosts it calls
+#   tee/dstack_client   the guest agent socket (quotes)
+#   tee/provision       the sealed channel's primitives
+#   tee/runtime, config the synthetic quote of --mock-attestation only
 COPY fugal_subnet/__init__.py fugal_subnet/config.py /app/fugal_subnet/
 COPY fugal_subnet/tee/__init__.py fugal_subnet/tee/dstack_client.py \
      fugal_subnet/tee/provision.py fugal_subnet/tee/runtime.py /app/fugal_subnet/tee/
-COPY fugal_subnet/inference/ /app/fugal_subnet/inference/
+COPY fugal_subnet/inference/__init__.py /app/fugal_subnet/inference/
+COPY fugal_subnet/inference/relay/ /app/fugal_subnet/inference/relay/
 
 RUN groupadd --gid 10001 fugal \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent fugal

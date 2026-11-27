@@ -71,8 +71,12 @@ dstack-cloud status                                # public IP
 # What is it? Pushes nothing.
 python scripts/inference_provision.py --inspect --provision-address http://<ip>:8444
 
-# Verify, push the keys sealed, verify what it then attests, write the public record.
+# Show the registry's miner terms and accept them (recorded locally; asked at a
+# terminal, or --accept-terms <version>), then verify, push the keys sealed,
+# verify what it then attests, write the public record. No key is pushed before
+# the current terms are accepted.
 python scripts/inference_provision.py \
+    --registry https://<gateway> \
     --provision-address http://<ip>:8444 --relay https://<ip>:8443 \
     --approved <base>:<compose_hash> --instance-id <from --inspect> \
     --hotkey-ss58 <hotkey address> \
@@ -80,14 +84,17 @@ python scripts/inference_provision.py \
     --key-file anthropic=~/.fugal/anthropic.keys --key-file openai=~/.fugal/openai.keys \
     --out relay-worker.json
 
-# Read the terms, then register and offer.
-python scripts/inference_miner.py terms    --registry https://<gateway>
+# Register (sends the terms version you accepted above) and offer.
 python scripts/inference_miner.py register --registry https://<gateway> \
     --worker-file relay-worker.json --node-secret-file ~/.fugal/relay-node.secret \
-    --accept-terms <version> --wallet <name> --hotkey <name>
+    --wallet <name> --hotkey <name>
 python scripts/inference_miner.py offer    --registry https://<gateway> \
     --provider anthropic --model <model id> --discount-bp 1500 --wallet <name> --hotkey <name>
-python scripts/inference_miner.py status   --registry https://<gateway> --hotkey-ss58 <address>
+# Signed by the hotkey: the detailed view (--hotkey-ss58 <address>: anyone's public view).
+python scripts/inference_miner.py status   --registry https://<gateway> --wallet <name> --hotkey <name>
+# New terms later: accept them without a push, then register again.
+python scripts/inference_provision.py --terms-only --registry https://<gateway> \
+    --hotkey-ss58 <hotkey address>
 # Take an offer back.
 python scripts/inference_miner.py withdraw --registry https://<gateway> \
     --provider anthropic --model <model id> --wallet <name> --hotkey <name>
@@ -121,7 +128,7 @@ over https only.
 
 ```bash
 python -m fugal_subnet.inference.relay --mock-attestation --port 8443 --provision-port 8444
-python scripts/inference_provision.py --mock \
+python scripts/inference_provision.py --mock --registry http://127.0.0.1:<registry port> \
     --provision-address http://127.0.0.1:8444 --relay https://127.0.0.1:8443 \
     --hotkey-ss58 <address> --node-secret-file /tmp/node.secret \
     --key-file anthropic=/tmp/anthropic.keys

@@ -34,9 +34,9 @@ MAY_IMPORT = {
 HEAVY = ("torch", "numpy", "transformers", "bittensor", "datasets", "pydantic")
 
 
-def _loaded_by_the_relay() -> dict:
+def _loaded_by_the_relay(path: pathlib.Path = ROOT) -> dict:
     """Run the relay's imports in a fresh interpreter, both attestation paths
-    included, and report what was loaded."""
+    included, and report what was loaded. `path` is the tree on PYTHONPATH."""
     code = (
         "import json, sys\n"
         "import fugal_subnet.inference.relay.__main__\n"
@@ -45,22 +45,37 @@ def _loaded_by_the_relay() -> dict:
         "import fugal_subnet.tee.dstack_client\n"
         "print(json.dumps(sorted(sys.modules)))\n"
     )
-    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True,
-                         timeout=120, env={"PYTHONPATH": str(ROOT), "PATH": ""})
+    out = subprocess.run([sys.executable, "-c", code], cwd=path, capture_output=True, text=True,
+                         timeout=120, env={"PYTHONPATH": str(path), "PATH": ""})
     assert out.returncode == 0, out.stderr
     modules = json.loads(out.stdout.strip().splitlines()[-1])
     return {"ours": {m for m in modules if m.split(".")[0] in ("fugal_subnet", "neurons")},
             "top": {m.split(".")[0] for m in modules}}
 
 
+def _copies() -> list[tuple[list[str], str]]:
+    """Each COPY line of the Dockerfile as (source paths, destination)."""
+    text = DOCKERFILE.replace("\\\n", " ")
+    return [(line.split()[1:-1], line.split()[-1]) for line in text.splitlines()
+            if line.startswith("COPY ")]
+
+
 def _copied_paths() -> list[str]:
     """Every source path a COPY line of the Dockerfile names."""
-    text = DOCKERFILE.replace("\\\n", " ")
-    out = []
-    for line in text.splitlines():
-        if line.startswith("COPY "):
-            out.extend(line.split()[1:-1])
-    return out
+    return [src for sources, _ in _copies() for src in sources]
+
+
+# The validator's side of the package: none of it belongs in the relay's image.
+VALIDATOR_SIDE = ("mech1", "scoring", "activation", "artifact", "pool", "ledger_scorer",
+                  "attacks", "approved")
+
+
+def _safety():
+    spec = importlib.util.spec_from_file_location("check_safety_invariants",
+                                                  ROOT / "scripts" / "check_safety_invariants.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_the_relay_imports_nothing_heavy_and_only_what_is_listed():
@@ -69,6 +84,10 @@ def test_the_relay_imports_nothing_heavy_and_only_what_is_listed():
     outside = {m for m in loaded["ours"]
                if not (m == "fugal_subnet.inference" or m.startswith("fugal_subnet.inference."))}
     assert outside == MAY_IMPORT, sorted(outside ^ MAY_IMPORT)
+    package = {m for m in loaded["ours"] - outside
+               if not m.startswith("fugal_subnet.inference.relay")}
+    assert package == {"fugal_subnet.inference"}, (
+        "the relay loads the validator's side of the package", sorted(package))
     assert "aiohttp" in loaded["top"] and "cryptography" in loaded["top"]
 
 
@@ -81,17 +100,69 @@ def test_the_dockerfile_copies_every_file_the_relay_imports_and_no_more():
         path = next(c for c in candidates if (ROOT / c).exists())
         assert any(path == c or (c.endswith("/") and path.startswith(c)) for c in copied), \
             f"{path} is imported by the relay but not copied into its image"
-    # only the package is copied whole; the rest is named file by file
-    assert [c for c in copied if c.endswith("/")] == ["fugal_subnet/inference/"]
+    # only the relay's own package is copied whole; the rest is named file by file
+    assert [c for c in copied if c.endswith("/")] == ["fugal_subnet/inference/relay/"]
     assert set(copied) == {
         "deploy/relay/requirements.txt", "fugal_subnet/__init__.py", "fugal_subnet/config.py",
         "fugal_subnet/tee/__init__.py", "fugal_subnet/tee/dstack_client.py",
         "fugal_subnet/tee/provision.py", "fugal_subnet/tee/runtime.py",
-        "fugal_subnet/inference/"}
+        "fugal_subnet/inference/__init__.py", "fugal_subnet/inference/relay/"}
     for forbidden in ("neurons", "scripts", "data", "tests", ".env"):
         assert not any(c.split("/")[0] == forbidden for c in copied)
     # the upstream list rides with the package it is beside
     assert (ROOT / "fugal_subnet/inference/relay/upstreams.json").is_file()
+
+
+def test_the_images_copied_paths_are_within_the_relays_import_list():
+    """Every code path the image copies is a module the relay may import
+    (MECH1_RELAY_MAY_IMPORT), the relay package itself, or a package
+    `__init__` on the relay package's import path. The validator's scorer
+    and its attack suite are not in the image."""
+    safety = _safety()
+    relay = safety.MECH1_RELAY_PACKAGE
+    parents = {".".join(relay.split(".")[:i]) for i in range(1, relay.count(".") + 1)}
+    allowed = set(safety.MECH1_RELAY_MAY_IMPORT) | parents
+    for path in _copied_paths():
+        if path == "deploy/relay/requirements.txt":
+            continue
+        assert path.startswith("fugal_subnet/"), path
+        if path.endswith("/"):
+            module = path.rstrip("/").replace("/", ".")
+            assert module == relay, f"{path}: only the relay package is copied whole"
+            continue
+        assert path.endswith(".py"), path
+        module = path[:-3].replace("/", ".").removesuffix(".__init__")
+        assert module in allowed, f"{path} ({module}) is not on the relay's import list"
+    for name in VALIDATOR_SIDE:
+        file = f"fugal_subnet/inference/{name}.py"
+        assert (ROOT / file).is_file() and not any(
+            file == c or (c.endswith("/") and file.startswith(c)) for c in _copied_paths()), file
+    assert parents == {"fugal_subnet", "fugal_subnet.inference"}
+
+
+def test_the_relay_runs_from_exactly_the_files_the_image_copies(tmp_path):
+    """The COPY lines laid out as the image lays them out (no image is built):
+    the relay's imports, both attestation paths, succeed from that tree alone
+    and load nothing of the validator's side."""
+    import shutil
+
+    app = tmp_path / "app"
+    for sources, dest in _copies():
+        assert dest.startswith("/app/")
+        target = app / dest[len("/app/"):]
+        for src in sources:
+            if src == "deploy/relay/requirements.txt":
+                continue
+            if src.endswith("/"):
+                shutil.copytree(ROOT / src, target, ignore=shutil.ignore_patterns("__pycache__"),
+                                dirs_exist_ok=True)
+            else:
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / src, target / pathlib.Path(src).name)
+    assert not (app / "fugal_subnet" / "inference" / "attacks.py").exists()
+    loaded = _loaded_by_the_relay(app)
+    assert not {f"fugal_subnet.inference.{n}" for n in VALIDATOR_SIDE} & loaded["ours"]
+    assert "fugal_subnet.inference.relay.server" in loaded["ours"]
 
 
 def test_the_image_is_built_from_the_miners_base_by_digest_and_runs_unprivileged():

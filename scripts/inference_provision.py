@@ -3,7 +3,11 @@
 
     python scripts/inference_provision.py --inspect --provision-address http://<ip>:8444
 
+    python scripts/inference_provision.py --terms-only --registry https://<gateway> \
+        --hotkey-ss58 <the miner's hotkey address> [--accept-terms <version>]
+
     python scripts/inference_provision.py \
+        --registry https://<gateway> [--accept-terms <version>] \
         --provision-address http://<ip>:8444 --relay https://<ip>:8443 \
         --approved <base_measurement>:<compose_hash> --instance-id <hex> \
         --hotkey-ss58 <the miner's hotkey address> \
@@ -15,6 +19,15 @@
 What happens, in this order, and nothing is sent before the step above it
 passes:
 
+  0. THE TERMS. The registry's current miner terms (`GET /registry/v1/terms`:
+     a version and the sha256 of the exact text) are shown, and you accept
+     that version, or have already accepted it for this hotkey at this
+     registry. Acceptance is explicit: typed at the prompt, or given as
+     --accept-terms <version> for a run without a terminal, and it must name
+     the current version. It is recorded locally (--terms-record, default
+     ~/.fugal/inference-terms.json), and no key is pushed without it.
+     `scripts/inference_miner.py register` sends the recorded version. When
+     the terms change, `--terms-only` accepts the new version without a push.
   1. The relay is asked for a quote over a fresh nonce and the hash of the
      key it offers to be encrypted to. The quote must be over exactly that,
      the base measurement must be the approved one, the event log must replay
@@ -52,15 +65,36 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import secrets
 import ssl
 import stat
 import sys
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+
+TERMS_PATH = "/registry/v1/terms"
+# The local record of what this machine's operator accepted (read by
+# scripts/inference_miner.py register). Not a document the registry reads.
+TERMS_RECORD_SCHEMA = "fugal.inference.terms_acceptance/1"
+DEFAULT_TERMS_RECORD = "~/.fugal/inference-terms.json"
+_TERMS_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+# What accepting means, in short (docs/INFERENCE_MINER_TERMS.md is the text).
+TERMS_SUMMARY = (
+    "You confirm your provider accounts permit supplying capacity this way; their",
+    "  compliance is yours, and the operator is not liable for a provider's action.",
+    "You supply only capacity you are authorised to supply, from the permitted",
+    "  upstreams built into the relay image, and keep to the discounts you declare.",
+    "You are paid in the subnet's alpha, not dollars: weight is dollars served over",
+    "  the larger of the epoch's pool and all miners' earnings. You pay your provider",
+    "  bill yourself and carry the price and scaling risk.",
+    "A worker that fails its checks can be suspended, and earns nothing meanwhile.",
+)
 
 
 class Refusal(RuntimeError):
@@ -108,6 +142,129 @@ def keys_from(specs) -> dict[str, list[str]]:
             raise Refusal(f"{provider} key file is empty")
         out[provider] = keys
     return out
+
+
+# --- the terms ---------------------------------------------------------------
+
+
+def registry_base(url: str) -> str:
+    parts = urlsplit(url or "")
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise Refusal("--registry must be the gateway's http(s) base URL")
+    return url.rstrip("/")
+
+
+def fetch_terms(registry: str, timeout: int) -> dict:
+    """The registry's current terms: {"version", "text_sha256", "url"?}."""
+    req = urllib.request.Request(registry_base(registry) + TERMS_PATH,
+                                 headers={"Accept": "application/json"}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = json.loads(r.read(1024 * 1024))
+    except urllib.error.HTTPError as e:
+        raise Refusal(f"could not read the registry's terms (HTTP {e.code})") from None
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise Refusal(f"could not read the registry's terms: {type(e).__name__}") from None
+    version = body.get("version") if isinstance(body, dict) else None
+    if not isinstance(version, str) or not _TERMS_VERSION.fullmatch(version):
+        raise Refusal("the registry's terms document names no valid version")
+    text_sha256 = body.get("text_sha256")
+    if not isinstance(text_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", text_sha256):
+        text_sha256 = ""
+    url = body.get("url") if isinstance(body.get("url"), str) else ""
+    return {"version": version, "text_sha256": text_sha256, "url": url}
+
+
+def _read_records(path: str) -> list[dict]:
+    path = os.path.expanduser(path)
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        raise Refusal(f"the terms record at {path} is unreadable; move it aside") from None
+    if not isinstance(doc, dict) or doc.get("schema") != TERMS_RECORD_SCHEMA \
+            or not isinstance(doc.get("acceptances"), list):
+        raise Refusal(f"the terms record at {path} is not one this script wrote")
+    return [a for a in doc["acceptances"] if isinstance(a, dict)]
+
+
+def recorded_terms(path: str, registry: str, hotkey: str) -> dict | None:
+    """The acceptance recorded for this hotkey at this registry, or None."""
+    base = registry_base(registry)
+    for row in _read_records(path):
+        if row.get("registry") == base and row.get("hotkey") == hotkey:
+            return row
+    return None
+
+
+def record_terms(path: str, registry: str, hotkey: str, terms: dict) -> dict:
+    """Record that `hotkey` accepted `terms` at `registry` (one row per
+    hotkey and registry; a new acceptance replaces the old one)."""
+    base = registry_base(registry)
+    row = {"registry": base, "hotkey": hotkey, "version": terms["version"],
+           "text_sha256": terms.get("text_sha256", ""), "accepted_at": int(time.time())}
+    rows = [r for r in _read_records(path)
+            if not (r.get("registry") == base and r.get("hotkey") == hotkey)] + [row]
+    path = os.path.expanduser(path)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = f"{path}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"schema": TERMS_RECORD_SCHEMA, "acceptances": rows}, f, indent=2,
+                  sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+    return row
+
+
+def accept_terms(registry: str, hotkey: str, *, accept: str = "",
+                 record_path: str = DEFAULT_TERMS_RECORD, timeout: int = 30,
+                 ask=None, interactive: bool | None = None) -> dict:
+    """Show the registry's current terms and return this hotkey's recorded
+    acceptance of exactly that version, recording it first if it is new.
+
+    Acceptance is explicit: `accept` (--accept-terms) must name the current
+    version, or, at a terminal, the operator types it. A version accepted
+    before for this hotkey at this registry, with the same text hash, needs
+    no second acceptance. Anything else refuses.
+    """
+    terms = fetch_terms(registry, timeout)
+    print(f"miner terms        version {terms['version']}")
+    if terms["text_sha256"]:
+        print(f"  text sha256      {terms['text_sha256']}")
+    if terms["url"]:
+        print(f"  text             {terms['url']}")
+    print("  (docs/INFERENCE_MINER_TERMS.md; read the whole text before you accept)")
+    for line in TERMS_SUMMARY:
+        print(f"  {line}")
+    held = recorded_terms(record_path, registry, hotkey)
+    if held and held.get("version") == terms["version"] \
+            and held.get("text_sha256", "") == terms["text_sha256"] and not accept:
+        print(f"terms accepted     version {terms['version']} for {hotkey} "
+              f"(recorded in {record_path})")
+        return held
+    if accept:
+        if accept != terms["version"]:
+            raise Refusal(f"the registry's terms are version {terms['version']!r} and "
+                          f"--accept-terms says {accept!r}: read them and pass the version "
+                          "you accept. Nothing was pushed")
+    else:
+        if interactive is None:
+            interactive = sys.stdin.isatty()
+        if not interactive:
+            raise Refusal("the terms must be accepted before any key is pushed: pass "
+                          f"--accept-terms {terms['version']} once you have read them. "
+                          "Nothing was pushed")
+        answer = (ask or input)(f"Type the version ({terms['version']}) to accept these terms "
+                                f"for {hotkey}, anything else to stop: ")
+        if answer.strip() != terms["version"]:
+            raise Refusal("the terms were not accepted. Nothing was pushed")
+    row = record_terms(record_path, registry, hotkey, terms)
+    print(f"terms accepted     version {row['version']} for {hotkey} "
+          f"(recorded in {record_path})")
+    return row
 
 
 def _post_json(url: str, body: dict, timeout: int) -> dict:
@@ -356,10 +513,22 @@ def _read_intermediates(paths) -> list[bytes]:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--provision-address", required=True, help="http://<ip>:8444")
+    ap.add_argument("--provision-address", default="", help="http://<ip>:8444")
     ap.add_argument("--relay", default="", help="https://<ip>:8443, the relay port")
     ap.add_argument("--inspect", action="store_true",
                     help="Print what the relay attests to and push nothing")
+    ap.add_argument("--registry", default="",
+                    help="The gateway's base URL: its current miner terms are shown and "
+                         "must be accepted before any key is pushed")
+    ap.add_argument("--accept-terms", default="", metavar="VERSION",
+                    help="The terms version you have read and accept (for a run without a "
+                         "terminal; at a terminal you are asked)")
+    ap.add_argument("--terms-record", default=DEFAULT_TERMS_RECORD,
+                    help="Where acceptances are recorded (scripts/inference_miner.py register "
+                         "reads it)")
+    ap.add_argument("--terms-only", action="store_true",
+                    help="Show and accept the registry's current terms; contact no relay and "
+                         "push nothing")
     ap.add_argument("--approved", default="",
                     help="<base_measurement>:<compose_hash> the relay must prove")
     ap.add_argument("--instance-id", default="", help="The instance-id WE created")
@@ -395,6 +564,22 @@ def main(argv=None) -> int:
 
 
 def _run(args) -> int:
+    if args.terms_only:
+        missing = [n for n, v in (("--registry", args.registry),
+                                  ("--hotkey-ss58", args.hotkey_ss58)) if not v]
+        if missing:
+            raise Refusal(f"required with --terms-only: {', '.join(missing)}")
+        from fugal_subnet.inference.relay import contract
+
+        try:
+            contract.ss58_decode(args.hotkey_ss58)
+        except ValueError:
+            raise Refusal("--hotkey-ss58 is not a Bittensor address") from None
+        accept_terms(args.registry, args.hotkey_ss58, accept=args.accept_terms,
+                     record_path=args.terms_record, timeout=args.timeout)
+        return 0
+    if not args.provision_address:
+        raise Refusal("--provision-address is required")
     intermediates = _read_intermediates(args.tpm_intermediate)
     if args.inspect:
         return inspect(args.provision_address, args.timeout, intermediates)
@@ -439,6 +624,12 @@ def _run(args) -> int:
     if args.dry_run:
         print("dry run: nothing sent")
         return 0
+    if not args.registry:
+        raise Refusal("--registry is required for a push: the registry's terms are accepted "
+                      "before any key goes into a relay")
+    # 0. the terms, before the relay is contacted at all
+    accept_terms(args.registry, payload["hotkey_ss58"], accept=args.accept_terms,
+                 record_path=args.terms_record, timeout=args.timeout)
 
     record = provision(args.provision_address, args.relay, payload, approved_base=base,
                        app_identity=app, instance_id=args.instance_id, mock=args.mock,

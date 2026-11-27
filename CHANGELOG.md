@@ -4,6 +4,25 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [Unreleased]
 
+### Changed — mechanism 1: operator scripts and the relay image
+- The miner accepts the registry's current terms before provider keys are
+  first pushed into a relay: `scripts/inference_provision.py --registry`
+  reads `GET /registry/v1/terms`, shows it, requires acceptance (typed at a
+  terminal, or `--accept-terms <version>`), records it locally
+  (`--terms-record`) and pushes nothing without it; `--terms-only` accepts a
+  new version without a push. `scripts/inference_miner.py register` sends
+  the recorded version and no longer takes `--accept-terms`.
+- `scripts/inference_miner.py status` signs its request with the wallet's
+  hotkey (`X-Fugal-Timestamp`, `X-Fugal-Nonce`, `X-Fugal-Signature` over a
+  `miner_status_request`) for the registry's detailed view; unsigned
+  (`--hotkey-ss58`, `--public`) it shows the short public view.
+- `deploy/relay/Dockerfile` copies the relay package and the package
+  `__init__` on its path only, not the validator's scorer or its attack
+  suite; `fugal_subnet.inference` loads its validator-side names on first
+  use. No image is built.
+- Mechanism 1's step is handed the validator's protocol schedule at all four
+  call sites, the wait's re-ask included (held by the shape check).
+
 ### Added — mechanism 1: the ledger scorer turns on by block (built, off)
 - `fugal_subnet/inference/activation.py`: which scorer an epoch's
   mechanism-1 weights come from is a pure function of the epoch's block and

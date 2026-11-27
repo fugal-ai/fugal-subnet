@@ -2,9 +2,9 @@
 
 > **Draft. This mechanism is not live.** It is not announced, nothing here is
 > open to the public, and details will change. Commands marked **(to be
-> confirmed)** are not final: their exact flags are still being built, so none
-> are shown. Do not push a real key anywhere until the mechanism is announced
-> and you have the final image digest.
+> confirmed)** are not final: the relay scripts are not in the repository yet,
+> so no command line is shown for them. Do not push a real key anywhere until
+> the mechanism is announced and you have the final image digest.
 
 Serve model requests from your own provider accounts and earn alpha for it.
 This is separate from router-head mining (see [MINER_GUIDE.md](MINER_GUIDE.md)),
@@ -55,7 +55,21 @@ recipe in [deploy/dstack/README.md](../deploy/dstack/README.md) shows the
 toolchain and application settings. Use the compose file and image digest given
 in the announcement. Always pin the image by digest.
 
-*Relay compose file and digest: to be confirmed.*
+The relay image is approved on a list of its own, never on the router miner's.
+Approved relay entries are published as signed `inference-image-v<date>` tags
+and read from `FUGAL_INFERENCE_TEE_MEASUREMENTS`; the router miner's list
+(`image-v<date>` tags, `FUGAL_TEE_MEASUREMENTS`) is separate, and one image is
+never on both. A relay's frozen compose is committed under `deploy/relay/`. See
+[APPROVED_ENTRY_ROTATION.md](APPROVED_ENTRY_ROTATION.md), "Relay image list".
+You can read the entry a tag approves yourself:
+
+```bash
+python scripts/fetch_approved_entries.py --list inference \
+    --tag inference-image-v<date> --network finney
+```
+
+*Relay compose file, image digest and the first `inference-image-v<date>` tag:
+to be confirmed.*
 
 ### Step 2: Check its attestation
 
@@ -71,9 +85,8 @@ The provisioning script makes this check for you before it sends anything.
 
 ### Step 3: Push your keys
 
-```bash
-python scripts/inference_provision.py ...   # to be confirmed
-```
+*Command: to be confirmed. The provisioning script (expected name
+`scripts/inference_provision.py`) is not in the repository yet.*
 
 The script shows the miner terms and asks you to accept them if you have not
 yet. It then checks the attestation and sends each key to the relay. For each
@@ -83,9 +96,8 @@ to 8 slots.
 
 ### Step 4: Register and declare offers
 
-```bash
-python scripts/inference_miner.py ...   # to be confirmed
-```
+*Command: to be confirmed. The miner script (expected name
+`scripts/inference_miner.py`) is not in the repository yet.*
 
 This does two things, both signed with your hotkey:
 
@@ -101,9 +113,7 @@ This does two things, both signed with your hotkey:
 
 ### Step 5: Check status
 
-```bash
-python scripts/inference_miner.py ...   # to be confirmed
-```
+*Command: to be confirmed (the same miner script).*
 
 You want to see that the worker is registered, that its attestation was
 accepted, and that it is eligible. If it is not eligible, see
@@ -112,6 +122,14 @@ accepted, and that it is eligible. If it is not eligible, see
 *Status output: to be confirmed.*
 
 ## How Payment Works
+
+**What is built today.** Validators already have the mechanism-1 step: once the
+subnet runs a second mechanism, each validator sets its mechanism-1 weights
+every epoch. Until the scoring rule below is built, the whole of that weight
+goes to the burn UID, so mechanism 1 pays no miner yet
+(`FUGAL_INFERENCE_MECH1` in the [Validator Guide](VALIDATOR_GUIDE.md);
+[INVARIANTS.md](INVARIANTS.md), "Mechanism 1"). The rule below is the planned
+one. *Its final form, and the block it starts at: to be confirmed.*
 
 For every request your relay serves, you earn:
 
@@ -167,8 +185,9 @@ An ineligible worker is not sent requests and earns nothing. Reasons include:
   subnet.
 - **You have not accepted the current terms version.**
 - **The attestation does not check out:** the quote is missing, stale, or does
-  not match the image the operator approved, or the relay's TLS key is not the
-  one you registered.
+  not match an entry on the relay's approved list
+  (`FUGAL_INFERENCE_TEE_MEASUREMENTS`), or the relay's TLS key is not the one
+  you registered.
 - **The model check fails.** The gateway compares the model a provider reports
   with the one it asked for. A mismatch counts against the worker.
 - **The relay is unreachable** or fails its health check.

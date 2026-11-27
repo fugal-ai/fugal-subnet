@@ -591,6 +591,55 @@ def test_the_hook_survives_a_package_that_does_not_import(monkeypatch):
     assert took >= 0.0 and retry is None
 
 
+def _hook_with_the_shipped_step(chain, monkeypatch, tmp_path):
+    """The validator's start-up check and its hook, on the step and the
+    configuration this release ships (no `enabled`, `scorer` or `log_dir`
+    passed: the switch, the scorer selection and the log directory are the
+    release's own). Returns the hook's answer."""
+    from fugal_subnet import epoch_logger
+    from neurons import validator
+
+    monkeypatch.setattr(epoch_logger, "EPOCH_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(validator, "resolve_burn_uid", lambda *a: 0)
+    validator._warn_if_mechanism_1_off_while_paying()
+    return validator._inference_step(chain, WALLET, NETUID, BOUNDARY, "metagraph", True,
+                                     EPOCH, BPE)
+
+
+def test_a_one_mechanism_subnet_logs_nothing_about_mechanism_1(chain, monkeypatch, tmp_path,
+                                                               caplog):
+    """Every epoch on finney until the owner adds the second mechanism: the
+    release's validator says nothing at warning level or above about it, at
+    start or at the end of an epoch, and writes no mechanism-1 log."""
+    import logging
+
+    chain.count = 1
+    caplog.set_level(logging.DEBUG)
+    took, retry = _hook_with_the_shipped_step(chain, monkeypatch, tmp_path)
+    assert took >= 0.0 and retry is None and chain.submits == []
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
+    assert not (tmp_path / "inference.jsonl").exists()
+
+
+def test_a_second_mechanism_gets_burn_only_weights_with_the_shipped_configuration(
+        chain, monkeypatch, tmp_path, caplog):
+    """The same hook once the mechanism count is 2: with nothing configured
+    (the release sets no ledger block or key) it submits the burn vector,
+    once, and warns about nothing. The loop around the hook is not run here:
+    the in-process loop world's 10-block epochs leave no block inside the
+    step's start guard; the Docker rehearsal (`--scenario inference_mech1`)
+    runs the loop on a local chain."""
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    took, retry = _hook_with_the_shipped_step(chain, monkeypatch, tmp_path)
+    assert took >= 0.0 and retry is None
+    assert chain.submits == [(NETUID, [0], [1.0], True)]
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
+    (line,) = [json.loads(x) for x in (tmp_path / "inference.jsonl").read_text().splitlines()]
+    assert line["status"] == "set" and line["uids"] == [0] and "burn-only" in line["detail"]
+
+
 def test_a_failed_router_epoch_steps_mechanism_1_once_per_epoch():
     """The step after a failed router epoch: not when the epoch succeeded
     (the epoch's own end ran it), not before the boundary and the metagraph

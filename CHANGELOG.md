@@ -73,6 +73,18 @@ All notable changes to this project will be documented here. Releases follow [Se
   hotkey (`X-Fugal-Timestamp`, `X-Fugal-Nonce`, `X-Fugal-Signature` over a
   `miner_status_request`) for the registry's detailed view; unsigned
   (`--hotkey-ss58`, `--public`) it shows the short public view.
+- The detailed status also prints each worker's attestation and health
+  check and each provider's capability check, with a plain-words note for
+  the states a miner can act on (a refused key above all), and each offer's
+  reason. An offer the registry calls `provider_check_failing` while its
+  provider's checks are still passing (a new worker) says so, with how long
+  that normally takes.
+- `scripts/inference_provision.py` refuses, before anything is sent, a key
+  whose prefix names another issuer than the provider it is pushed for (for
+  example an aggregator's key in the `openai` file): a relay takes one push
+  per boot, so a wrong key would otherwise cost a relay restart.
+- The relay release note `scripts/publish_approved_entry.py` writes says the
+  gateway operator, not validators, uses the relay entries.
 - `deploy/relay/Dockerfile` copies the relay package and the package
   `__init__` on its path only, not the validator's scorer or its attack
   suite; `fugal_subnet.inference` loads its validator-side names on first

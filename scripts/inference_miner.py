@@ -198,11 +198,62 @@ def status_summary(body) -> list[str]:
             if isinstance(w, dict):
                 reason = f" ({w.get('reason')})" if w.get("reason") else ""
                 lines.append(f"worker             {w.get('worker_id')} {w.get('state')}{reason}")
+                for part in ("attestation", "health"):
+                    v = w.get(part)
+                    if isinstance(v, dict):
+                        why = f" ({v.get('reason')})" if v.get("reason") else ""
+                        lines.append(f"  {part:<17}{v.get('state')}{why}")
+                # A provider's own check is where a refused key shows: the worker
+                # can pass its health checks while every call to the provider fails.
+                providers = w.get("providers")
+                for p in providers if isinstance(providers, list) else []:
+                    if isinstance(p, dict):
+                        state = p.get("state") or "checking (no verdict yet)"
+                        lines.append(f"  provider         {p.get('provider')} {state}"
+                                     + PROVIDER_STATE_HINTS.get(state, ""))
         for o in offers if isinstance(offers, list) else []:
             if isinstance(o, dict):
+                reason = f" ({o.get('reason')})" if o.get("reason") else ""
                 lines.append(f"offer              {o.get('provider')} {o.get('model')} "
-                             f"eligible {o.get('eligible')}")
+                             f"eligible {o.get('eligible')}{reason}"
+                             + offer_hint(o, workers))
     return lines
+
+
+# The registry calls an offer `provider_check_failing` whenever its provider has
+# not yet passed three capability checks in a row, which includes a new worker
+# whose checks are all passing so far. Say which of the two it is.
+STILL_PROVING = ("  <- not a failure: the provider checks are still in progress; with the "
+                 "gateway's default settings a new worker's offers become eligible about "
+                 "20 minutes after it registers (three checks, ten minutes apart)")
+
+
+def offer_hint(offer: dict, workers) -> str:
+    if offer.get("reason") != "provider_check_failing":
+        return ""
+    states = [p.get("state") for w in (workers if isinstance(workers, list) else [])
+              if isinstance(w, dict) and w.get("state") == "active"
+              for p in (w.get("providers") if isinstance(w.get("providers"), list) else [])
+              if isinstance(p, dict) and p.get("provider") == offer.get("provider")]
+    if states and all(s in ("probation", None, "") for s in states):
+        return STILL_PROVING
+    return "  <- see this provider's check above"
+
+
+# Plain words for the provider check states a miner can act on. The registry's
+# worker hint describes the worker as a whole; these say what the provider
+# check found. States not listed are printed as they are.
+PROVIDER_STATE_HINTS = {
+    "provider_key_rejected": "  <- the provider refused your key (HTTP 401): push a "
+                             "working key to a new relay, then register again",
+    "node_key_rejected": "  <- the relay refused the gateway's node key: register "
+                         "again with the node secret you provisioned with",
+    "slot_mismatch": "  <- the relay does not hold this slot: provision and register again",
+    "provider_missing": "  <- the relay holds no key for this provider",
+    "saturated": "  <- the provider is rate limiting this key (HTTP 429)",
+    "model_mismatch": "  <- the provider answered with another model than the one offered",
+    "probation": "  (passing so far; it serves after three checks in a row)",
+}
 
 
 def terms_record(path: str, registry: str, hotkey: str) -> dict | None:

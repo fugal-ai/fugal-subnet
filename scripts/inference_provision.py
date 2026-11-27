@@ -144,6 +144,35 @@ def keys_from(specs) -> dict[str, list[str]]:
     return out
 
 
+def check_key_issuers(provider_keys: dict[str, list[str]]) -> None:
+    """Refuse a key whose prefix names another issuer than its provider."""
+    for provider, keys in provider_keys.items():
+        for n, key in enumerate(keys, 1):
+            owner = foreign_key_owner(provider, key)
+            if owner:
+                raise Refusal(f"{provider} key file, line {n}: that key has the shape of "
+                              f"{owner}'s keys, not {provider}'s; nothing was sent")
+
+
+# Key prefixes that name their issuer. A key pushed under the wrong provider is
+# refused by that provider only after the relay is provisioned, which costs a
+# relay restart to fix (one push per boot), so a known mismatch is refused here,
+# before anything is sent. Only the prefix is ever compared or named.
+KEY_ISSUER_PREFIXES = (
+    # (prefix, the provider id that issues it, how to name it)
+    ("sk-or-", "openrouter", "OpenRouter (an aggregator, not a permitted upstream)"),
+    ("sk-ant-", "anthropic", "anthropic"),
+)
+
+
+def foreign_key_owner(provider: str, key: str) -> str | None:
+    """The issuer a key's prefix names when it is not `provider`, else None."""
+    for prefix, issuer, name in KEY_ISSUER_PREFIXES:
+        if key.startswith(prefix) and provider != issuer:
+            return name
+    return None
+
+
 # --- the terms ---------------------------------------------------------------
 
 
@@ -615,6 +644,7 @@ def _run(args) -> int:
         payload = keys.validate_payload(payload, upstream_list.load())
     except ProvisionError as e:
         raise Refusal(f"not pushed: {e}") from None
+    check_key_issuers(payload["provider_keys"])
     print(f"hotkey             {payload['hotkey_ss58']}")
     for provider, slots in keys.slots_for(payload).items():
         print(f"  {provider:<16} {len(slots)} key(s), slots {' '.join(slots)}")

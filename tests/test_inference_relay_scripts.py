@@ -635,6 +635,74 @@ def test_status_summaries_read_either_shape():
     assert miner.status_summary(None) == [] and miner.status_summary({"x": 1}) == []
 
 
+def test_a_key_with_another_issuers_prefix_is_refused_before_anything_is_sent(tmp_path):
+    # Seen on testnet (2026-11-27): an OpenRouter key in the openai key file was
+    # pushed, and OpenAI refused it only after the one push a relay takes.
+    def keyfile(name, text):
+        p = tmp_path / name
+        p.write_text(text)
+        p.chmod(0o600)
+        return str(p)
+
+    router_key = "sk-or-v1-" + "0" * 64
+    with pytest.raises(prov.Refusal) as e:
+        mixed = keyfile("a", "sk-proj-fine\n" + router_key + "\n")
+        prov.check_key_issuers(prov.keys_from([f"openai={mixed}"]))
+    assert "line 2" in str(e.value) and "OpenRouter" in str(e.value)
+    assert router_key not in str(e.value) and "0" * 16 not in str(e.value)
+    with pytest.raises(prov.Refusal):
+        prov.check_key_issuers(prov.keys_from([f"openai={keyfile('b', 'sk-ant-api03-x')}"]))
+    prov.check_key_issuers(prov.keys_from([f"anthropic={keyfile('c', 'sk-ant-api03-x')}"]))
+    prov.check_key_issuers(prov.keys_from([f"openai={keyfile('d', 'sk-proj-x')}"]))
+
+
+def test_the_detailed_summary_says_when_the_provider_refused_the_key():
+    # The shape the registry answered on testnet (2026-11-27) for a relay whose
+    # provider key was refused: the worker passes health checks, so its own
+    # reason and hint read as healthy; only the provider check says otherwise.
+    body = {"view": "detailed", "terms": {"accepted_version": "1", "current_version": "1",
+                                          "current": True},
+            "workers": [{"worker_id": "wk_1", "state": "pending", "reason": "health_probation",
+                         "attestation": {"state": "ok", "reason": ""},
+                         "health": {"state": "probation", "reason": ""},
+                         "providers": [{"provider": "openai", "slots": ["abc"],
+                                        "state": "provider_key_rejected"},
+                                       {"provider": "anthropic", "state": "ok"}]}],
+            "offers": [{"provider": "openai", "model": "openai/m", "eligible": False,
+                        "reason": "no_active_worker"}]}
+    lines = miner.status_summary(body)
+    assert "  attestation      ok" in lines
+    assert "  health           probation" in lines
+    refused = [line for line in lines if "provider         openai" in line]
+    assert refused and "refused your key" in refused[0]
+    assert "  provider         anthropic ok" in lines
+    assert "offer              openai openai/m eligible False (no_active_worker)" in lines
+
+
+def test_an_offer_whose_provider_is_still_proving_does_not_read_as_a_failure():
+    # Seen on testnet (2026-11-27): the worker is active, its provider has passed
+    # one or two capability checks, and the registry calls the offer
+    # provider_check_failing until the third.
+    def body(provider_state):
+        return {"view": "detailed", "terms": {"current": True},
+                "workers": [{"worker_id": "wk_1", "state": "active", "reason": "",
+                             "providers": [{"provider": "openai", "state": provider_state}]}],
+                "offers": [{"provider": "openai", "model": "openai/m", "eligible": False,
+                            "reason": "provider_check_failing"}]}
+
+    proving = [line for line in miner.status_summary(body("probation"))
+               if line.startswith("offer")]
+    assert proving[0].startswith("offer              openai openai/m eligible False "
+                                 "(provider_check_failing)")
+    assert "still in progress" in proving[0] and "20 minutes" in proving[0]
+    refused = [line for line in miner.status_summary(body("provider_key_rejected"))
+               if line.startswith("offer")]
+    assert "still in progress" not in refused[0] and "check above" in refused[0]
+    eligible = miner.status_summary({**body("healthy"), "offers": [
+        {"provider": "openai", "model": "openai/m", "eligible": True, "reason": "eligible"}]})
+    assert "offer              openai openai/m eligible True (eligible)" in eligible
+
+
 # --- the terms are accepted before keys are pushed ------------------------------
 
 

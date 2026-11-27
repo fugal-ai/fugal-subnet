@@ -76,7 +76,8 @@ All notable changes to this project will be documented here. Releases follow [Se
   `--list inference` in `scripts/publish_approved_entry.py` and
   `scripts/fetch_approved_entries.py` (`docs/APPROVED_ENTRY_ROTATION.md`,
   "Relay image list"). Without `--list` both scripts behave as before.
-  Nothing reads the list yet.
+  No validator reads the list: the gateway checks relays against its own
+  approved-images file.
 - `docs/INFERENCE_MINING.md` and `docs/INFERENCE_MINER_TERMS.md`: drafts of
   the inference miner's guide and terms. The mechanism is not live.
 - `docs/INVARIANTS.md`, "Mechanism 1" (M1-M4), with
@@ -134,11 +135,12 @@ All notable changes to this project will be documented here. Releases follow [Se
   that holds its miner's own model-provider API keys, takes requests only
   from the gateway and forwards each to one host of a fixed list inside the
   image (`upstreams.json`). `python -m fugal_subnet.inference.relay`.
-  **Not released**: no relay image has been built or published, there is no
-  frozen compose, the digest in `deploy/relay/docker-compose.yaml` is a
-  placeholder, and nothing has run on real TDX (`deploy/relay/README.md`
-  lists what a first deployment has to confirm). Nothing changes for a
-  validator or a router miner.
+  **Not released**: no release relay image has been built or published,
+  there is no frozen compose, and the digest in
+  `deploy/relay/docker-compose.yaml` is a placeholder. A test build ran once
+  on real TDX on GCP on 2026-11-27 and the gateway's real verifier accepted it
+  (`deploy/relay/README.md` says what that test did and did not settle).
+  Nothing changes for a validator or a router miner.
 - `scripts/inference_provision.py` (verify the relay's attestation, push the
   keys sealed, verify again, write the public worker record) and
   `scripts/inference_miner.py` (`terms`, `register`, `offer`, `withdraw`,

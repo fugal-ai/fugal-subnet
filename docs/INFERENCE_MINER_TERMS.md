@@ -11,12 +11,16 @@ PLACEHOLDER, TO BE FILLED IN BEFORE USE]** (the "operator"). The operator runs
 the gateway that sends buyer requests to miners' relays.
 
 You accept these terms before your provider API keys are first pushed into a
-relay: the provisioning script (`scripts/inference_provision.py`) shows the
-version the gateway publishes and pushes no key until you accept it. Your
-worker registration then names that version, and acceptance is recorded
-against your hotkey. When the version of this document changes, you are asked
-to accept again (`scripts/inference_provision.py --terms-only`) and to
-register again.
+relay: the provisioning script (`scripts/inference_provision.py --registry
+https://<gateway> ...`) shows the version the gateway publishes and pushes no
+key until you accept it (typed at a terminal, or `--accept-terms <version>`).
+The acceptance is recorded on your machine, and your worker registration
+(`scripts/inference_miner.py register`, which takes no terms flag) sends that
+recorded version; the gateway records it against your hotkey. When the version
+of this document changes, you are asked to accept again, without pushing
+anything (`scripts/inference_provision.py --terms-only --registry
+https://<gateway> --hotkey-ss58 <your hotkey's address>`), and to register
+again.
 
 ## 1. Provider-account compliance (your representation)
 
@@ -70,9 +74,10 @@ rate-limits or closes your account.
 ## 5. Payment is in alpha, not dollars
 
 For each request your relay serves, you earn the model's list price less your
-declared discount, on the tokens used. This earning is measured in dollars, but
-you are not paid in dollars. It is paid in the subnet's alpha token through
-mechanism-1 emission.
+declared discount, on the tokens used, scaled by the part of the buyer's bill
+the operator actually collected. A request the operator could not charge at all
+earns nothing. This earning is measured in dollars, but you are not paid in
+dollars. It is paid in the subnet's alpha token through mechanism-1 emission.
 
 Each epoch, your weight is your earned dollars divided by the larger of two
 numbers: the epoch's emission pool (in dollars) and the total earned by all

@@ -413,6 +413,19 @@ Each epoch's choice is in the mechanism-1 log line and in `inference.jsonl`:
 `burn-only (deactivated)` after a stop, and `burn-only (operator_override)`
 when you forced it.
 
+**What the ledger scorer does each epoch** (from the activation block on).
+In your epoch E it scores the gateway's ledger of epoch E-1. A ledger is
+accepted only if its pool block is exactly the first block of epoch E (the
+block the gateway reads the pool inputs at), so the validator reads the same
+chain values there itself and requires them to match the ledger's; any other
+block, a bad signature or a mismatched pool makes the epoch all-burn at once.
+A ledger that is not published yet is not a failure: the validator submits
+nothing and asks again about every minute (five blocks). If the ledger is
+still not usable 30 blocks before the epoch's weights deadline (which is 5
+blocks before the epoch ends), it submits all-burn once and stops asking, so
+a ledger that never arrives does not leave the last epoch's weights paying.
+Nothing here needs a setting.
+
 **Mixed releases.** A validator on a release without the activation block
 keeps burning mechanism 1 after it. Mechanism 1's weights then differ between
 validators on the old release (all to the burn UID) and on the new one (the

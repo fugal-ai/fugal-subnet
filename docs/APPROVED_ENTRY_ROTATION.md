@@ -199,10 +199,20 @@ does not carry both entries.
 
 The inference relay is a second sealed image. It is identified the same way
 as the router miner's TD, `<base_measurement>:<compose_hash>`, but it is
-approved on a list of its own, `FUGAL_INFERENCE_TEE_MEASUREMENTS`. A relay
-entry never goes into `FUGAL_TEE_MEASUREMENTS`, and a router miner entry never
-goes into the relay list. If one list held both, a relay image would verify as
-a router miner and a router miner image as a relay.
+approved on a list of its own, published as signed `inference-image-v<date>`
+tags. A relay entry never goes into `FUGAL_TEE_MEASUREMENTS`, and a router
+miner entry never goes into the relay list. If one list held both, a relay
+image would verify as a router miner and a router miner image as a relay.
+
+**Who reads the relay list: the gateway, not validators.** A validator never
+checks a relay's attestation. The owner-run gateway does, and it reads the
+approved relay entries from a file, `FUGAL_GATEWAY_RELAY_APPROVED` (one
+`<base_measurement>:<compose_hash>` per line; blank lines and `#` comments
+are skipped), set in the gateway's environment (see the gateway repository's
+`docs/MINERS_OPERATIONS.md`). Validators need nothing for the relay list.
+The variable name `FUGAL_INFERENCE_TEE_MEASUREMENTS` belongs to this
+repository's own list module (`fugal_subnet/inference/approved.py`) and to the
+line the two scripts print; no validator or neuron code reads it.
 
 The base is the same for both images (they boot the same dstack release); the
 compose hash is what tells them apart. Everything else is kept separate:
@@ -211,7 +221,7 @@ compose hash is what tells them apart. Everything else is kept separate:
 |---|---|---|
 | Signed tag | `image-v<date>` | `inference-image-v<date>` |
 | Line in the signed tag message | `approved-entry <network>: <entry>` | `approved-inference-entry <network>: <entry>` |
-| Variable | `FUGAL_TEE_MEASUREMENTS` | `FUGAL_INFERENCE_TEE_MEASUREMENTS` |
+| Where the entries go | Each validator's `FUGAL_TEE_MEASUREMENTS` | The gateway's `FUGAL_GATEWAY_RELAY_APPROVED` file (the scripts print the line as `FUGAL_INFERENCE_TEE_MEASUREMENTS=...`; no validator reads it) |
 | Frozen composes | `deploy/dstack/` | `deploy/relay/` |
 | Script selector | none (the default) | `--list inference` |
 
@@ -232,7 +242,9 @@ What holds them apart:
   refuses a compose under `deploy/dstack/`, a copy of a miner frozen compose,
   or one that embeds a miner live compose, even with `--allow-drift`.
 - **The relay list is read on its own.** `fugal_subnet/inference/approved.py`
-  reads `FUGAL_INFERENCE_TEE_MEASUREMENTS` and nothing else. Unset or empty
+  reads `FUGAL_INFERENCE_TEE_MEASUREMENTS` and nothing else. Nothing in a
+  validator or a neuron calls that module today; it is the parser and the
+  separation rules for the relay list, held by tests. Unset or empty
   approves nothing; the router miner's list is never a fallback. Entries are
   parsed as the live validator parses the miner's list
   (`parse_approved(require_app=True)`), so a bare base is refused, and an
@@ -259,14 +271,18 @@ The procedure is the one under "Publishing", with the relay's names:
 4. **Sign.** `git tag -s inference-image-v<date> -F tag-message.txt` with a
    key in `deploy/keys/allowed_signers`, push the tag, and
    `gh release create inference-image-v<date> --notes-file notes.md --verify-tag`.
-5. **Validators.** `python scripts/fetch_approved_entries.py --list inference
-   --tag inference-image-v<date> --network <finney|test>` verifies the
-   signature and prints the `FUGAL_INFERENCE_TEE_MEASUREMENTS` line. Adding
-   it, restarting, and retiring the old entry are the operator's acts, as for
-   the miner's list.
+5. **The gateway operator.** `python scripts/fetch_approved_entries.py --list
+   inference --tag inference-image-v<date> --network <finney|test>` verifies
+   the signature and prints the entry on a line named
+   `FUGAL_INFERENCE_TEE_MEASUREMENTS`. The gateway does not read that name:
+   the operator puts the `<base>:<compose_hash>` part on its own line in the
+   `FUGAL_GATEWAY_RELAY_APPROVED` file. The gateway's `control` process
+   reloads the file when its content changes, so no restart is needed; a
+   worker on an image no longer listed is suspended at once. Validators do
+   nothing.
 
-The transition window is the same: every validator adds the new relay entry
-alongside the current one before any relay moves, and the old one is retired
-no sooner than **48 hours** later and never before a published date. A relay
-rotation never touches `FUGAL_TEE_MEASUREMENTS`, and a miner rotation never
-touches the relay list.
+The transition window is the same: the gateway operator adds the new relay
+entry alongside the current one before any relay moves, and the old one is
+retired no sooner than **48 hours** later and never before a published date.
+A relay rotation never touches `FUGAL_TEE_MEASUREMENTS`, and a miner rotation
+never touches the relay list.

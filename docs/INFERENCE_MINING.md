@@ -2,11 +2,14 @@
 
 > **Draft. This mechanism is not live.** It is not announced, nothing here is
 > open to the public, and details will change. The relay and its two scripts
-> are in the repository, and the command lines below are theirs. **No relay
-> image has been built or published**: there is no frozen compose, and the image
-> digest in `deploy/relay/docker-compose.yaml` is a placeholder (all zeros).
-> Items marked **(to be confirmed)** are not final. Do not push a real key
-> anywhere until the mechanism is announced and you have the final image digest.
+> are in the repository, and the command lines below are theirs. **No release
+> relay image has been built or published**: there is no frozen compose, and
+> the image digest in `deploy/relay/docker-compose.yaml` is a placeholder (all
+> zeros). A test build of the relay has run once on real TDX hardware on GCP
+> (2026-11-27); that test says nothing about the release image, which will
+> have its own digest. Items marked **(to be confirmed)** are not final. Do not
+> push a real key anywhere until the mechanism is announced and you have the
+> final image digest.
 
 Serve model requests from your own provider accounts and earn alpha for it.
 This is separate from router-head mining (see [MINER_GUIDE.md](MINER_GUIDE.md)),
@@ -32,6 +35,11 @@ Validators turn that record into mechanism-1 weights.
   told to call anything else.
 - It removes the gateway's own headers and the buyer's credential headers
   before the request leaves.
+- It talks to a provider in that provider's own format. Three formats are
+  built: OpenAI's, Anthropic's and Google's. The Anthropic and Google formats
+  were written to the providers' documented formats and have not yet been
+  checked against the real providers; treat them as untested until the
+  announcement says otherwise.
 - For version 1 it does not pass provider beta features or server-side tool
   features through: the `anthropic-beta` and `openai-beta` headers are
   dropped, and the Responses API (`/v1/responses`), whose purpose is tools the
@@ -73,11 +81,13 @@ The relay listens on two ports: 8443 (TLS, the gateway calls it) and 8444
 (provisioning, for you only: firewall it to your own address).
 
 The relay image is approved on a list of its own, never on the router miner's.
-Approved relay entries are published as signed `inference-image-v<date>` tags
-and read from `FUGAL_INFERENCE_TEE_MEASUREMENTS`; the router miner's list
-(`image-v<date>` tags, `FUGAL_TEE_MEASUREMENTS`) is separate, and one image is
-never on both. A relay's frozen compose will be committed under `deploy/relay/`
-at its release; none is there yet. See
+Approved relay entries are published as signed `inference-image-v<date>` tags;
+the router miner's list (`image-v<date>` tags, `FUGAL_TEE_MEASUREMENTS`) is
+separate, and one image is never on both. The gateway, not a validator, checks
+your relay's attestation against the relay list: the gateway operator keeps
+the approved entries in a file the gateway reads. Validators need nothing for
+this. A relay's frozen compose will be committed under `deploy/relay/` at its
+release; none is there yet. See
 [APPROVED_ENTRY_ROTATION.md](APPROVED_ENTRY_ROTATION.md), "Relay image list".
 You can read the entry a tag approves yourself:
 
@@ -87,8 +97,8 @@ python scripts/fetch_approved_entries.py --list inference \
 ```
 
 *Image digest, frozen compose (and so the compose hash an approved entry
-names) and the first `inference-image-v<date>` tag: to be confirmed. No image
-has been built.*
+names) and the first `inference-image-v<date>` tag: to be confirmed. No release
+image has been built.*
 
 ### Step 2: Check its attestation
 
@@ -224,17 +234,30 @@ accepted, and that it is eligible. If it is not eligible, see
 **What is built today.** Validators already have the mechanism-1 step: once the
 subnet runs a second mechanism, each validator sets its mechanism-1 weights
 every epoch. The rule below is built and switched off: it turns on at a block
-a release sets (the same block on every validator), and no release sets one
-or pins the key the gateway's record must be signed with, so the whole of
-that weight goes to the burn UID and mechanism 1 pays no miner yet
-("Mechanism 1's scorer" in the [Validator Guide](VALIDATOR_GUIDE.md);
-[INVARIANTS.md](INVARIANTS.md), "Mechanism 1", M5 and "Mechanism 1: the
-ledger scorer"). *Its final form, and the block it starts at: to be
-confirmed.*
+a release sets (the same block on every validator; no local setting on mainnet
+turns it on), and no release sets one or pins the key the gateway's record
+must be signed with, so the whole of that weight goes to the burn UID and
+mechanism 1 pays no miner yet ("Mechanism 1's scorer" in the
+[Validator Guide](VALIDATOR_GUIDE.md); [INVARIANTS.md](INVARIANTS.md),
+"Mechanism 1", M5 and "Mechanism 1: the ledger scorer"). *Its final form, and
+the block it starts at: to be confirmed.*
 
-For every request your relay serves, you earn:
+**Which requests reach your relay.** Only a buyer's request for a named model
+that is paid for (paid credit, a stake allowance, or a funded wallet) and that
+the gateway could reserve the full bill for before calling anyone. A free-tier
+request never reaches a relay. A request left to the router (`fugal/auto`, or a
+model name the gateway does not list) does not either: today the router's pick
+is served by the router's own supplier only.
+
+For a request your relay serves, you earn:
 
     earning = list price, less your discount, on the tokens used
+              (scaled by the part of the buyer's bill the gateway collected)
+
+You earn only on what the gateway collected. If a buyer's credit did not cover
+the bill, the earning is scaled down in the same proportion. A request the
+gateway could not charge at all earns nothing. The tokens used are the counts
+your relay reports, capped at what the request could have used.
 
 You pay your provider for the same tokens at your own price. The gap between
 the two is yours to manage. It can be negative.
@@ -286,9 +309,8 @@ An ineligible worker is not sent requests and earns nothing. Reasons include:
   subnet.
 - **You have not accepted the current terms version.**
 - **The attestation does not check out:** the quote is missing, stale, or does
-  not match an entry on the relay's approved list
-  (`FUGAL_INFERENCE_TEE_MEASUREMENTS`), or the relay's TLS key is not the one
-  you registered.
+  not match an entry on the gateway's approved relay list, or the relay's TLS
+  key is not the one you registered.
 - **The model check fails.** The gateway compares the model a provider reports
   with the one it asked for. A mismatch counts against the worker.
 - **The relay is unreachable** or fails its health check.

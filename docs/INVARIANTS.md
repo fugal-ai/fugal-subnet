@@ -6863,13 +6863,15 @@ A subnet can run several incentive mechanisms, each with its own weights and
 its own share of the subnet's emission; a miner keeps one UID for all of them.
 The router is mechanism 0, and I1-I9 and everything above are about it.
 Mechanism 1 will pay miners for serving inference. What is built is the
-validator's plumbing only (`fugal_subnet/inference`,
+validator's side (`fugal_subnet/inference`,
 `neurons/validator._inference_step`): once the subnet's mechanism count is
-raised, every validator sets its mechanism-1 weights each epoch, and until a
-scoring rule exists the whole vector goes to the burn UID
-(`inference.scoring.burn_everything`). There is no mechanism-1 consensus to
-keep yet, because the only vector is all-burn. What must be true is that the
-second mechanism cannot reach the first.
+raised, every validator sets its mechanism-1 weights each epoch. Until the
+activation block of a release (M5) the whole vector goes to the burn UID
+(`inference.scoring.burn_everything`); no release sets that block yet. From it
+the vector comes from the gateway's signed ledger ("Mechanism 1: the ledger
+scorer", L1-L8), and then validators must agree on it: that agreement is what
+L1-L8 and M5 hold. Whatever the scorer does, the second mechanism must not be
+able to reach the first.
 
 ### M1 — mechanism 0 never imports mechanism 1, and no digest covers it
 
@@ -6898,8 +6900,10 @@ second mechanism cannot reach the first.
    `CONSENSUS_ENV_INPUTS_MECH1`
    (`FUGAL_INFERENCE_TEE_MEASUREMENTS`, the relay's approved list, kept apart
    from the router miner's: `docs/APPROVED_ENTRY_ROTATION.md`, "Relay image
-   list"; and another chain's `FUGAL_INFERENCE_LEDGER_ON_BLOCK` and
-   `_OFF_BLOCK`, M5). A mechanism-1 variable in a list a mechanism-0 digest covers, in
+   list"; no validator or neuron reads it, it is parsed by
+   `inference/approved.py` for the checks that keep the two lists apart, and the
+   gateway holds the list it enforces in its own file; and another chain's
+   `FUGAL_INFERENCE_LEDGER_ON_BLOCK` and `_OFF_BLOCK`, M5). A mechanism-1 variable in a list a mechanism-0 digest covers, in
    both lists, or in a third list fails the check. Its constants are
    classified `NOT_V4` name by name, so a constant added to the package fails
    `consensus_v4.problems()` until it is classified, and none is registered.
@@ -7022,8 +7026,9 @@ submits nothing; no partial or guessed vector exists. What a scorer leaves
 unearned goes to the burn UID, never to the miners that did earn.
 
 After a failed submission the last revealed mechanism-1 vector stays in force
-on chain. With `burn_everything` that vector is all-burn too. A scoring rule
-that pays miners must say what a stale vector means before it ships.
+on chain. Before the activation block that vector is all-burn too. From it, a
+stale vector pays the previous ledger's shares for one more epoch; L6 says what
+that means and why it is accepted.
 
 Checks: `tests/test_inference_mech1.py` (`test_no_failure_pays_a_miner`,
 `test_a_scorer_that_fails_or_misbehaves_burns_everything`,

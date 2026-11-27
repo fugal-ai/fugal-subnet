@@ -5,13 +5,17 @@ confidential VM that holds the miner's own model-provider API keys, takes
 requests only from the gateway, and forwards each to one host of a fixed list
 that ships inside the image. Code: `fugal_subnet/inference/relay/`.
 
-> **STATUS: NOT RELEASED, AND NEVER RUN ON REAL TDX.** No relay image has been
-> built or published. The digest in `docker-compose.yaml` is a placeholder (all
-> zeros). Everything below about dstack and GCP is carried over from the router
-> miner's deployment (`deploy/dstack/README.md`) or read from documentation; the
-> list under "Not yet confirmed on hardware" says exactly what a first real
-> deployment has to confirm. The relay itself is tested in mock-attestation
-> mode only.
+> **STATUS: NOT RELEASED. RUN ONCE ON REAL TDX, AS A TEST BUILD.** No release
+> relay image has been built or published. The digest in `docker-compose.yaml`
+> is a placeholder (all zeros). A test build of the relay was deployed on a
+> GCP TDX VM on 2026-11-27 and the gateway's real attestation verifier
+> accepted it and refused every tampered case; the list under "Not yet
+> confirmed on hardware" says what that test did and did not settle. The
+> release image will have its own digest and compose hash, so the release
+> still has to repeat the base-measurement check on its own TD. Everything
+> else below about dstack and GCP is carried over from the router miner's
+> deployment (`deploy/dstack/README.md`) or read from documentation. Apart from
+> that one test, the relay is tested in mock-attestation mode only.
 
 This directory is `deploy/relay/`, never `deploy/dstack/`: every frozen compose
 under `deploy/dstack/` is a router miner's identity, and a relay is not one.
@@ -161,7 +165,17 @@ has to do, in this order:
 
 ## Not yet confirmed on hardware
 
-Each of these is believed true and none has been observed for this image:
+A test build ran once on real TDX hardware on 2026-11-27 (GCP, one VM in
+`us-central1`). Established by that test: the base measurement of the relay TD
+equals the router miner image's, and the gateway's real verifier accepted the
+relay's attestation and refused every tampered case. **Not run in that test:**
+whether the relay sees each caller's real source address, a container-only
+crash (as opposed to a VM restart), and any region other than `us-central1`.
+TO CONFIRM against the test record which of the other items below it
+observed; until then treat an item as unconfirmed. Recommendation from that
+test: create the relay VM (and a router miner VM) with no service account.
+
+Each of these is believed true and none has been checked for the release image:
 
 - The guest agent's `POST /v1/Attest` accepts all 64 bytes of `report_data` as
   given. The router miner sends a 32-byte digest padded with zeros; the relay

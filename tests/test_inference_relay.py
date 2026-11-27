@@ -350,8 +350,10 @@ def test_nothing_but_the_shipped_file_names_a_host(tmp_path, monkeypatch):
     assert set(inspect.signature(server.Relay.__init__).parameters) == {
         "self", "mock", "rate", "burst", "clock", "resolver", "upstream_ssl"}
     flags = {action.dest for action in server.build_parser()._actions}
+    # --rehearsal-resolve names no host: it maps listed hosts to 127.0.0.1 for a
+    # mock relay only (test_inference_relay_rehearsal.py holds that).
     assert flags == {"help", "bind", "port", "provision_port", "rate", "burst",
-                     "mock_attestation"}
+                     "mock_attestation", "rehearsal_resolve"}
     for module in (upstreams, server):
         source = inspect.getsource(module)
         assert "os.environ" not in source and "getenv" not in source, module.__name__

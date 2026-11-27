@@ -57,6 +57,10 @@ CUTOFF_BLOCKS = 30
 WEIGHTS = "weights"
 PENDING = "pending"
 DEFERRED = "deferred"
+# The selective metagraph's hotkey field (the SDK's
+# `SelectiveMetagraphIndex.Hotkeys`): the UID table is read as that one field,
+# not as a full metagraph sync.
+HOTKEYS_FIELD = 52
 
 
 class Deferred(Exception):
@@ -163,13 +167,16 @@ def ledger_epoch(epoch_index: int) -> int:
 
 
 def check_blocks(ledger, current_block: int, blocks_per_epoch: int) -> None:
-    """The ledger's pinned block is the end of its epoch or later, it was
-    published at or after that block, and not in the future."""
-    ended = (ledger.epoch_index + 1) * int(blocks_per_epoch) - 1
+    """The ledger's pinned block is exactly the first block of the epoch
+    after its own (the boundary block: one block every writer and reader
+    names alike, so a publisher cannot pick the block whose price suits, and
+    a recent one a node without an archive still keeps); it was published at
+    or after that block, and not in the future."""
+    boundary = (ledger.epoch_index + 1) * int(blocks_per_epoch)
     pinned, published = ledger.summary.pinned_block, ledger.published_at_block
-    if pinned < ended:
-        raise BlockRefused(f"pinned block {pinned} is before the last block of the epoch "
-                           f"({ended})")
+    if pinned != boundary:
+        raise BlockRefused(f"pinned block {pinned} is not the first block after the ledger's "
+                           f"epoch ({boundary})")
     if published < pinned:
         raise BlockRefused(f"published at block {published}, before its pinned block {pinned}")
     if published > int(current_block):
@@ -247,13 +254,39 @@ def _burn(epoch, reason: str, detail: str, report: dict | None = None) -> Decisi
 
 
 def _hotkeys(metagraph) -> tuple[str, ...]:
-    return tuple(str(h) for h in list(getattr(metagraph, "hotkeys", None) or []))
+    return tuple(_address(h) for h in list(getattr(metagraph, "hotkeys", None) or []))
+
+
+def _address(hotkey) -> str:
+    """A hotkey as its address. A runtime call can hand an account back as
+    its 32 bytes (or those bytes wrapped once) instead of the address."""
+    from fugal_subnet.inference import artifact
+
+    if isinstance(hotkey, (tuple, list)) and len(hotkey) == 1 \
+            and isinstance(hotkey[0], (tuple, list, bytes)):
+        hotkey = hotkey[0]
+    if isinstance(hotkey, (tuple, list, bytes, bytearray)) and len(hotkey) == 32:
+        try:
+            return artifact.ss58_address(bytes(hotkey))
+        except (TypeError, ValueError):
+            pass
+    return str(hotkey)
+
+
+def _uid_table_at(subtensor, netuid: int, block):
+    """The hotkey of each UID at `block` (None: the head), as the selective
+    metagraph's one hotkey field: the lightest read that gives hotkey to UID."""
+    return subtensor.get_metagraph_info(netuid, selected_indices=[HOTKEYS_FIELD], block=block)
 
 
 def read_chain(subtensor, ledger, *, netuid: int, current_block: int,
                blocks_per_epoch: int) -> Reads:
     """This validator's own reads for `ledger`: the pinned block's hash, the
-    pool inputs and the UID table at that block, and the UID table now."""
+    pool inputs and the UID table at that block, and the UID table now.
+
+    A node that no longer keeps the pinned block can answer an empty UID
+    table for it instead of an error; a subnet with miners to pay has UIDs,
+    so an empty table there is read from the archive, or the read fails."""
     from fugal_subnet import chain_reads
     from fugal_subnet.inference import pool
 
@@ -263,11 +296,11 @@ def read_chain(subtensor, ledger, *, netuid: int, current_block: int,
         raise ConnectionError(f"the chain gave no hash for block {block}")
     inputs = pool.read_inputs(subtensor, netuid, block, mechid=1,
                               blocks_per_epoch=blocks_per_epoch)
-    then = chain_reads.pinned(subtensor, block, lambda s: s.metagraph(netuid, block=block),
-                              what="Mechanism 1 metagraph")
+    then = chain_reads.pinned(subtensor, block, lambda s: _uid_table_at(s, netuid, block),
+                              what="Mechanism 1 UID table", refused=lambda got: not _hotkeys(got))
     return Reads(current_block=int(current_block), blocks_per_epoch=int(blocks_per_epoch),
                  pinned_block_hash=str(block_hash), pool=inputs, hotkeys_pinned=_hotkeys(then),
-                 hotkeys_now=_hotkeys(subtensor.metagraph(netuid)))
+                 hotkeys_now=_hotkeys(_uid_table_at(subtensor, netuid, None)))
 
 
 def decide(subtensor, epoch, *, current_block: int, deadline_block: int, base_url=None,

@@ -6927,7 +6927,12 @@ when it runs is that list and nothing heavy), and
    step runs after the epoch's `try`, in the wait before the retry, and that
    wait is shortened by what the step took; once per epoch on that path, so
    an epoch that fails on every retry is not slowed by a mechanism-1
-   submission each time.
+   submission each time. When an answer was "not yet" (`Outcome.retry`:
+   pending, deferred, a failed submission, the rate limit), the loop's wait
+   for the next epoch (`if epoch_index is None:`) asks again every 60 seconds
+   (five blocks), its 30-second sleep shortened by what the step took, until
+   the epoch is set or the step answers that it can no longer submit. Four
+   call sites in all, and no other.
 2. **Why it runs after a failed epoch at all.** Mechanism 1's weights depend
    on nothing the router computes. Skipping the step whenever the router's
    epoch raised would let one fault stop both mechanisms, and a validator
@@ -6946,14 +6951,35 @@ when it runs is that list and nothing heavy), and
 5. **One attempt, by the router's deadline.** One submission per call, none
    after the block the router's own retries stop at (`_weights_deadline`),
    so a mechanism-1 submission is not started in the next epoch.
+6. **One time budget, ending before the router's next epoch.** The whole
+   step (chain reads, the UID table, the ledger's fetch, the submission's
+   wait) runs in a worker thread and has `mech1.STEP_BUDGET_S` (90 s) in
+   all; past it the call answers "pending" and returns. A step left running
+   submits nothing once its budget is spent, and no second step starts while
+   it runs. No step starts within `mech1.START_GUARD_BLOCKS` (8 blocks, 96 s
+   at 12 s a block) of the epoch's deadline, so a step that takes its whole
+   budget ends by the deadline, five blocks before the router's next
+   boundary. A step asked again from the wait therefore cannot push the
+   router's next epoch back: the wait is never longer than the 30 seconds it
+   was, and the step it holds ends before the boundary that wait is for.
 
-Known limit: the step is bounded the way the router's own chain calls are
-(the SDK's), not by a timer of its own. A submission that takes longer than
-the wait it runs in delays the next pass of the loop by the excess.
-`FUGAL_INFERENCE_MECH1=0` switches the step off without a downgrade.
+Known limit: a step left running past its budget still holds the chain
+connection it shares with the router (the SDK's connection is not
+interruptible from outside). It submits nothing late; what it can do is make
+one chain read alongside the router's, as any slow read could before.
 
-Checks: `check_safety_invariants.check_mechanism_1_isolated` (the three call
-sites and what surrounds them; no `set_weights` in the package) and
+**The emergency switch.** `FUGAL_INFERENCE_MECH1=0` switches the step off: it
+then submits nothing, and the last mechanism-1 vector this validator submitted
+**stays in force on chain and keeps paying** what it paid. To stop mechanism 1
+paying miners, leave the step on and set `FUGAL_INFERENCE_SCORER=burn`: each
+epoch's vector is then the burn vector. A validator started with the step off
+while its last submitted vector pays miners logs a warning saying so
+(`neurons/validator._warn_if_mechanism_1_off_while_paying`, read from its own
+`inference.jsonl`).
+
+Checks: `check_safety_invariants.check_mechanism_1_isolated` (the four call
+sites and what surrounds them, the wait's inside `if epoch_index is None:`
+with its sleep shortened; no `set_weights` in the package) and
 `tests/test_inference_mech1.py` (`test_the_hook_never_raises`,
 `test_the_hook_survives_a_package_that_does_not_import`,
 `test_a_failed_chain_read_never_raises_and_never_submits`,
@@ -6962,7 +6988,18 @@ sites and what surrounds them; no `set_weights` in the package) and
 `test_it_reads_mechanism_1s_last_update_not_the_routers`,
 `test_nothing_is_submitted_after_the_epochs_deadline`,
 `test_a_failed_router_epoch_steps_mechanism_1_once_per_epoch`,
-`test_the_step_inside_the_epochs_try_is_caught`).
+`test_the_step_inside_the_epochs_try_is_caught`,
+`test_only_a_not_yet_outcome_is_asked_again`,
+`test_a_pending_epoch_is_asked_again_from_the_wait_until_it_is_set`,
+`test_the_interval_between_asks_from_the_wait`,
+`test_asked_again_after_the_cutoff_it_burns_exactly_once`,
+`test_no_step_starts_too_close_to_the_epochs_end_to_finish_inside_its_budget`,
+`test_a_chain_read_that_hangs_gives_up_inside_the_budget`,
+`test_the_hook_returns_inside_the_budget_when_the_step_hangs`,
+`test_switched_off_while_a_paying_vector_is_in_force_warns_at_start`,
+the shape check's planted cases for the wait's call site), and
+`tests/test_inference_scorer.py` (`test_a_fetch_that_hangs_gives_up_inside_the_budget`,
+`test_asked_again_from_the_wait_a_late_ledger_burns_exactly_once`).
 
 ### M3 — a mechanism-1 failure pays no miner
 
@@ -7038,6 +7075,14 @@ this netuid, mechanism 1 and this epoch, and lists the two data files once
 each with the sha256 and size the bytes have; then the summary and every
 row.
 
+The caps count the bytes as they came over the wire. The fetch asks for each
+file as it is (`Accept-Encoding: identity`) and refuses a response that
+declares a content encoding anyway (`encoded`, all-burn), before reading it: a
+client that decodes on the fly hands each chunk over inflated, and a few
+kilobytes of compressed body inflate far past any cap before a count after
+the chunk sees them. A body that declares a length over its cap is refused
+unread.
+
 The published JSON Schemas are applied, and are not relied on: a JSON Schema
 `integer` admits `1.0`. The module's own checks hold that every money and
 count field is an `int` that is not a `bool`, is not negative and fits in 63
@@ -7056,6 +7101,8 @@ rehearsal can sign its own ledger.
 Checks: `tests/test_inference_scorer_artifact.py` (every rule above, each
 with the artifact signed correctly so it is refused for its own rule;
 `test_a_signature_by_an_unpinned_key_is_refused_before_anything_is_parsed`;
+`test_a_compressed_response_is_refused_before_it_is_inflated`,
+`test_any_declared_encoding_is_refused`, `test_the_cap_counts_the_bytes_on_the_wire`;
 `test_the_shipped_schemas_are_the_pinned_ones`,
 `test_the_gateways_copies_are_the_pinned_ones`;
 `test_no_release_pins_a_production_key`,
@@ -7111,13 +7158,39 @@ lower one, and the spot price of one block can be moved by a trade in that
 block; the moving price cannot. The summary's `sources` map records both
 prices and the rule's name as strings (`price_alpha_spot_ppb`,
 `price_alpha_moving_ppb`, `price_alpha_rule`), and the validator requires
-all three, and the chosen value, to be its own. The five rules a ledger's
+all three, and the chosen value, to be its own. The six rules a ledger's
 writer and its readers share are listed at the top of `inference/pool.py`.
 
-The ledger's blocks are held to its epoch: the pinned block is the epoch's
-last block or later, the ledger was published at or after it and not after
-the chain's current block, and the pinned block's hash is this chain's (so a
-ledger made on another chain with the same subnet number is refused).
+The ledger's blocks are held to its epoch: the pinned block is **exactly**
+the first block of the epoch after the ledger's (its boundary block, the
+block the gateway's finalizer reads at), so a publisher cannot choose the
+block whose price suits it, and the block is recent enough that a node
+without an archive still keeps it; the ledger was published at or after it
+and not after the chain's current block; and the pinned block's hash is this
+chain's (so a ledger made on another chain with the same subnet number is
+refused).
+
+**No read takes a storage default for the chain's value.** A node that no
+longer keeps the pinned block can answer each item's storage default instead
+of an error. A pool computed from defaults would differ from the ledger's
+and burn the epoch on that validator while its peers pay. Every read the
+pool and the UID table make refuses its item's default, asks the archive
+endpoints, and otherwise fails, so the step waits ("pending") and burns only
+from the cutoff, as for any read that fails:
+
+| read | its default | why a real value is never that, here |
+|---|---|---|
+| `SubnetEmissionWeights` | empty | a live subnet always has the vector |
+| `MechanismCountCurrent` | 1 | the subnet runs mechanism 1, so the count is at least 2 (a count that really was lower at the block fails everywhere and ends as no pool would: all-burn, at the cutoff) |
+| `SubnetAlphaOutEmission` | 0 | a subnet with emission to pay creates alpha every block (a real zero has nothing to pay, and ends the same way) |
+| `SubnetMovingPrice` | 0 | a traded pool's moving price is never 0 |
+| `TaoUsdPrice` | absent, or zeros | a fed price has a non-zero price and feed block; a feed that is too old is a fact, and still no pool |
+| spot price (runtime call) | 0 (empty reserves) | a traded pool never prices at 0 |
+| UID table at the pinned block | empty | a subnet with miners to pay has UIDs |
+| `MechanismEmissionSplit` | none set | none set is also a real state, so the value cannot tell: it is believed from a node that has answered every other read of the block itself, and asked of the archive (whose answer is believed) once the node has refused or failed one |
+
+The UID table is the selective metagraph's one hotkey field
+(`SubnetInfoRuntimeApi`, field `HOTKEYS_FIELD`), not a full metagraph sync.
 
 Known limits, stated so they are not rediscovered:
 - The pool is a rate, not a receipt. The chain adds the miners' slot of each
@@ -7145,10 +7218,18 @@ Checks: `tests/test_inference_scorer_pool.py`
 `test_the_summary_states_both_prices_and_the_rule_and_each_is_checked`,
 `test_the_even_split_understates_the_chains_by_at_most_one_part_in_65535`,
 `test_a_discarded_block_is_read_from_the_archive`,
-`test_an_emission_vector_that_reads_empty_is_not_taken_for_zero`) and
+`test_an_emission_vector_that_reads_empty_is_not_taken_for_zero`,
+`test_a_storage_default_is_not_taken_for_the_chains_value`,
+`test_a_storage_default_is_read_again_from_the_archive`,
+`test_an_unset_split_is_believed_only_from_a_node_that_keeps_the_block`) and
 `tests/test_inference_scorer.py` (`test_the_pool_must_be_the_validators_own`,
 `test_the_pinned_block_is_this_chains`,
-`test_the_ledgers_blocks_are_ones_its_epoch_can_have`).
+`test_the_ledgers_blocks_are_ones_its_epoch_can_have`,
+`test_a_node_that_answers_defaults_is_pending_not_a_burn_its_peers_do_not_make`,
+`test_the_uid_table_is_read_from_the_lightest_metagraph`), and
+`tests/test_inference_example_epoch.py::test_the_examples_blocks_are_ones_its_epoch_can_have`
+(the example's pinned block 9612360 is (26700 + 1) × 360; one block either
+side is refused).
 
 #### L4 — the scorer is a pure function of the artifact's bytes and the pinned reads, in integers
 
@@ -7205,12 +7286,16 @@ The cutoff is 30 blocks before the epoch's weights deadline
 never arrives does not leave last epoch's vector paying.
 
 **What a stale vector means.** The step is called when the router's epoch
-has ended (once, or twice when the router's epoch failed and was retried)
-and makes one submission attempt (M2.5). If its last call in an epoch comes
-before the cutoff and the answer is still "not yet", or the submission is
-refused, or the validator is down, nothing is submitted that epoch and that
-validator's last revealed mechanism-1 vector stays in force: it pays the
-previous ledger's shares for one more epoch. That is the rule, chosen over
+has ended, and, while its answer is "not yet", again from the loop's wait
+every five blocks until it has submitted (M2.1), so the cutoff is reached by
+an ask and a ledger that never arrives burns, once. Each call makes one
+submission attempt (M2.5), and the step's own record (mechanism 1's
+`LastUpdate`) makes every later ask in the epoch a no-op. If the validator
+is down, or the router's epoch fails on every retry (that path steps
+mechanism 1 once), or every ask before the deadline's guard fails, nothing
+is submitted that epoch and that validator's last revealed mechanism-1
+vector stays in force: it pays the previous ledger's shares for one more
+epoch. That is the rule, chosen over
 the alternative of committing a provisional all-burn first and the ledger's
 vector after it: two submissions an epoch do not fit the chain's weights
 rate limit and commit-reveal's delay, and would end the one-submission
@@ -7227,6 +7312,7 @@ random bits in every file; `test_not_published_is_pending_until_the_cutoff_and_a
 `test_a_refused_artifact_burns_at_once_not_at_the_cutoff`;
 `test_without_a_store_or_a_key_the_ledger_scorer_burns`;
 `test_pending_submits_nothing_and_the_next_call_asks_again`;
+`test_asked_again_from_the_wait_a_late_ledger_burns_exactly_once`;
 `test_a_ledger_scorer_that_breaks_burns_in_integers`).
 
 #### L7 — the ledger's epoch comes from the one source of epoch ids
@@ -7284,9 +7370,10 @@ wrong netuid or mechanism, money that is a float, a bool, a string, negative
 or enormous, duplicate rows and duplicate fields, rows out of order or in
 another byte form, unknown fields, oversize files and rows, a total that is
 understated or above the pool, a pool that is not the chain's, a spot price
-pushed down in the pinned block, a pinned block that suits, a UID that changed hands, an unregistered earner, one
+pushed down in the pinned block, a pinned block that suits (inside the epoch, one block early,
+one block late), a UID that changed hands, an unregistered earner, one
 miner listed twice under another spelling, dust earners, a store that
-withholds or is slow, an empty field, a stale price. Each case names what it
+withholds or is slow or answers a compressed bomb, an empty field, a stale price. Each case names what it
 would gain; BLOCKED means nothing is paid on it, SURVIVED that it is scored
 and the gain did not happen, BROKEN that a miner is paid what it should not
 be. `tests/test_inference_scorer_attacks.py` holds every case and shows the

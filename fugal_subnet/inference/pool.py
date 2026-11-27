@@ -27,8 +27,13 @@ chain's pallet `SubtensorModule`; every read is at the summary's pinned block.
    with one entry per mechanism is set, and `65535 // MechanismCountCurrent`
    when none is.
 4. The ledger of epoch E is the one scored in the validator's epoch E + 1.
-5. last block of the ledger's epoch <= pinned block <= published_at_block
-   <= the chain's current block when the ledger is read.
+5. pinned block = the first block of the epoch after the ledger's (its
+   boundary block), and pinned block <= published_at_block <= the chain's
+   current block when the ledger is read.
+6. No read takes a storage default for the chain's value: a node that no
+   longer keeps the pinned block can answer defaults instead of an error, and
+   each read refuses its item's default and asks the archive
+   (`read_inputs` says, item by item, what tells the two apart).
 
 The other two inputs:
 
@@ -235,31 +240,92 @@ def read_inputs(subtensor, netuid: int, block: int, *, mechid: int,
     Raises PoolUnavailable when the chain's state at that block has no pool
     for the mechanism, and whatever the chain read raised when it failed (a
     connection, a node that no longer keeps the block and no archive).
+
+    A node that no longer keeps a block can answer each storage item's
+    default for it instead of an error. A pool computed from defaults differs
+    from the ledger's and burns the epoch while every validator on a node that
+    keeps the block pays, so no read here takes a default for the chain's
+    value. Each read refuses the answer its item gives when the node has
+    nothing, and a refused answer is asked of the archive endpoints
+    (`chain_reads.pinned`), or the read fails and the scorer waits. What
+    tells a real value from a default, on a subnet that runs mechanism
+    `mechid` and has a ledger to pay:
+
+    - `SubnetEmissionWeights`: the default is empty; a live subnet's vector
+      never is.
+    - `MechanismCountCurrent`: the default is 1; the subnet runs at least
+      `mechid` + 1 mechanisms, so a count that does not include `mechid` is
+      refused. (If the count really was lower at the block, the read fails
+      everywhere and the step waits, then burns at the cutoff: the same
+      outcome as no pool, later.)
+    - `SubnetAlphaOutEmission`: the default is 0; a subnet with emission to
+      pay creates alpha every block. A real zero is no emission and nothing
+      to pay: it ends the same way.
+    - `SubnetMovingPrice`: the default is 0; a traded pool's moving price is
+      never 0.
+    - `TaoUsdPrice`: the default is absent or zero; a fed price has a non-zero
+      price and feed block. A real feed that is too old is still a fact about
+      the chain: no pool (rule 1).
+    - the spot price (a runtime call over the pool's reserves): empty
+      reserves price at 0; a traded pool never does.
+    - `MechanismEmissionSplit`: the default is "none set", which is also a
+      real state (the chain then divides evenly), so the value alone cannot
+      tell. It is believed from a node that has shown no sign of missing the
+      block: once any read of this block was refused on this node or served by
+      the archive, the split is asked of the archive too, and the archive's
+      answer, set or not, is believed.
     """
     from fugal_subnet import chain_reads
 
     netuid, block, mechid = int(netuid), int(block), int(mechid)
+    lost: list[str] = []          # the reads this node could not serve at `block`
 
-    def storage(name: str, params: list, refused=None):
-        got = chain_reads.pinned(
-            subtensor, block, lambda s: s.query_subtensor(name, params, block=block),
-            what=f"Mechanism 1 pool input {name}",
-            refused=None if refused is None else (lambda g: refused(getattr(g, "value", g))))
-        return getattr(got, "value", got)
+    def pinned(name: str, read, refused):
+        """`read(s)` at `block`, refusing `refused(value)` from any node and,
+        once this node has lost the block, anything this node answers."""
+        def tagged(s):
+            return s is subtensor, read(s)
 
-    # A node that no longer keeps a block can answer a storage default for it
-    # instead of an error. An emission weight vector is never empty on a live
-    # subnet, so an empty one sends the read to the archive.
-    weights = storage("SubnetEmissionWeights", [netuid], refused=lambda v: not v)
-    count = _integer(storage("MechanismCountCurrent", [netuid]) or 1, "mechanism count")
-    split = storage("MechanismEmissionSplit", [netuid])
-    per_block = _integer(storage("SubnetAlphaOutEmission", [netuid]), "alpha emission per block")
-    spot = chain_reads.pinned(subtensor, block,
-                              lambda s: s.get_subnet_price(netuid=netuid, block=block),
-                              what="Mechanism 1 pool input alpha price")
+        def refuse(got) -> bool:
+            here, value = got
+            if here and lost:
+                return True
+            if refused(value):
+                if here:
+                    lost.append(name)
+                return True
+            return False
+
+        here, value = chain_reads.pinned(subtensor, block, tagged,
+                                         what=f"Mechanism 1 pool input {name}", refused=refuse)
+        if not here:
+            lost.append(name)
+        return value
+
+    def storage(name: str, params: list, refused):
+        def read(s):
+            got = s.query_subtensor(name, params, block=block)
+            return getattr(got, "value", got)
+        return pinned(name, read, refused)
+
+    def zero(value) -> bool:
+        return type(value) is int and value == 0
+
+    weights = storage("SubnetEmissionWeights", [netuid], lambda v: not v)
+    count = _integer(storage("MechanismCountCurrent", [netuid],
+                             lambda v: v is None or (type(v) is int and v <= mechid)),
+                     "mechanism count")
+    # No value of its own is refused: see the docstring.
+    split = storage("MechanismEmissionSplit", [netuid], lambda v: False)
+    per_block = _integer(storage("SubnetAlphaOutEmission", [netuid], zero),
+                         "alpha emission per block")
+    spot = pinned("alpha price", lambda s: s.get_subnet_price(netuid=netuid, block=block),
+                  lambda v: zero(getattr(v, "rao", v)))
+    moving = storage("SubnetMovingPrice", [netuid],
+                     lambda v: zero(v.get("bits") if isinstance(v, dict) else v))
     price = AlphaPrice(spot_ppb=_integer(getattr(spot, "rao", spot), "alpha price"),
-                       moving_ppb=moving_price_ppb(storage("SubnetMovingPrice", [netuid])))
-    tao_usd = tao_usd_at(storage("TaoUsdPrice", []), block)
+                       moving_ppb=moving_price_ppb(moving))
+    tao_usd = tao_usd_at(storage("TaoUsdPrice", [], _no_tao_usd_price), block)
     return PoolInputs(
         emission_alpha_rao=per_block * int(blocks_per_epoch),
         miner_share_ppb=miner_share_ppb(weights),
@@ -268,6 +334,17 @@ def read_inputs(subtensor, netuid: int, block: int, *, mechid: int,
         tao_usd_micro=tao_usd // TAO_USD_UNITS_PER_MICRO,
         price=price,
     )
+
+
+def _no_tao_usd_price(state) -> bool:
+    """`TaoUsdPrice` as a node answers it for a block it does not keep:
+    absent, or a price, a feed or a feed block of zero."""
+    if not state:
+        return True
+    try:
+        return any(state[key] == 0 for key in ("accepted", "feed", "fed_at"))
+    except (KeyError, TypeError):
+        return False                  # not a default: `tao_usd_at` says what it is
 
 
 def check(summary, own: PoolInputs) -> None:

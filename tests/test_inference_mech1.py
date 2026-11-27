@@ -249,7 +249,22 @@ def test_nothing_is_submitted_after_the_epochs_deadline(chain):
     chain.block = DEADLINE + 1
     out = step(chain)
     assert out.status == mech1.PAST_DEADLINE and chain.submits == []
-    chain.block = DEADLINE
+    chain.block = DEADLINE - mech1.START_GUARD_BLOCKS
+    assert step(chain).status == mech1.SET
+
+
+def test_no_step_starts_too_close_to_the_epochs_end_to_finish_inside_its_budget(chain):
+    """A step may take its whole budget: one started later than the guard
+    before the deadline could still be running when the router's next epoch
+    begins, so it is not started. One started at the guard ends, at the
+    latest, at the deadline: five blocks before the next boundary."""
+    assert mech1.START_GUARD_BLOCKS * mech1.BLOCK_TIME_S >= mech1.STEP_BUDGET_S
+    assert DEADLINE + 5 == BOUNDARY + BPE                    # the router's next epoch
+    chain.block = DEADLINE - mech1.START_GUARD_BLOCKS + 1
+    out = step(chain)
+    assert out.status == mech1.PAST_DEADLINE and chain.submits == []
+    assert "budget" in out.detail and not out.retry
+    chain.block = DEADLINE - mech1.START_GUARD_BLOCKS
     assert step(chain).status == mech1.SET
 
 
@@ -533,9 +548,10 @@ def test_the_hook_passes_the_routers_burn_uid_and_deadline(monkeypatch):
     asked = []
     monkeypatch.setattr(validator, "resolve_burn_uid",
                         lambda *a: asked.append(a) or 7)
-    took = validator._inference_step("chain", "wallet", NETUID, BOUNDARY, "metagraph", True,
-                                     EPOCH, BPE)
+    took, retry = validator._inference_step("chain", "wallet", NETUID, BOUNDARY, "metagraph",
+                                            True, EPOCH, BPE)
     assert isinstance(took, float) and took >= 0.0
+    assert retry is None                           # an outcome it cannot read: not asked again
     assert seen["args"] == ("chain", "wallet", NETUID)
     assert (seen["epoch_index"], seen["boundary_block"]) == (EPOCH, BOUNDARY)
     assert seen["deadline_block"] == validator._weights_deadline(EPOCH, BPE) == DEADLINE
@@ -552,22 +568,25 @@ def test_the_hook_never_raises(monkeypatch):
 
     args = ("chain", "wallet", NETUID, BOUNDARY, "metagraph", True, EPOCH, BPE)
     monkeypatch.setattr(inference, "epoch_step", boom)
-    assert validator._inference_step(*args) >= 0.0
+    assert validator._inference_step(*args)[0] >= 0.0
     # nor when its own report of the failure fails, nor without a clock
     monkeypatch.setattr(validator.logger, "warning", boom)
-    assert validator._inference_step(*args) >= 0.0
+    assert validator._inference_step(*args)[0] >= 0.0
     monkeypatch.setattr(validator, "time", SimpleNamespace(monotonic=boom))
-    assert validator._inference_step(*args) == 0.0
+    assert validator._inference_step(*args) == (0.0, None)
 
 
 def test_the_hook_survives_a_package_that_does_not_import(monkeypatch):
     import sys
 
+    import fugal_subnet
     from neurons import validator
 
     monkeypatch.setitem(sys.modules, "fugal_subnet.inference", None)   # import raises
-    assert validator._inference_step("chain", "wallet", NETUID, BOUNDARY, "metagraph", True,
-                                     EPOCH, BPE) >= 0.0
+    monkeypatch.delattr(fugal_subnet, "inference", raising=False)
+    took, retry = validator._inference_step("chain", "wallet", NETUID, BOUNDARY, "metagraph",
+                                            True, EPOCH, BPE)
+    assert took >= 0.0 and retry is None
 
 
 def test_a_failed_router_epoch_steps_mechanism_1_once_per_epoch():
@@ -582,6 +601,226 @@ def test_a_failed_router_epoch_steps_mechanism_1_once_per_epoch():
     assert due(True, (EPOCH, BOUNDARY), EPOCH - 1)
     assert not due(True, (EPOCH, BOUNDARY), EPOCH)
     assert due(True, (EPOCH + 1, BOUNDARY + BPE), EPOCH)
+
+
+# ------------------------------------------- asked again from the loop's wait --
+
+def _outcome(status, **kw):
+    return mech1.Outcome(status, "", epoch_index=EPOCH, **kw)
+
+
+def test_only_a_not_yet_outcome_is_asked_again():
+    again = {mech1.PENDING, mech1.DEFERRED, mech1.FAILED, mech1.RATE_LIMITED}
+    for status in again | {mech1.SET, mech1.ALREADY_SET, mech1.SINGLE_MECHANISM, mech1.DISABLED,
+                           mech1.PAST_DEADLINE, mech1.NOT_REGISTERED}:
+        assert _outcome(status).retry is (status in again), status
+
+
+def test_a_pending_epoch_is_asked_again_from_the_wait_until_it_is_set(monkeypatch):
+    """The hook hands back what the loop's wait needs to ask again (the
+    epoch, its boundary, its metagraph, when), and nothing once the step has
+    submitted or can no longer submit for that epoch."""
+    from neurons import validator
+
+    answers = iter([mech1.PENDING, mech1.DEFERRED, mech1.SET])
+    seen = []
+
+    def epoch_step(subtensor, wallet, netuid, **kw):
+        seen.append((kw["epoch_index"], kw["boundary_block"]))
+        return _outcome(next(answers))
+
+    monkeypatch.setattr(inference, "epoch_step", epoch_step)
+    args = ("chain", "wallet", NETUID, BOUNDARY, "metagraph", True, EPOCH, BPE)
+    _took, retry = validator._inference_step(*args)
+    assert retry[:3] == (EPOCH, BOUNDARY, "metagraph")
+    assert not validator._inference_retry_due(retry)            # not at once: an interval
+    assert validator._inference_retry_due(retry[:3] + (retry[3] - 61,))
+    assert not validator._inference_retry_due(None)
+    _took, retry = validator._inference_step("chain", "wallet", NETUID, retry[1], retry[2], True,
+                                             retry[0], BPE)
+    assert retry is not None
+    _took, retry = validator._inference_step("chain", "wallet", NETUID, retry[1], retry[2], True,
+                                             retry[0], BPE)
+    assert retry is None
+    assert seen == [(EPOCH, BOUNDARY)] * 3
+
+
+def test_the_interval_between_asks_from_the_wait(monkeypatch):
+    from neurons import validator
+
+    monkeypatch.setattr(inference, "epoch_step", lambda *a, **k: _outcome(mech1.PENDING))
+    clock = iter([100.0, 105.0])
+    monkeypatch.setattr(validator, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    _took, retry = validator._inference_step("chain", "wallet", NETUID, BOUNDARY, "metagraph",
+                                             True, EPOCH, BPE)
+    # sixty seconds (five blocks) from when this ask ended
+    assert retry[3] == 165.0
+
+
+def test_asked_again_after_the_cutoff_it_burns_exactly_once(monkeypatch, chain):
+    """The wait asks again until the epoch is set; the step's own record (the
+    chain's LastUpdate for mechanism 1) makes every later ask a no-op."""
+    from neurons import validator
+
+    chain.last_update[MECH1] = []
+    cutoff = BOUNDARY + 300                  # until then the scorer answers "not yet"
+    real = inference.epoch_step
+
+    def epoch_step(subtensor, wallet, netuid, **kw):
+        if chain.block < cutoff:
+            return _outcome(mech1.PENDING)
+        return real(subtensor, wallet, netuid, scorer=burn_everything, enabled=True,
+                    log_dir=chain.log_dir, **kw)
+
+    monkeypatch.setattr(inference, "epoch_step", epoch_step)
+    monkeypatch.setattr(validator, "resolve_burn_uid", lambda *a: 0)
+    retry = (EPOCH, BOUNDARY, "metagraph", 0.0)
+    statuses = []
+    for block in range(BOUNDARY + 200, DEADLINE + 20, 5):
+        chain.block = block
+        if retry is not None:
+            _took, retry = validator._inference_step(chain, WALLET, NETUID, retry[1], retry[2],
+                                                     True, retry[0], BPE)
+            statuses.append(retry is None)
+    assert chain.submits == [(NETUID, [0], [1.0], True)]       # once
+    assert statuses[-1] is True and statuses.count(True) == 1
+    # and asked again anyway (a restart, a second wait), nothing more is sent
+    monkeypatch.setattr(inference, "epoch_step", real)
+    chain.block = DEADLINE - mech1.START_GUARD_BLOCKS
+    assert step(chain).status == mech1.ALREADY_SET
+    assert len(chain.submits) == 1
+
+
+# ------------------------------------------------------------ the time budget --
+
+def _wait_for_the_step_left_running():
+    worker = mech1._left_running
+    if worker is not None:
+        worker.join(10)
+        assert not worker.is_alive()
+
+
+def test_a_chain_read_that_hangs_gives_up_inside_the_budget(chain):
+    """The whole step has one budget. Past it the call answers "pending" and
+    returns; the step left running submits nothing, and no second step starts
+    beside it."""
+    import threading
+    import time
+
+    gate = threading.Event()
+    real = chain.get_current_block
+
+    def hangs():
+        gate.wait(30)
+        return real()
+
+    chain.get_current_block = hangs
+    started = time.monotonic()
+    out = step(chain, budget_s=0.3)
+    took = time.monotonic() - started
+    try:
+        assert out.status == mech1.PENDING and out.retry and "budget" in out.detail
+        assert took < 2.0
+        reads = len(chain.reads)
+        again = step(chain, budget_s=0.3)
+        assert again.status == mech1.PENDING and "still running" in again.detail
+        assert len(chain.reads) == reads                     # nothing started beside it
+    finally:
+        gate.set()
+        _wait_for_the_step_left_running()
+    assert chain.submits == []                               # out of time: never sent
+    assert step(chain).status == mech1.SET                   # and the next ask works
+
+
+def test_the_hook_returns_inside_the_budget_when_the_step_hangs(monkeypatch, chain):
+    """What the router's loop waits for is the budget, not the chain."""
+    import threading
+    import time
+
+    from neurons import validator
+
+    gate = threading.Event()
+    real = chain.weights_rate_limit
+
+    def hangs(netuid):
+        gate.wait(30)
+        return real(netuid)
+
+    chain.weights_rate_limit = hangs
+    chain.last_update[MECH1] = []
+    monkeypatch.setattr(mech1, "STEP_BUDGET_S", 0.3)
+    monkeypatch.setattr(validator, "resolve_burn_uid", lambda *a: 0)
+    from fugal_subnet import config
+    monkeypatch.setattr(config, "INFERENCE_MECH1_ENABLED", True)
+    started = time.monotonic()
+    took, retry = validator._inference_step(chain, WALLET, NETUID, BOUNDARY, "metagraph", True,
+                                            EPOCH, BPE)
+    try:
+        assert time.monotonic() - started < 2.0 and took < 2.0
+        assert retry is not None and retry[:2] == (EPOCH, BOUNDARY)
+    finally:
+        gate.set()
+        _wait_for_the_step_left_running()
+    assert chain.submits == []
+
+
+def test_the_budget_is_less_than_the_waits_it_runs_in():
+    assert 0 < mech1.STEP_BUDGET_S <= 90
+    assert mech1.START_GUARD_BLOCKS == -(-int(mech1.STEP_BUDGET_S) // int(mech1.BLOCK_TIME_S))
+
+
+# --------------------------------------------------------- the emergency switch --
+
+def _log_lines(tmp_path, *records):
+    path = tmp_path / "inference.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_the_outcome_records_the_burn_uid(chain):
+    step(chain, burn_uid=4)
+    assert _log(chain)[-1]["burn_uid"] == 4
+
+
+def test_switched_off_while_a_paying_vector_is_in_force_warns_at_start(tmp_path):
+    """Off leaves the last submitted vector in force on chain. If that vector
+    pays miners, the validator says so at start, and names the switch that
+    stops the paying."""
+    from neurons.validator import _mechanism_1_switch_warning as warning
+
+    paying = _log_lines(tmp_path, {"status": "set", "uids": [0], "weights": [1.0], "burn_uid": 0},
+                        {"status": "pending", "uids": []},
+                        {"status": "set", "uids": [0, 12], "weights": [60000, 5535],
+                         "burn_uid": 0, "block": 9612400})
+    text = warning(False, paying)
+    assert text and "FUGAL_INFERENCE_SCORER=burn" in text and "keeps paying" in text
+    assert warning(True, paying) is None                      # on: the next step decides
+
+
+@pytest.mark.parametrize("records", [
+    [],
+    [{"status": "set", "uids": [0], "weights": [1.0], "burn_uid": 0}],
+    [{"status": "set", "uids": [7], "weights": [65535], "burn_uid": 7}, {"status": "failed"}],
+    [{"status": "set", "uids": [3], "weights": [1.0]}],       # written before the burn UID was
+    ["not json", {"status": "already_set"}],
+])
+def test_no_warning_when_the_last_vector_burns_or_none_was_sent(tmp_path, records):
+    from neurons.validator import _mechanism_1_switch_warning as warning
+
+    path = tmp_path / "inference.jsonl"
+    path.write_text("".join((r if isinstance(r, str) else json.dumps(r)) + "\n"
+                            for r in records), encoding="utf-8")
+    assert warning(False, str(tmp_path)) is None
+    assert warning(False, str(tmp_path / "missing")) is None
+
+
+def test_main_checks_the_switch_at_start():
+    tree = ast.parse(VALIDATOR.read_text(encoding="utf-8"))
+    (main,) = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"]
+    loop = next(n for n in ast.walk(main) if isinstance(n, ast.While))
+    calls = [n for n in ast.walk(main) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", "") == "_warn_if_mechanism_1_off_while_paying"]
+    assert len(calls) == 1 and calls[0].lineno < loop.lineno
 
 
 def test_mechanism_1_is_outside_mechanism_0_in_this_tree():
@@ -608,8 +847,9 @@ def _edit(root, rel, old, new, count=1):
     path.write_text(text.replace(old, new, count), encoding="utf-8")
 
 
-CALL = """                _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live,
-                                epoch_index, blocks_per_epoch)
+CALL = """                _took, inference_retry = _inference_step(
+                    subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                    blocks_per_epoch)
 """
 PLANTED = {
     "a router module imports the package": (
@@ -655,7 +895,21 @@ PLANTED = {
         None, "before the router's epoch is saved"),
     "a call site is dropped": (
         "neurons/validator.py", ("                # Mechanism 1 (inference): after the epoch is "
-                                 "committed.\n" + CALL, ""), None, "it must be 2 and 1"),
+                                 "committed.\n" + CALL, ""), None, "it must be 2, 1 and 1"),
+    "the wait's step loses its guard": (
+        "neurons/validator.py", ("                if _inference_retry_due(inference_retry):\n",
+                                 "                if True:\n"), None, "it must be 2, 1 and 1"),
+    "the wait's step moves out of the wait branch": (
+        "neurons/validator.py", ("                time.sleep(max(0.0, 30 - waited))\n"
+                                 "                continue\n",
+                                 "                time.sleep(max(0.0, 30 - waited))\n"
+                                 "                continue\n"
+                                 "            if _inference_retry_due(inference_retry):\n"
+                                 "                waited, inference_retry = _inference_step(\n"
+                                 "                    subtensor, wallet, netuid, inference_retry[1],"
+                                 " inference_retry[2],\n"
+                                 "                    live, inference_retry[0], blocks_per_epoch)\n"),
+        None, "inside the loop's wait for the next epoch"),
 }
 
 

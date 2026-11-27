@@ -2017,10 +2017,14 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
        to its own list instead, MECH1_RELAY_MAY_IMPORT plus its own modules:
        the validator's side of the package and the relay import nothing of
        each other.
-    3. `main` calls `_inference_step` at exactly three places: after
+    3. `main` calls `_inference_step` at exactly four places: after
        `save_state` and the router's weights on the two paths where the
-       router's epoch completes, with nothing of the router's after it; and
-       once outside the epoch's `try`, under `_inference_due_after_failure`.
+       router's epoch completes, with nothing of the router's after it; once
+       outside the epoch's `try`, under `_inference_due_after_failure`; and
+       once in the loop's wait for the next epoch (the `if epoch_index is
+       None` branch, before anything of the router's), under
+       `_inference_retry_due`, with that wait's sleep shortened by what the
+       step took.
     4. No mechanism-1 name is in a digest of mechanism 0's: its variables are
        in the two lists of MECH1_ENV_LISTS only (consensus inputs in one,
        operational in the other, no name in both, and no third list), and
@@ -2094,7 +2098,18 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
     # 3. where the validator calls the step
     tree = ast.parse(validator.read_text(encoding="utf-8"), filename=str(validator))
     mains = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"]
-    committed = failed = 0
+    committed = failed = waiting = 0
+    guards = ("_inference_due_after_failure", "_inference_retry_due")
+
+    def waits_for_the_next_epoch(node) -> bool:
+        """`if epoch_index is None:` -- the loop's wait for the next epoch."""
+        test = getattr(node, "test", None)
+        return (isinstance(node, ast.If) and isinstance(test, ast.Compare)
+                and isinstance(test.left, ast.Name) and test.left.id == "epoch_index"
+                and len(test.ops) == 1 and isinstance(test.ops[0], ast.Is)
+                and isinstance(test.comparators[0], ast.Constant)
+                and test.comparators[0].value is None)
+
     for main in mains:
         for child in ast.walk(main):
             for field in ("body", "orelse", "finalbody"):
@@ -2107,9 +2122,29 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                     guarded = (isinstance(stmt, ast.If) and _calls_name(
                         stmt.test, "_inference_due_after_failure")
                         and any(_calls_name(s, "_inference_step") for s in stmt.body))
-                    if direct and isinstance(child, ast.If) and _calls_name(
-                            child.test, "_inference_due_after_failure"):
+                    in_wait = (isinstance(stmt, ast.If) and _calls_name(
+                        stmt.test, "_inference_retry_due")
+                        and any(_calls_name(s, "_inference_step") for s in stmt.body))
+                    if direct and isinstance(child, ast.If) and any(
+                            _calls_name(child.test, g) for g in guards):
                         continue                      # counted with its guard, below
+                    if in_wait:
+                        waiting += 1
+                        rest = stmts[i + 1:]
+                        sleeps = [s for s in rest for n in ast.walk(s)
+                                  if isinstance(n, ast.Call) and "sleep" in (
+                                      getattr(n.func, "attr", ""), getattr(n.func, "id", ""))]
+                        if not (waits_for_the_next_epoch(child) and field == "body"
+                                and isinstance(stmts[-1], ast.Continue)
+                                and not any(_calls_name(s, name) for s in stmts
+                                            for name in _ROUTER_EPOCH_CALLS)
+                                and sleeps and "waited" in ast.unparse(sleeps[0])):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step asked again must sit inside the loop's wait for "
+                                          "the next epoch (`if epoch_index is None:`), before its "
+                                          "`continue`, with nothing of the router's beside it "
+                                          "and the wait's sleep shortened by what it took")
+                        continue
                     if guarded:
                         failed += 1
                         if not (isinstance(child, ast.While) and any(
@@ -2132,15 +2167,16 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                                 if _calls_name(s, name):
                                     errors.append(f"neurons/validator.py:{s.lineno} {name} runs "
                                                   "after the mechanism-1 step in the same epoch")
-    if (committed, failed) != (2, 1):
+    if (committed, failed, waiting) != (2, 1, 1):
         errors.append(f"neurons/validator.py: main calls _inference_step at {committed} committed "
-                      f"end(s) of the epoch and {failed} failed one(s); it must be 2 and 1 (the "
-                      "scored end, the no-proof end, and after a failed epoch)")
+                      f"end(s) of the epoch, {failed} failed one(s) and {waiting} wait(s); it "
+                      "must be 2, 1 and 1 (the scored end, the no-proof end, after a failed "
+                      "epoch, and asked again from the wait for the next epoch)")
     total = sum(1 for n in ast.walk(tree) if isinstance(n, ast.Call)
                 and getattr(n.func, "id", "") == "_inference_step")
-    if total != committed + failed:
+    if total != committed + failed + waiting:
         errors.append(f"neurons/validator.py: _inference_step is called {total} times, "
-                      f"{total - committed - failed} of them outside main's three places")
+                      f"{total - committed - failed - waiting} of them outside main's four places")
 
     # 4. no mechanism-1 name in a digest of mechanism 0's
     if root != ROOT:

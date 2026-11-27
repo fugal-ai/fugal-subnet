@@ -24,19 +24,19 @@ from fugal_subnet.inference.artifact import Files, Refused
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-# The contract's three schemas, as the gateway publishes them (its
-# fugal_gateway/schemas/, at the commit this package was built against). The
-# copies under fugal_subnet/inference/schemas/ must be these bytes: a schema
-# changes in both repositories or in neither.
+# The contract's three schemas, as the gateway publishes them (at the version
+# this package was built against). The copies under
+# fugal_subnet/inference/schemas/ must be these bytes: a schema changes on both
+# sides of the contract or on neither.
 SCHEMA_SHA256 = {
     "aggregated_row": "fe09c315a2e88da87fefe22b217809442a45bde8bfd7acea3acc2b09ca010aef",
     "epoch_summary": "ee66b90b07a302a1d6e1bf79794f650e627c83942aeb3d4347eefc150fd1bd4e",
     "manifest": "51aa6b10064a31fccb6685a841407c08cd3639e0680a7e09eb335b02879bdf47",
 }
-# Where a checkout of the gateway is, when this machine has one (the build
-# machines do; CI does not, and the comparison is skipped there).
-GATEWAY_SCHEMAS = pathlib.Path(os.environ.get(
-    "GATEWAY_SCHEMAS_DIR", "~/projects/fugal-gateway/fugal_gateway/schemas")).expanduser()
+# The cross-check against the gateway's own copies is opt-in: set
+# GATEWAY_SCHEMAS_DIR to a directory holding them. Unset (CI, and anywhere
+# else), the pinned hashes above are the check.
+GATEWAY_SCHEMAS_DIR = os.environ.get("GATEWAY_SCHEMAS_DIR", "").strip()
 
 
 @pytest.fixture
@@ -83,9 +83,10 @@ def test_only_the_three_schemas_are_shipped():
 
 @pytest.mark.parametrize("name", sorted(SCHEMA_SHA256))
 def test_the_gateways_copies_are_the_pinned_ones(name):
-    path = GATEWAY_SCHEMAS / f"{name}.schema.json"
-    if not path.is_file():
-        pytest.skip("no gateway checkout on this machine")
+    if not GATEWAY_SCHEMAS_DIR:
+        pytest.skip("GATEWAY_SCHEMAS_DIR is not set: the pinned hashes are the check")
+    path = pathlib.Path(GATEWAY_SCHEMAS_DIR).expanduser() / f"{name}.schema.json"
+    assert path.is_file(), f"GATEWAY_SCHEMAS_DIR has no {path.name}"
     assert hashlib.sha256(path.read_bytes()).hexdigest() == SCHEMA_SHA256[name]
 
 
@@ -470,9 +471,12 @@ def test_keys_parse():
 
 class _Store(http.server.BaseHTTPRequestHandler):
     files: dict[str, bytes] = {}
+    headers_for: dict[str, dict[str, str]] = {}
+    asked: list[dict[str, str]] = []
     redirect_to: str | None = None
 
     def do_GET(self):
+        self.asked.append({k.lower(): v for k, v in self.headers.items()})
         if self.redirect_to:
             self.send_response(302)
             self.send_header("Location", self.redirect_to)
@@ -489,6 +493,8 @@ class _Store(http.server.BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
+        for name, value in self.headers_for.get(self.path, {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -499,7 +505,8 @@ class _Store(http.server.BaseHTTPRequestHandler):
 @pytest.fixture
 def store(world):
     """A local stand-in for the ledger store, on an ephemeral port."""
-    handler = type("Store", (_Store,), {"files": {}, "redirect_to": None})
+    handler = type("Store", (_Store,), {"files": {}, "headers_for": {}, "asked": [],
+                                        "redirect_to": None})
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -569,6 +576,52 @@ def test_a_file_past_its_cap_is_refused_unread(world, store):
     with pytest.raises(Refused) as e:
         artifact.fetch(store.base, store.epoch)
     assert e.value.reason == "oversize"
+
+
+def test_a_compressed_response_is_refused_before_it_is_inflated(world, store):
+    """A few kilobytes of gzip can inflate to far more than the cap, and a
+    client that decodes on the fly hands over the inflated bytes before any
+    count sees them. The fetch asks for the bytes as they are, and refuses a
+    response that declares an encoding anyway."""
+    import gzip
+
+    files = world_of.publish(world, world_of.honest_rows(world))
+    store.put(files)
+    path = f"/{artifact.ARTIFACT_PATH}/{store.epoch}/{artifact.AGGREGATED}"
+    bomb = gzip.compress(b"\n" * (2 * artifact.MAX_AGGREGATED_BYTES))
+    assert len(bomb) < artifact.MAX_AGGREGATED_BYTES // 100
+    store.handler.files[path] = bomb
+    store.handler.headers_for[path] = {"Content-Encoding": "gzip"}
+    with pytest.raises(Refused) as e:
+        artifact.fetch(store.base, store.epoch)
+    assert e.value.reason == "encoded"
+    assert store.handler.asked and all(h.get("accept-encoding") == "identity"
+                                       for h in store.handler.asked)
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", "br", "identity", "x-anything"])
+def test_any_declared_encoding_is_refused(world, store, encoding):
+    files = world_of.publish(world, [])
+    store.put(files)
+    path = f"/{artifact.ARTIFACT_PATH}/{store.epoch}/{artifact.MANIFEST}"
+    store.handler.headers_for[path] = {"Content-Encoding": encoding}
+    with pytest.raises(Refused) as e:
+        artifact.fetch(store.base, store.epoch)
+    assert e.value.reason == "encoded"
+
+
+def test_the_cap_counts_the_bytes_on_the_wire(world, store, monkeypatch):
+    """The body is read as it came, never through the client's decoder, and
+    a body that says it is larger than the cap is refused unread."""
+    import httpx
+
+    def decoder(*a, **k):
+        raise AssertionError("the fetch must not read through the decoder")
+
+    monkeypatch.setattr(httpx.Response, "iter_bytes", decoder)
+    files = world_of.publish(world, world_of.honest_rows(world))
+    store.put(files)
+    assert artifact.fetch(store.base, store.epoch) == files
 
 
 def test_a_store_that_is_down_is_unavailable(world):

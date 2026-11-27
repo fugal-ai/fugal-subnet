@@ -13,7 +13,7 @@
       "provider": "openai",
       "class": "maker",
       "host": "api.openai.com",
-      "paths": ["/v1/chat/completions", "/v1/responses"],
+      "paths": ["/v1/chat/completions"],
       "auth": "bearer",
       "wire": "openai"
     },

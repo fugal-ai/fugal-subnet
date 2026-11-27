@@ -9,8 +9,9 @@ The gateway publishes five files per epoch under
     manifest.sig         base64 ed25519 signature over manifest.json's bytes
     _FINALIZED           written last: the sha256 of manifest.json
 
-`fetch` reads them, each under a size cap and inside one time budget. It is
-the only function here that touches the network. `verify` is a pure function
+`fetch` reads them, each under a size cap counted on the bytes as they came
+over the wire (no content encoding is accepted), and inside one time budget.
+It is the only function here that touches the network. `verify` is a pure function
 of the five byte strings and the pinned public keys: it returns a `Ledger`
 or raises `Refused` with the rule that failed. Nothing of a refused artifact
 is used.
@@ -276,22 +277,39 @@ def artifact_url(base_url: str, epoch_id: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}/{ARTIFACT_PATH}/{epoch_id}"
 
 
-def _http_get(url: str, limit: int, timeout: float) -> bytes:
+def _http_get(url: str, limit: int, timeout: float, *, transport=None) -> bytes:
     """One GET, without redirects, reading at most `limit` bytes inside
-    `timeout` seconds in all."""
+    `timeout` seconds in all.
+
+    The bytes counted are the bytes on the wire. The request asks for the
+    body as it is (`Accept-Encoding: identity`), and a response that declares
+    a content encoding anyway is refused before a byte of it is read: a client
+    that decodes on the fly hands over each chunk inflated, and a few
+    kilobytes of a compressed body can inflate past any cap before a count
+    after the chunk sees it. A body that says it is larger than the cap is
+    refused unread."""
     import httpx
 
     started = time.monotonic()
     try:
         with httpx.Client(timeout=min(timeout, FETCH_TIMEOUT_S), follow_redirects=False,
-                          headers={"User-Agent": "fugal-validator"}) as client:
+                          transport=transport,
+                          headers={"User-Agent": "fugal-validator",
+                                   "Accept-Encoding": "identity"}) as client:
             with client.stream("GET", url) as response:
                 if response.status_code == 404:
                     raise _Missing(url)
                 if response.status_code != 200:
                     raise Unavailable(f"HTTP {response.status_code}")
+                encoding = response.headers.get("content-encoding")
+                if encoding is not None:
+                    raise Refused("encoded", f"the store answered with content encoding "
+                                             f"{encoding[:32]!r}; the body must come as it is")
+                declared = (response.headers.get("content-length") or "").strip()
+                if declared.isdigit() and int(declared) > limit:
+                    raise Refused("oversize", f"more than {limit} bytes")
                 chunks, size = [], 0
-                for chunk in response.iter_bytes():
+                for chunk in response.iter_raw():
                     size += len(chunk)
                     if size > limit:
                         raise Refused("oversize", f"more than {limit} bytes")

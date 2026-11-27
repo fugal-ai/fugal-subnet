@@ -300,16 +300,25 @@ def test_the_pinned_block_is_this_chains(world):
 
 
 def test_the_ledgers_blocks_are_ones_its_epoch_can_have(world):
-    last = (world.ledger_index + 1) * world.bpe - 1
+    """The pinned block is exactly the first block of the epoch after the
+    ledger's (the boundary block the gateway's finalizer reads at): not a
+    block the publisher chose for its price, and not one a node that keeps
+    only recent state may no longer have. Published at or after it, and not
+    after the chain's current block."""
+    boundary = (world.ledger_index + 1) * world.bpe
 
     def ledger(pinned, published):
         return SimpleNamespace(epoch_index=world.ledger_index, published_at_block=published,
                                summary=SimpleNamespace(pinned_block=pinned))
 
-    ledger_scorer.check_blocks(ledger(last, last), last, world.bpe)
-    ledger_scorer.check_blocks(ledger(last + 1, last + 9), last + 9, world.bpe)
-    for pinned, published, now in ((last - 1, last + 5, last + 9), (last + 6, last + 5, last + 9),
-                                   (last, last + 10, last + 9)):
+    ledger_scorer.check_blocks(ledger(boundary, boundary), boundary, world.bpe)
+    ledger_scorer.check_blocks(ledger(boundary, boundary + 9), boundary + 9, world.bpe)
+    for pinned, published, now in ((boundary - 1, boundary + 5, boundary + 9),  # one early
+                                   (boundary + 1, boundary + 5, boundary + 9),  # one late
+                                   (boundary - 50, boundary + 5, boundary + 9),
+                                   (boundary + 6, boundary + 6, boundary + 9),
+                                   (boundary, boundary - 1, boundary + 9),      # before its pin
+                                   (boundary, boundary + 10, boundary + 9)):    # in the future
         with pytest.raises(ledger_scorer.BlockRefused):
             ledger_scorer.check_blocks(ledger(pinned, published), now, world.bpe)
 
@@ -435,6 +444,32 @@ def test_a_chain_read_that_fails_is_pending_then_burn_and_never_a_payment(world,
     assert world_of.paid(world_of.decide(world, files, chain=chain), world)
 
 
+DEFAULTS = {
+    "MechanismCountCurrent": 1, "SubnetAlphaOutEmission": 0, "SubnetMovingPrice": {"bits": 0},
+    "TaoUsdPrice": None, "SubnetEmissionWeights": [],
+}
+
+
+@pytest.mark.parametrize("read", sorted(DEFAULTS) + ["price", "metagraph"])
+def test_a_node_that_answers_defaults_is_pending_not_a_burn_its_peers_do_not_make(world, read):
+    """A node that no longer keeps the pinned block can answer storage
+    defaults. A pool computed from them would differ from the ledger's and
+    burn the epoch while every other validator pays: the read is refused
+    instead, and the step waits (and burns only from the cutoff, as for any
+    read that fails)."""
+    chain = world_of.Chain(world)
+    files = world_of.publish(world, world_of.honest_rows(world), chain=chain)
+    if read == "price":
+        chain.price_rao = 0
+    elif read == "metagraph":
+        chain.hotkeys_pinned = []
+    else:
+        chain.storage[read] = DEFAULTS[read]
+    decision = world_of.decide(world, files, chain=chain)
+    assert (decision.status, decision.uids) == (PENDING, ()), decision.detail
+    assert "chain_unavailable" in decision.detail
+
+
 def test_no_earner_in_the_metagraph_is_deferred_then_burn(world):
     chain = world_of.Chain(world)
     files = world_of.publish(world, world_of.honest_rows(world), chain=chain)
@@ -520,7 +555,8 @@ def test_the_step_never_raises_and_no_failure_pays_a_miner(world):
 
     class Broken(world_of.Chain):
         def __getattribute__(self, name):
-            if name in ("get_block_hash", "query_subtensor", "metagraph", "get_subnet_price"):
+            if name in ("get_block_hash", "query_subtensor", "metagraph", "get_metagraph_info",
+                        "get_subnet_price"):
                 raise ZeroDivisionError(name)
             return super().__getattribute__(name)
 
@@ -685,6 +721,63 @@ def test_pending_at_the_cutoff_is_an_all_burn_submission(world, net):
     assert net.submits == [([world.burn_uid], [TOTAL], True)]
 
 
+def test_asked_again_from_the_wait_a_late_ledger_burns_exactly_once(world, net):
+    """The validator asks again from its wait (neurons/validator.py) every
+    few blocks while the answer is "not yet": nothing is sent before the
+    cutoff, one all-burn at the first ask from it, and nothing after that."""
+    net.files = artifact.NotPublished("x")
+    outcomes = []
+    for block in range(world.current_block, world.deadline + 10, 5):
+        net.block = block
+        outcome = step(net, world)
+        outcomes.append((block, outcome.status))
+        if not outcome.retry:
+            break
+    *waiting, (block, last) = outcomes
+    assert waiting and all(status == mech1.PENDING and b < world.cutoff for b, status in waiting)
+    assert last == mech1.SET and world.cutoff <= block <= world.deadline
+    assert net.submits == [([world.burn_uid], [TOTAL], True)]
+    for later in (block + 1, block + 5):
+        net.block = later
+        assert step(net, world).status == mech1.ALREADY_SET
+    assert len(net.submits) == 1
+
+
+def test_a_fetch_that_hangs_gives_up_inside_the_budget(world, net, monkeypatch):
+    import threading
+    import time
+
+    gate = threading.Event()
+
+    def hangs(base_url, epoch):
+        gate.wait(30)
+        return net.files
+
+    monkeypatch.setattr(artifact, "fetch", hangs)
+    started = time.monotonic()
+    outcome = step(net, world, budget_s=0.3)
+    try:
+        assert time.monotonic() - started < 2.0
+        assert outcome.status == mech1.PENDING and outcome.retry and "budget" in outcome.detail
+    finally:
+        gate.set()
+        worker = mech1._left_running
+        if worker is not None:
+            worker.join(10)
+    assert net.submits == []               # the step left running did not submit late
+
+
+def test_the_uid_table_is_read_from_the_lightest_metagraph(world, net):
+    """Hotkey to UID at the pinned block and now: the selective metagraph's
+    one field, not a full metagraph sync."""
+    from bittensor.core.chain_data import SelectiveMetagraphIndex
+
+    assert ledger_scorer.HOTKEYS_FIELD == SelectiveMetagraphIndex.Hotkeys.value
+    assert step(net, world).status == mech1.SET
+    assert net.selective == [[ledger_scorer.HOTKEYS_FIELD]] * 2
+    assert net.full_metagraphs == []
+
+
 def test_deferred_submits_nothing(world, net):
     net.hotkeys_now = [world_of.hotkey(0)]
     outcome = step(net, world)
@@ -720,7 +813,7 @@ def test_an_explicit_scorer_is_not_overridden_by_the_switch(world, net):
 
 def test_the_step_with_the_ledger_scorer_never_raises(world, net, monkeypatch):
     statuses = []
-    for attr in ("metagraph", "get_subnet_price", "get_block_hash"):
+    for attr in ("get_metagraph_info", "get_subnet_price", "get_block_hash"):
         monkeypatch.setattr(net, attr, lambda *a, **k: 1 / 0)
         net.last_update.clear()
         statuses.append(step(net, world).status)

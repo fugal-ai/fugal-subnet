@@ -29,7 +29,8 @@ def test_the_suite_covers_the_named_surfaces():
                    "money_is_negative", "money_is_a_bool", "duplicate_rows", "oversize_rows_file",
                    "total_above_pool", "uid_changed_hands", "hotkey_case_changed",
                    "hotkey_with_whitespace", "price_pushed_down_in_the_pinned_block",
-                   "ledger_takes_the_pushed_down_price"):
+                   "ledger_takes_the_pushed_down_price", "pinned_one_block_early",
+                   "pinned_one_block_late", "compressed_bomb"):
         assert needle in NAMES
 
 
@@ -69,6 +70,8 @@ def test_a_replayed_epoch_is_held_twice(monkeypatch):
 def test_without_the_block_window_a_chosen_block_pays(monkeypatch):
     monkeypatch.setattr(ledger_scorer, "check_blocks", lambda *a, **k: None)
     assert "paid" in suite.run_case("pinned_before_the_epoch_ended")["detail"]
+    assert "paid" in suite.run_case("pinned_one_block_early")["detail"]
+    assert "paid" in suite.run_case("pinned_one_block_late")["detail"]
     assert "paid" in suite.run_case("published_in_the_future")["detail"]
 
 
@@ -106,3 +109,19 @@ def test_without_the_cutoff_a_withheld_ledger_never_burns(monkeypatch):
 def test_without_the_freshness_bound_an_old_price_values_the_pool(monkeypatch):
     monkeypatch.setattr(pool, "TAO_USD_MAX_AGE_BLOCKS", 10**9)
     assert "paid" in suite.run_case("stale_tao_usd_price")["detail"]
+
+
+def test_without_the_encoding_refusal_a_compressed_body_is_not_what_was_signed(monkeypatch):
+    """Take the refusal out and the fetch reads the bytes on the wire (the
+    gzip), which are not the signed file: still nothing paid, but refused
+    for the wrong rule. The encoding is what refuses it first."""
+    import httpx
+
+    real = httpx.Headers.get
+
+    def no_encoding(self, key, default=None):
+        return default if str(key).lower() == "content-encoding" else real(self, key, default)
+
+    monkeypatch.setattr(httpx.Headers, "get", no_encoding)
+    result = suite.run_case("compressed_bomb")
+    assert result["verdict"] == "BROKEN" and "burned for" in result["detail"]

@@ -80,7 +80,7 @@ All notable changes to this project will be documented here. Releases follow [Se
   ignored on finney). **The v4 and v5 digests are unchanged by this entry.**
 - `docs/INVARIANTS.md`, "Mechanism 1: the ledger scorer" (L1-L8), each with
   checks in `tests/test_inference_scorer*.py`; a mechanism-1 attack suite,
-  `python -m fugal_subnet.inference.attacks` (39 cases, 0 broken).
+  `python -m fugal_subnet.inference.attacks` (42 cases, 0 broken).
 - `tests/fixtures/inference_example_epoch/` and
   `tests/test_inference_example_epoch.py`: one epoch's five files as the
   gateway's finalizer wrote them (constructed, signed with a test key no
@@ -123,6 +123,32 @@ All notable changes to this project will be documented here. Releases follow [Se
   any release that changes a file under `fugal_subnet/`. The root
   `Dockerfile` is unchanged. **The v4 and v5 digests are unchanged by this
   entry.**
+
+### Changed — mechanism 1: fixes from an independent review (built, off)
+- A "not yet" answer is asked again: while the step's answer is pending,
+  deferred, a failed submission or the rate limit, the validator's wait for
+  the next epoch steps mechanism 1 again every 60 seconds until it has
+  submitted for that epoch, so a ledger that never arrives burns once at the
+  cutoff instead of leaving last epoch's vector paying. A fourth call site,
+  held by `check_mechanism_1_isolated`.
+- The whole step has one time budget (90 s, a worker thread) and does not
+  start within 8 blocks of the epoch's weights deadline, so it ends before
+  the router's next epoch; a step left running past its budget submits
+  nothing. The UID table is read as the selective metagraph's hotkey field.
+- A ledger's pinned block must be exactly the first block of the epoch after
+  the ledger's (it was: that block or any later one up to publication).
+- Every pool read refuses its storage item's default (a node that no longer
+  keeps the block can answer defaults instead of an error) and asks the
+  archive, or waits; it no longer computes a pool from defaults and burns
+  while its peers pay.
+- The ledger fetch asks for `identity`, refuses any declared content encoding
+  and caps the bytes on the wire.
+- `FUGAL_INFERENCE_MECH1=0` leaves the last vector in force; the emergency
+  switch is `FUGAL_INFERENCE_SCORER=burn`. A warning at start says so when the
+  step is off and the last vector pays miners.
+- The relay no longer forwards `anthropic-beta` or `openai-beta`, and
+  `/v1/responses` is off its upstream list (a new relay image measurement).
+- **The v4 and v5 digests are unchanged by this entry.**
 
 ### Added — a signed protocol schedule (built, off) and a release tool
 - `fugal_subnet/protocol_schedule.py`: a switch whose code ships in a

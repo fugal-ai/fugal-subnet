@@ -32,6 +32,12 @@ Validators turn that record into mechanism-1 weights.
   told to call anything else.
 - It removes the gateway's own headers and the buyer's credential headers
   before the request leaves.
+- For version 1 it does not pass provider beta features or server-side tool
+  features through: the `anthropic-beta` and `openai-beta` headers are
+  dropped, and the Responses API (`/v1/responses`), whose purpose is tools the
+  provider runs on its own side, is not a path it forwards. The relay does not
+  read or filter the request body itself, so a tool a provider runs on an
+  allowed path without any beta header is not stopped by the relay.
 - It does not see the buyer's account, only the request.
 
 ## Requirements

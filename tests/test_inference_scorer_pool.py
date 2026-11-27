@@ -249,10 +249,14 @@ def test_no_split_and_one_mechanism(world):
     chain.storage["MechanismEmissionSplit"] = None
     assert pool.read_inputs(chain, world.netuid, world.pinned_block, mechid=1,
                             blocks_per_epoch=world.bpe).mech_split_u16 == 32767
+    # One mechanism is also the count's storage default: from the chain it is
+    # not believed (see below); as a fact it is no pool.
     chain.storage["MechanismCountCurrent"] = 1
-    with pytest.raises(PoolUnavailable, match="no mechanism 1"):
+    with pytest.raises(LookupError, match="storage default"):
         pool.read_inputs(chain, world.netuid, world.pinned_block, mechid=1,
                          blocks_per_epoch=world.bpe)
+    with pytest.raises(PoolUnavailable, match="no mechanism 1"):
+        pool.mech_split_u16(None, 1, 1)
 
 
 def test_the_price_is_floored_to_microdollars(world):
@@ -265,10 +269,13 @@ def test_the_price_is_floored_to_microdollars(world):
 
 def test_no_fresh_price_no_pool(world):
     chain = world_of.Chain(world)
-    chain.storage["TaoUsdPrice"] = None
+    chain.storage["TaoUsdPrice"] = {"accepted": 183_265_960_521, "feed": 183_265_960_521,
+                                    "fed_at": world.pinned_block - 301}
     with pytest.raises(PoolUnavailable):
         pool.read_inputs(chain, world.netuid, world.pinned_block, mechid=1,
                          blocks_per_epoch=world.bpe)
+    with pytest.raises(PoolUnavailable):
+        pool.tao_usd_at(None, world.pinned_block)
 
 
 @pytest.mark.parametrize("read", ["SubnetEmissionWeights", "MechanismCountCurrent",
@@ -311,6 +318,83 @@ def test_a_discarded_block_is_read_from_the_archive(world, monkeypatch):
                            blocks_per_epoch=world.bpe)
     assert got == archive.inputs()
     assert {block for _, block in archive.reads} == {world.pinned_block}
+
+
+# What a node that no longer keeps the block answers instead of an error, read
+# by read, and what each read stands for on a subnet that runs mechanism 1.
+DEFAULTS = {
+    "MechanismCountCurrent": 1,                      # ValueQuery, default 1
+    "SubnetAlphaOutEmission": 0,                     # ValueQuery, default 0
+    "SubnetMovingPrice": {"bits": 0},                # ValueQuery, default 0
+    "TaoUsdPrice": None,                             # absent
+    "TaoUsdPrice:zero": {"accepted": 0, "feed": 0, "fed_at": 0},
+    "SubnetEmissionWeights": [],                     # absent
+    "price": 0,                                      # the runtime call on empty reserves
+}
+
+
+def _with_default(chain, name):
+    if name == "price":
+        chain.price_rao = 0
+    else:
+        chain.storage[name.split(":")[0]] = DEFAULTS[name]
+    return chain
+
+
+@pytest.mark.parametrize("name", sorted(DEFAULTS))
+def test_a_storage_default_is_not_taken_for_the_chains_value(world, name):
+    """With no archive to ask, a default is a read that failed: never a pool
+    computed from zeros (which would burn while the peers pay), and never
+    "no pool" (which would burn at once)."""
+    chain = _with_default(world_of.Chain(world), name)
+    with pytest.raises(LookupError, match="storage default"):
+        pool.read_inputs(chain, world.netuid, world.pinned_block, mechid=1,
+                         blocks_per_epoch=world.bpe)
+
+
+@pytest.mark.parametrize("name", sorted(DEFAULTS))
+def test_a_storage_default_is_read_again_from_the_archive(world, monkeypatch, name):
+    from fugal_subnet import chain_reads
+
+    archive = world_of.Chain(world)
+    monkeypatch.setattr(chain_reads, "archive_endpoints", lambda s: ["wss://archive.invalid"])
+    monkeypatch.setattr(chain_reads, "_connection", lambda url: archive)
+    got = pool.read_inputs(_with_default(world_of.Chain(world), name), world.netuid,
+                           world.pinned_block, mechid=1, blocks_per_epoch=world.bpe)
+    assert got == archive.inputs()
+
+
+def test_an_unset_split_is_believed_only_from_a_node_that_keeps_the_block(world, monkeypatch):
+    """No split is the split's storage default and also a real state (the
+    chain then divides evenly), so the value alone cannot say which. It is
+    believed from a node that has answered every other read of the block; once
+    a node has shown it lost the block (a default refused, a read sent to the
+    archive), its "no split" is asked of the archive too, and the archive's
+    answer is believed."""
+    from fugal_subnet import chain_reads
+
+    archive = world_of.Chain(world)
+    monkeypatch.setattr(chain_reads, "archive_endpoints", lambda s: ["wss://archive.invalid"])
+    monkeypatch.setattr(chain_reads, "_connection", lambda url: archive)
+
+    honest_unset = world_of.Chain(world)
+    honest_unset.storage["MechanismEmissionSplit"] = None
+    assert pool.read_inputs(honest_unset, world.netuid, world.pinned_block, mechid=1,
+                            blocks_per_epoch=world.bpe).mech_split_u16 == 65535 // 2
+    assert archive.reads == []
+
+    pruned = world_of.Chain(world)
+    pruned.storage["SubnetEmissionWeights"] = []
+    pruned.storage["MechanismEmissionSplit"] = None
+    got = pool.read_inputs(pruned, world.netuid, world.pinned_block, mechid=1,
+                           blocks_per_epoch=world.bpe)
+    assert got.mech_split_u16 == 13107 == archive.inputs().mech_split_u16
+    assert ("MechanismEmissionSplit", world.pinned_block) in archive.reads
+
+    archive.storage["MechanismEmissionSplit"] = None          # really unset
+    got = pool.read_inputs(pruned, world.netuid, world.pinned_block, mechid=1,
+                           blocks_per_epoch=world.bpe)
+    assert got.mech_split_u16 == 65535 // 2
 
 
 @pytest.mark.parametrize("name,value", [("SubnetAlphaOutEmission", -1),

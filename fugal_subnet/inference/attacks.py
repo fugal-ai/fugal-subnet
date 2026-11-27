@@ -110,6 +110,8 @@ class Chain:
         self.genesis = block_hash(0)
         self.reads: list[tuple] = []
         self.fail: set[str] = set()
+        self.selective: list[list[int]] = []     # the fields each UID-table read asked for
+        self.full_metagraphs: list = []          # full metagraph syncs (none expected)
 
     def _read(self, what: str, block):
         self.reads.append((what, block))
@@ -132,6 +134,15 @@ class Chain:
         return SimpleNamespace(rao=self.price_rao)
 
     def metagraph(self, netuid, block=None, **_):
+        self.full_metagraphs.append(block)
+        self._read("metagraph", block)
+        return SimpleNamespace(hotkeys=list(self.hotkeys_now if block is None
+                                            else self.hotkeys_pinned))
+
+    def get_metagraph_info(self, netuid, mechid=0, selected_indices=None, block=None):
+        """The selective metagraph, as the SDK reads it. Recorded as the
+        "metagraph" read: it is the UID table."""
+        self.selective.append(list(selected_indices or []))
         self._read("metagraph", block)
         return SimpleNamespace(hotkeys=list(self.hotkeys_now if block is None
                                             else self.hotkeys_pinned))
@@ -273,11 +284,14 @@ def publish(world: World, rows: list[dict], *, chain: Chain | None = None, key=N
 def decide(world: World, files, *, chain: Chain | None = None, current_block: int | None = None,
            keys=None) -> ledger_scorer.Decision:
     """The shipped step on these files. `files` may be an exception class or
-    instance, which the store then raises."""
+    instance, which the store then raises, or a function standing in for the
+    whole fetch."""
     def fetch(base_url, epoch):
         if isinstance(files, BaseException) or (isinstance(files, type)
                                                 and issubclass(files, BaseException)):
             raise files
+        if callable(files):
+            return files(base_url, epoch)
         return files
 
     return ledger_scorer.decide(
@@ -511,6 +525,63 @@ def case_pinned_before_the_epoch_ended(world):
     return publish(world, honest_rows(world), edit_summary=edit), None, _blocked("wrong_block")
 
 
+def _pinned_at(world, block):
+    def edit(body):
+        body["pinned_block"] = block
+        body["pinned_block_hash"] = block_hash(block)
+    return publish(world, honest_rows(world), edit_summary=edit)
+
+
+def case_pinned_one_block_early(world):
+    """The last block of the ledger's own epoch: one block before the one
+    every writer and reader names."""
+    return _pinned_at(world, world.pinned_block - 1), None, _blocked("wrong_block")
+
+
+def case_pinned_one_block_late(world):
+    """One block after the boundary, published after it: a block the
+    publisher chose."""
+    return _pinned_at(world, world.pinned_block + 1), None, _blocked("wrong_block")
+
+
+def case_compressed_bomb(world):
+    """The store answers the rows file as a few kilobytes of gzip that
+    inflate to twice the size cap, through the shipped HTTP fetch."""
+    import gzip
+
+    import httpx
+
+    files = publish(world, honest_rows(world))
+    bomb = gzip.compress(b"\n" * (2 * artifact.MAX_AGGREGATED_BYTES))
+    served = {artifact.AGGREGATED: (bomb, {"content-encoding": "gzip"}),
+              artifact.SUMMARY: (files.summary, {}), artifact.MANIFEST: (files.manifest, {}),
+              artifact.SIGNATURE: (files.signature, {}), artifact.FINALIZED: (files.finalized, {})}
+
+    class Body(httpx.SyncByteStream):
+        """A body streamed as a server sends it (a `content=` body is read
+        into memory up front, which no network response is)."""
+
+        def __init__(self, data: bytes):
+            self.data = data
+
+        def __iter__(self):
+            for i in range(0, len(self.data), 65536):
+                yield self.data[i:i + 65536]
+
+    def answer(request):
+        body, headers = served[request.url.path.rsplit("/", 1)[-1]]
+        return httpx.Response(200, stream=Body(body),
+                              headers={**headers, "content-length": str(len(body))})
+
+    transport = httpx.MockTransport(answer)
+
+    def store(base_url, epoch):
+        return artifact.fetch(base_url, epoch, get=lambda url, limit, timeout: artifact._http_get(
+            url, limit, timeout, transport=transport))
+
+    return store, None, _blocked("encoded")
+
+
 def case_another_chains_block(world):
     """A ledger made on another chain with the same subnet number."""
     def edit(body):
@@ -679,6 +750,9 @@ CASES = [
      "choose the price by a rule the validators did not agree"),
     ("pinned_before_the_epoch_ended", case_pinned_before_the_epoch_ended,
      "choose the block whose price suits"),
+    ("pinned_one_block_early", case_pinned_one_block_early,
+     "choose the epoch's last block for its price"),
+    ("pinned_one_block_late", case_pinned_one_block_late, "choose a later block for its price"),
     ("another_chains_block", case_another_chains_block, "be paid here on another chain's ledger"),
     ("published_in_the_future", case_published_in_the_future, "a ledger from a block not yet made"),
     ("uid_changed_hands", case_uid_changed_hands, "collect a departed miner's pay with its UID"),
@@ -691,6 +765,8 @@ CASES = [
     ("dust_earners", case_dust_earners, "overflow the vector with one-part floors"),
     ("store_withholds", case_store_withholds, "keep last epoch's weights paying"),
     ("store_is_slow", case_store_is_slow, "burn an honest epoch by delaying its ledger"),
+    ("compressed_bomb", case_compressed_bomb,
+     "exhaust the validator's memory with a small compressed body"),
     ("no_earner_registered", case_no_earner_registered, "burn an honest epoch with an empty field"),
     ("stale_tao_usd_price", case_stale_tao_usd_price, "value the pool at an old price"),
 ]

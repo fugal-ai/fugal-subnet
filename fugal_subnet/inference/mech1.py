@@ -4,7 +4,9 @@ mechanism 0.
 `epoch_step` is the only entry point. The validator calls it when the
 router's epoch has ended: after its weights are submitted and its state is
 saved, or, when the router's epoch failed, in the wait before that epoch is
-tried again (neurons/validator.py, `_inference_step`). It then:
+tried again; and, while an answer was "not yet" (`Outcome.retry`), again from
+its wait for the next epoch every few blocks (neurons/validator.py,
+`_inference_step`). It then:
 
 1. reads the subnet's mechanism count and does nothing while it is 1, so the
    same release runs before and after the owner raises it;
@@ -20,8 +22,15 @@ tried again (neurons/validator.py, `_inference_step`). It then:
 4. confirms the submission against the chain and reports what happened.
 
 It never raises and makes one submission attempt. A failure is logged and the
-next epoch tries again; mechanism 1's last revealed weights stay in force on
-chain until then.
+next call tries again; mechanism 1's last revealed weights stay in force on
+chain until a submission lands.
+
+The whole step has one time budget (`STEP_BUDGET_S`): the chain reads, the
+ledger's fetch and the submission's wait run in a worker thread, and past the
+budget the call answers PENDING and returns. A step left running submits
+nothing once its budget is spent, and no second step starts beside it. No
+step starts later than `START_GUARD_BLOCKS` before the epoch's deadline, so a
+step that takes its whole budget still ends before the router's next epoch.
 
 Why not `subtensor.set_weights(mechid=1)`: in bittensor 10.5.0 that method
 decides whether to submit from `blocks_since_last_update(netuid, uid)`, which
@@ -37,6 +46,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 from dataclasses import asdict, dataclass
 
@@ -57,6 +67,12 @@ BLOCK_TIME_S = 12.0
 U16_WEIGHT_TOTAL = 65535
 # The timelocked commit format the chain reads (the SDK's default).
 COMMIT_REVEAL_VERSION = 4
+# One call's time budget, everything included, and the blocks before the
+# epoch's deadline after which no step starts: a step started at the guard and
+# taking its whole budget ends by the deadline, five blocks before the router's
+# next epoch (neurons/validator._weights_deadline).
+STEP_BUDGET_S = 90.0
+START_GUARD_BLOCKS = 8
 
 # What the step did. Only SET means weights were submitted this call.
 SET = "set"
@@ -71,6 +87,9 @@ FAILED = "failed"
 # was submitted, and nothing is until a later call gets a vector.
 PENDING = "pending"
 DEFERRED = "deferred"
+# The outcomes after which a later call in the same epoch may still submit:
+# the validator asks again from its wait (`Outcome.retry`).
+ASK_AGAIN = frozenset({PENDING, DEFERRED, FAILED, RATE_LIMITED})
 
 
 @dataclass(frozen=True)
@@ -83,10 +102,23 @@ class Outcome:
     weights: tuple = ()
     commit_reveal: bool | None = None
     block: int = -1
+    burn_uid: int = -1
 
     @property
     def submitted(self) -> bool:
         return self.status == SET
+
+    @property
+    def retry(self) -> bool:
+        """Nothing is on chain for this epoch yet and a later call may still
+        put it there (before the deadline's guard, which then answers
+        PAST_DEADLINE)."""
+        return self.status in ASK_AGAIN
+
+# A step that overran its budget and is still running: no second one starts
+# beside it (`_bounded`).
+_left_running: threading.Thread | None = None
+_left_running_lock = threading.Lock()
 
 
 def storage_index(netuid: int, mechid: int) -> int:
@@ -204,8 +236,10 @@ def submit_u16(subtensor, wallet, netuid: int, uids: list[int], weights: list[in
 
 def epoch_step(subtensor, wallet, netuid: int, *, epoch_index: int, boundary_block: int,
                deadline_block: int, resolve_burn_uid, scorer: Scorer | None = None,
-               enabled: bool | None = None, log_dir: str | None = None) -> Outcome:
-    """Mechanism 1's weights for one validator epoch. Never raises.
+               enabled: bool | None = None, log_dir: str | None = None,
+               budget_s: float | None = None) -> Outcome:
+    """Mechanism 1's weights for one validator epoch. Never raises, and
+    returns within `budget_s` (None: `STEP_BUDGET_S`).
 
     `boundary_block` is the epoch's first block and `deadline_block` the last
     block its weights may be submitted at (the router's own deadline).
@@ -215,14 +249,55 @@ def epoch_step(subtensor, wallet, netuid: int, *, epoch_index: int, boundary_blo
     or the signed ledger).
     """
     try:
-        outcome = _step(subtensor, wallet, netuid, epoch_index=epoch_index,
-                        boundary_block=boundary_block, deadline_block=deadline_block,
-                        resolve_burn_uid=resolve_burn_uid, scorer=scorer, enabled=enabled)
+        budget = float(STEP_BUDGET_S if budget_s is None else budget_s)
+        give_up_at = time.monotonic() + budget
+        outcome = _bounded(
+            lambda: _step(subtensor, wallet, netuid, epoch_index=epoch_index,
+                          boundary_block=boundary_block, deadline_block=deadline_block,
+                          resolve_burn_uid=resolve_burn_uid, scorer=scorer, enabled=enabled,
+                          give_up_at=give_up_at),
+            budget, epoch_index)
     except Exception as e:  # noqa: BLE001 - mechanism 1 must never cost the router's epoch
         outcome = Outcome(FAILED, f"{type(e).__name__}: {e}", epoch_index=epoch_index)
         _quietly(logger.warning, "Mechanism 1 weights not set this epoch", exc_info=True)
     _quietly(_report, outcome, log_dir)
     return outcome
+
+
+def _bounded(run, budget: float, epoch_index: int) -> Outcome:
+    """`run()` in a worker thread, waited for at most `budget` seconds.
+
+    Past the budget the worker is left to finish on its own (a thread cannot
+    be stopped from outside; `_step` itself refuses to submit once its budget
+    is spent) and this answers PENDING. While a worker left this way is still
+    running, no new one starts: the call answers PENDING at once.
+    """
+    global _left_running
+    with _left_running_lock:
+        if _left_running is not None and _left_running.is_alive():
+            return Outcome(PENDING, "the previous step is still running past its time budget",
+                           epoch_index=epoch_index)
+        _left_running = None
+    box: dict = {}
+
+    def work():
+        try:
+            box["outcome"] = run()
+        except BaseException as e:  # noqa: BLE001 - handed to the caller below
+            box["error"] = e
+
+    worker = threading.Thread(target=work, name="mechanism-1-step", daemon=True)
+    worker.start()
+    worker.join(budget)
+    if worker.is_alive():
+        with _left_running_lock:
+            _left_running = worker
+        return Outcome(PENDING, f"the step did not finish inside its {budget:g}-second time "
+                                "budget; it submits nothing late, and a later call asks again",
+                       epoch_index=epoch_index)
+    if "error" in box:
+        raise box["error"]
+    return box["outcome"]
 
 
 def _quietly(report, *args, **kwargs) -> None:
@@ -235,7 +310,7 @@ def _quietly(report, *args, **kwargs) -> None:
 
 
 def _step(subtensor, wallet, netuid, *, epoch_index, boundary_block, deadline_block,
-          resolve_burn_uid, scorer, enabled) -> Outcome:
+          resolve_burn_uid, scorer, enabled, give_up_at=None) -> Outcome:
     if enabled is None:
         from fugal_subnet.config import INFERENCE_MECH1_ENABLED
         enabled = INFERENCE_MECH1_ENABLED
@@ -251,6 +326,11 @@ def _step(subtensor, wallet, netuid, *, epoch_index, boundary_block, deadline_bl
     if current > int(deadline_block):
         return Outcome(PAST_DEADLINE, f"block {current} is past the epoch's weights deadline "
                                       f"{deadline_block}", block=current, **here)
+    if current > int(deadline_block) - START_GUARD_BLOCKS:
+        return Outcome(PAST_DEADLINE, f"block {current} is within {START_GUARD_BLOCKS} blocks of "
+                                      f"the epoch's weights deadline {deadline_block}: a step "
+                                      "started now could outlast its time budget into the "
+                                      "router's next epoch", block=current, **here)
 
     # By hotkey, every epoch: a UID trim renumbers the UIDs that survive it.
     uid = subtensor.get_uid_for_hotkey_on_subnet(wallet.hotkey.ss58_address, netuid)
@@ -269,6 +349,7 @@ def _step(subtensor, wallet, netuid, *, epoch_index, boundary_block, deadline_bl
                        block=current, **here)
 
     burn_uid = int(resolve_burn_uid())
+    here["burn_uid"] = burn_uid
     epoch = InferenceEpoch(netuid=int(netuid), epoch_index=int(epoch_index),
                          boundary_block=int(boundary_block), burn_uid=burn_uid)
     note, send = "", submit
@@ -286,6 +367,11 @@ def _step(subtensor, wallet, netuid, *, epoch_index, boundary_block, deadline_bl
             uids, weights = weight_vector(burn_everything(epoch), burn_uid)
 
     commit_reveal = bool(subtensor.commit_reveal_enabled(netuid=netuid))
+    if give_up_at is not None and time.monotonic() > give_up_at:
+        # The caller has already answered "pending" for this call: a
+        # submission now would land after it, possibly in the next epoch.
+        return Outcome(PENDING, "the step's time budget ran out before the submission; nothing "
+                                "was sent", block=current, **here)
     sent = {"uids": tuple(uids), "weights": tuple(weights), "commit_reveal": commit_reveal}
     success, message = send(subtensor, wallet, netuid, uids, weights, commit_reveal=commit_reveal)
     if not success:

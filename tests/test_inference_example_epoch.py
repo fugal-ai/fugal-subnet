@@ -22,6 +22,7 @@ recomputed from its inputs, the price as the larger of the two in `sources`),
 not that a chain says the same. `tests/test_inference_scorer_pool.py` holds
 the chain reads on a constructed chain.
 """
+import dataclasses
 import hashlib
 import json
 import pathlib
@@ -338,13 +339,18 @@ def test_the_stubbed_step_is_one_the_scorer_does_make():
 
 
 def test_the_examples_blocks_are_ones_its_epoch_can_have():
-    """The pinned block is the first block after the ledger's epoch (rule 5 of
-    the pool's shared rules allows the last block of the epoch or later), and
-    it was published three blocks after that."""
+    """The pinned block is the first block of the epoch after the ledger's
+    (rule 5 of the pool's shared rules: exactly that block), and it was
+    published three blocks after it. One block either side is refused."""
     ledger = _verify()
-    last = (EPOCH_INDEX + 1) * BLOCKS_PER_EPOCH - 1
-    assert (last, ledger.summary.pinned_block, ledger.published_at_block) == (
-        9612359, PINNED_BLOCK, PUBLISHED_AT_BLOCK)
+    boundary = (EPOCH_INDEX + 1) * BLOCKS_PER_EPOCH
+    assert (boundary, ledger.summary.pinned_block, ledger.published_at_block) == (
+        9612360, PINNED_BLOCK, PUBLISHED_AT_BLOCK)
     ledger_scorer.check_blocks(ledger, PUBLISHED_AT_BLOCK, BLOCKS_PER_EPOCH)
     with pytest.raises(ledger_scorer.BlockRefused):
         ledger_scorer.check_blocks(ledger, PUBLISHED_AT_BLOCK - 1, BLOCKS_PER_EPOCH)
+    for pinned in (PINNED_BLOCK - 1, PINNED_BLOCK + 1):
+        moved = dataclasses.replace(ledger, summary=dataclasses.replace(ledger.summary,
+                                                                         pinned_block=pinned))
+        with pytest.raises(ledger_scorer.BlockRefused):
+            ledger_scorer.check_blocks(moved, PUBLISHED_AT_BLOCK, BLOCKS_PER_EPOCH)

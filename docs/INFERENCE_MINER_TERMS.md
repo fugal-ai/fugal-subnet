@@ -47,6 +47,12 @@ provider.
   Resellers and aggregators are not permitted as your upstream. A relay can
   only call the hosts built into its image, so a key for any other host will
   not work.
+- For version 1, provider beta features and server-side tool features are
+  not passed through: the relay drops the providers' beta headers
+  (`anthropic-beta`, `openai-beta`) and does not forward the Responses API
+  (`/v1/responses`). The relay does not read or filter the request body, so
+  a tool a provider runs on an allowed path without a beta header is not
+  stopped by the relay.
 - Keep to the discounts you have declared. Do not declare an offer for a model
   you cannot serve.
 

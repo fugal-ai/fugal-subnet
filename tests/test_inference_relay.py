@@ -191,6 +191,7 @@ def test_caller_headers_are_stripped_and_the_key_goes_in_the_upstreams_style(
            "x-forwarded-for": "203.0.113.9", "x-custom": "CALLERCUSTOM",
            "openai-organization": "org-CALLER", "user-agent": "caller-agent/9",
            "accept-encoding": "gzip", "anthropic-version": "2023-06-01",
+           "anthropic-beta": "CALLERBETA-tools", "openai-beta": "CALLERBETA-assistants",
            "accept": "application/json"})
     body = {"contents": []} if provider == "google" else {"model": model, "messages": []}
     assert world.call(target, headers=sent, body=body)[0] == 200
@@ -211,6 +212,30 @@ def test_caller_headers_are_stripped_and_the_key_goes_in_the_upstreams_style(
     # exactly one credential header, of this upstream's style
     for other in {"authorization", "x-api-key", "x-goog-api-key"} - {auth_header}:
         assert other not in got
+
+
+def test_provider_beta_features_are_not_switched_on_through_the_relay(world):
+    """A beta header turns on provider-side features (tools the provider runs
+    itself, connectors, file stores) that reach other hosts on the miner's
+    key. Version 1 forwards neither beta header."""
+    assert not [h for h in server.FORWARD_REQUEST_HEADERS if "beta" in h]
+    headers = world.gateway_headers(**{"anthropic-beta": "mcp-client-2025-04-04",
+                                       "openai-beta": "assistants=v2"})
+    assert world.call(headers=headers)[0] == 200
+    names = {name for name, _ in world.upstream.calls[-1]["headers"]}
+    assert not {"anthropic-beta", "openai-beta"} & names
+
+
+def test_the_responses_api_is_not_a_path_the_relay_forwards(world):
+    """The Responses API exists to run tools on the provider's side; it is not
+    on the measured list."""
+    assert not [p for u in upstreams.load().values() for p in u.paths if "responses" in p]
+    headers = world.gateway_headers(provider="openai", model="gpt-test-1")
+    for target in ("/v1/responses", "/v1/responses/resp_1", "/v1/responses/compact"):
+        status, _h, body = world.call(target, headers=headers,
+                                      body={"model": "gpt-test-1", "input": "hi"})
+        assert (status, _error(body)) == (403, "path_not_allowed"), target
+    assert world.upstream.calls == []
 
 
 def test_the_body_is_forwarded_byte_for_byte(world):

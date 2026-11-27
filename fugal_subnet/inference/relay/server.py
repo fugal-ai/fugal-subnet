@@ -102,14 +102,14 @@ MAX_PENDING_NONCES = 64
 
 # The caller's headers that go upstream. Everything else is dropped: every
 # x-fugal-* header, every credential the caller sent (authorization,
-# x-api-key, x-goog-api-key, cookies), and whatever a later client library
-# adds that nobody here has read.
+# x-api-key, x-goog-api-key, cookies), the providers' beta headers (they switch
+# on features the provider runs itself, such as tools, connectors and file
+# stores, which reach other hosts on the miner's key; version 1 passes none
+# through), and whatever a later client library adds that nobody here has read.
 FORWARD_REQUEST_HEADERS = (
     "content-type",
     "accept",
     "anthropic-version",
-    "anthropic-beta",
-    "openai-beta",
     "idempotency-key",
 )
 # The upstream's headers that go back to the caller.

@@ -644,7 +644,10 @@ _MECH1_NAMES: dict[str, tuple[str, ...]] = {
         "SET", "ALREADY_SET", "SINGLE_MECHANISM", "DISABLED", "RATE_LIMITED", "PAST_DEADLINE",
         "NOT_REGISTERED", "FAILED",
         # the ledger scorer's "not yet" outcomes and the integer submission
-        "PENDING", "DEFERRED", "U16_WEIGHT_TOTAL", "COMMIT_REVEAL_VERSION"),
+        "PENDING", "DEFERRED", "U16_WEIGHT_TOTAL", "COMMIT_REVEAL_VERSION",
+        # the step's time budget, the guard before the deadline, the outcomes
+        # the validator asks again after
+        "STEP_BUDGET_S", "START_GUARD_BLOCKS", "ASK_AGAIN"),
     # The ledger scorer (docs/INVARIANTS.md, "Mechanism 1: the ledger scorer"):
     # the artifact's file names, schema ids, size caps and field sets; the
     # pool's units and the runtime constants it mirrors; the vector's total,
@@ -667,7 +670,9 @@ _MECH1_NAMES: dict[str, tuple[str, ...]] = {
         "PRICE_RULE", "SOURCE_SPOT", "SOURCE_MOVING", "SOURCE_RULE",
         "MOVING_PRICE_FRACTION_BITS"),
     "fugal_subnet.inference.ledger_scorer": (
-        "WEIGHT_TOTAL", "LEDGER_EPOCH_LAG", "CUTOFF_BLOCKS", "WEIGHTS", "PENDING", "DEFERRED"),
+        "WEIGHT_TOTAL", "LEDGER_EPOCH_LAG", "CUTOFF_BLOCKS", "WEIGHTS", "PENDING", "DEFERRED",
+        # the selective metagraph's hotkey field (the UID table)
+        "HOTKEYS_FIELD"),
 }
 for _module, _names in _MECH1_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _MECH1_ONLY))
@@ -800,12 +805,15 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # the vector's total, the ledger's lag and the cutoff, the pool's units and
     # the runtime constants it mirrors; mechanism 1 only (NOT_V4).
     "fugal_subnet.inference.artifact": ("4d2971e02aa60354", "4f53cda18c2baa0c"),
-    "fugal_subnet.inference.ledger_scorer": ("b436e294be97a446", "4f53cda18c2baa0c"),
+    # and HOTKEYS_FIELD (the UID table's one selective-metagraph field)
+    "fugal_subnet.inference.ledger_scorer": ("86c1db6a10a5b272", "4f53cda18c2baa0c"),
     # Mechanism 1 (inference): its mechid, the storage stride, the block time
     # and the step's outcome names; mechanism 1 only (NOT_V4).
     # and PENDING, DEFERRED, U16_WEIGHT_TOTAL, COMMIT_REVEAL_VERSION (the ledger
     # scorer's "not yet" outcomes and the integer submission)
-    "fugal_subnet.inference.mech1": ("5febb38fda99a0ec", "4f53cda18c2baa0c"),
+    # and STEP_BUDGET_S, START_GUARD_BLOCKS, ASK_AGAIN (the step's time budget,
+    # its guard before the deadline, the outcomes asked again after)
+    "fugal_subnet.inference.mech1": ("24936c26fa56f81a", "4f53cda18c2baa0c"),
     "fugal_subnet.inference.pool": ("4b7642089b77372a", "4f53cda18c2baa0c"),
     "fugal_subnet.join_step": ("2c5665a618be04e3", "4f53cda18c2baa0c"),
     "fugal_subnet.labels_v4": ("732ff1197514ee96", "4f53cda18c2baa0c"),

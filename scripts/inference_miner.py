@@ -208,7 +208,7 @@ def status_summary(body) -> list[str]:
                 providers = w.get("providers")
                 for p in providers if isinstance(providers, list) else []:
                     if isinstance(p, dict):
-                        state = p.get("state")
+                        state = p.get("state") or "checking (no verdict yet)"
                         lines.append(f"  provider         {p.get('provider')} {state}"
                                      + PROVIDER_STATE_HINTS.get(state, ""))
         for o in offers if isinstance(offers, list) else []:

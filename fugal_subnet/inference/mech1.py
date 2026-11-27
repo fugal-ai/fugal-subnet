@@ -12,9 +12,11 @@ tried again (neurons/validator.py, `_inference_step`). It then:
    since the epoch's boundary block (a retried epoch, a restart, a second
    `--once`): the chain's own `LastUpdate` for mechanism 1 is the record, so
    there is no local state to lose;
-3. asks the scorer for the epoch's weights (today: everything to the burn
-   UID) and submits them the way the chain is configured, commit-reveal when
-   the subnet has it enabled;
+3. asks the scorer for the epoch's weights (everything to the burn UID,
+   unless `config.INFERENCE_SCORER` selects the ledger scorer) and submits
+   them the way the chain is configured, commit-reveal when the subnet has
+   it enabled. The ledger scorer may answer "not yet" (`PENDING`,
+   `DEFERRED`): nothing is submitted, and the next call asks again;
 4. confirms the submission against the chain and reports what happened.
 
 It never raises and makes one submission attempt. A failure is logged and the
@@ -51,6 +53,10 @@ STORAGE_INDEX_STRIDE = 4096
 # The reveal round of a timelocked commit is computed from the chain's block
 # time. Finney's, and the value `subtensor.set_weights` uses for mechanism 0.
 BLOCK_TIME_S = 12.0
+# What an integer vector sums to (the ledger scorer's; `submit_u16`).
+U16_WEIGHT_TOTAL = 65535
+# The timelocked commit format the chain reads (the SDK's default).
+COMMIT_REVEAL_VERSION = 4
 
 # What the step did. Only SET means weights were submitted this call.
 SET = "set"
@@ -61,6 +67,10 @@ RATE_LIMITED = "rate_limited"
 PAST_DEADLINE = "past_deadline"
 NOT_REGISTERED = "not_registered"
 FAILED = "failed"
+# The ledger scorer's two "not yet" answers (ledger_scorer.decide): nothing
+# was submitted, and nothing is until a later call gets a vector.
+PENDING = "pending"
+DEFERRED = "deferred"
 
 
 @dataclass(frozen=True)
@@ -130,15 +140,79 @@ def submit(subtensor, wallet, netuid: int, uids: list[int], weights: list[float]
     return bool(success), str(message or "")
 
 
+def submit_u16(subtensor, wallet, netuid: int, uids: list[int], weights: list[int],
+               *, commit_reveal: bool) -> tuple[bool, str]:
+    """One submission of an INTEGER vector, handed to the chain as it is.
+
+    The SDK's weight functions (`submit` above) take fractions: they cast to
+    float32, scale the largest weight to 65535, round, and drop what rounds
+    to zero. A vector computed in integers must not pass through that, so
+    this builds the two calls those functions build (`set_mechanism_weights`,
+    or the timelocked commit of the same vector) from the integers
+    themselves, signed and sent the same way.
+    """
+    from bittensor.core.extrinsics.pallets import SubtensorModule
+    from bittensor.core.settings import DEFAULT_MEV_PROTECTION, DEFAULT_PERIOD, version_as_int
+    from bittensor.core.types import ExtrinsicResponse
+
+    uids, weights = list(uids), list(weights)
+    if not uids or len(uids) != len(weights) or len(set(uids)) != len(uids) \
+            or any(type(u) is not int or not 0 <= u <= U16_WEIGHT_TOTAL for u in uids) \
+            or any(type(w) is not int or not 1 <= w <= U16_WEIGHT_TOTAL for w in weights):
+        raise ValueError("an integer weight vector is distinct UIDs and weights of 1..65535")
+    unlocked = ExtrinsicResponse.unlock_wallet(wallet, False, "hotkey")
+    if not unlocked.success:
+        return False, str(unlocked.message or "the hotkey could not be unlocked")
+    if commit_reveal:
+        from bittensor_drand import get_encrypted_commit_v2
+
+        current = subtensor.get_current_block()
+        hyperparameters = subtensor.get_subnet_hyperparameters(netuid, block=current)
+        schedule = subtensor.get_epoch_schedule_state(netuid, block=current)
+        commit, reveal_round = get_encrypted_commit_v2(
+            uids=uids, weights=weights, version_key=version_as_int,
+            last_epoch_block=schedule.last_epoch_block,
+            pending_epoch_at=schedule.pending_epoch_at,
+            subnet_epoch_index=schedule.subnet_epoch_index, tempo=schedule.tempo,
+            blocks_since_last_step=schedule.blocks_since_last_step,
+            current_block=schedule.current_block,
+            subnet_reveal_period_epochs=hyperparameters.commit_reveal_period,
+            block_time=BLOCK_TIME_S, hotkey=wallet.hotkey.public_key,
+        )
+        call = SubtensorModule(subtensor).commit_timelocked_mechanism_weights(
+            netuid=netuid, mecid=INFERENCE_MECHID, commit=commit, reveal_round=reveal_round,
+            commit_reveal_version=COMMIT_REVEAL_VERSION)
+    else:
+        call = SubtensorModule(subtensor).set_mechanism_weights(
+            netuid=netuid, mecid=INFERENCE_MECHID, dests=uids, weights=weights,
+            version_key=version_as_int)
+    if DEFAULT_MEV_PROTECTION:
+        from bittensor.core.extrinsics.mev_shield import submit_encrypted_extrinsic
+
+        response = submit_encrypted_extrinsic(
+            subtensor=subtensor, wallet=wallet, call=call, sign_with="hotkey",
+            period=DEFAULT_PERIOD, raise_error=False, wait_for_inclusion=True,
+            wait_for_finalization=True, wait_for_revealed_execution=True)
+    else:
+        response = subtensor.sign_and_send_extrinsic(
+            call=call, wallet=wallet, wait_for_inclusion=True, wait_for_finalization=True,
+            use_nonce=True, period=DEFAULT_PERIOD, sign_with="hotkey", nonce_key="hotkey",
+            raise_error=False)
+    success, message = response
+    return bool(success), str(message or "")
+
+
 def epoch_step(subtensor, wallet, netuid: int, *, epoch_index: int, boundary_block: int,
-               deadline_block: int, resolve_burn_uid, scorer: Scorer = burn_everything,
+               deadline_block: int, resolve_burn_uid, scorer: Scorer | None = None,
                enabled: bool | None = None, log_dir: str | None = None) -> Outcome:
     """Mechanism 1's weights for one validator epoch. Never raises.
 
     `boundary_block` is the epoch's first block and `deadline_block` the last
     block its weights may be submitted at (the router's own deadline).
     `resolve_burn_uid()` returns the burn UID exactly as the router resolved
-    it for this epoch; it is only called once a submission is due.
+    it for this epoch; it is only called once a submission is due. `scorer`
+    None is the configured one (`config.INFERENCE_SCORER`: burn everything,
+    or the signed ledger).
     """
     try:
         outcome = _step(subtensor, wallet, netuid, epoch_index=epoch_index,
@@ -197,16 +271,23 @@ def _step(subtensor, wallet, netuid, *, epoch_index, boundary_block, deadline_bl
     burn_uid = int(resolve_burn_uid())
     epoch = InferenceEpoch(netuid=int(netuid), epoch_index=int(epoch_index),
                          boundary_block=int(boundary_block), burn_uid=burn_uid)
-    try:
-        uids, weights = weight_vector(scorer(epoch), burn_uid)
-    except Exception as e:  # noqa: BLE001 - a scorer that fails pays nobody
-        _quietly(logger.error, "The inference scorer failed (%s: %s); mechanism 1 burns "
-                               "this epoch", type(e).__name__, e)
-        uids, weights = weight_vector(burn_everything(epoch), burn_uid)
+    note, send = "", submit
+    if scorer is None and _ledger_selected():
+        wait, uids, weights, note = _ledger_vector(subtensor, epoch, current, deadline_block)
+        if wait is not None:
+            return Outcome(wait, note, block=current, **here)
+        send = submit_u16
+    else:
+        try:
+            uids, weights = weight_vector((scorer or burn_everything)(epoch), burn_uid)
+        except Exception as e:  # noqa: BLE001 - a scorer that fails pays nobody
+            _quietly(logger.error, "The inference scorer failed (%s: %s); mechanism 1 burns "
+                                   "this epoch", type(e).__name__, e)
+            uids, weights = weight_vector(burn_everything(epoch), burn_uid)
 
     commit_reveal = bool(subtensor.commit_reveal_enabled(netuid=netuid))
     sent = {"uids": tuple(uids), "weights": tuple(weights), "commit_reveal": commit_reveal}
-    success, message = submit(subtensor, wallet, netuid, uids, weights, commit_reveal=commit_reveal)
+    success, message = send(subtensor, wallet, netuid, uids, weights, commit_reveal=commit_reveal)
     if not success:
         # A dropped connection can lose the answer to a submission that
         # landed. The chain is the record either way.
@@ -222,7 +303,37 @@ def _step(subtensor, wallet, netuid, *, epoch_index, boundary_block, deadline_bl
                                f"for UID {uid} is block {landed}, before it was sent "
                                f"(block {current})", block=current, **sent, **here)
     return Outcome(SET, ("commit recorded; the weights apply at the reveal" if commit_reveal
-                         else "weights set"), block=landed, **sent, **here)
+                         else "weights set") + (f"; {note}" if note else ""),
+                   block=landed, **sent, **here)
+
+
+def _ledger_selected() -> bool:
+    from fugal_subnet.config import INFERENCE_SCORER
+    return INFERENCE_SCORER == "ledger"
+
+
+def _ledger_vector(subtensor, epoch: InferenceEpoch, current: int, deadline_block: int):
+    """(PENDING or DEFERRED or None, uids, weights, note) from the ledger
+    scorer. A vector is integers that sum to 65535 (ledger_scorer.weights):
+    the float `weight_vector` is not on this path. Whatever fails, burns."""
+    try:
+        from fugal_subnet.inference import ledger_scorer
+
+        decision = ledger_scorer.decide(subtensor, epoch, current_block=current,
+                                        deadline_block=deadline_block)
+        if decision.wait:
+            wait = PENDING if decision.status == ledger_scorer.PENDING else DEFERRED
+            return wait, [], [], decision.detail
+        uids, weights = list(decision.uids), list(decision.weights)
+        if not uids or len(uids) != len(weights) or sum(weights) != U16_WEIGHT_TOTAL \
+                or any(type(w) is not int or w < 1 for w in weights):
+            raise ValueError("the ledger scorer's vector is not integers summing to 65535")
+        return None, uids, weights, decision.detail
+    except Exception as e:  # noqa: BLE001 - a scorer that fails pays nobody
+        _quietly(logger.error, "The ledger scorer failed (%s: %s); mechanism 1 burns this "
+                               "epoch", type(e).__name__, e)
+        return (None, [int(epoch.burn_uid)], [U16_WEIGHT_TOTAL],
+                f"all-burn (the ledger scorer failed: {type(e).__name__})")
 
 
 def _report(outcome: Outcome, log_dir: str | None) -> None:
@@ -236,6 +347,8 @@ def _report(outcome: Outcome, log_dir: str | None) -> None:
                     [round(w, 6) for w in outcome.weights], outcome.detail)
     elif outcome.status == ALREADY_SET:
         logger.info("Mechanism 1 weights already set this epoch: %s", outcome.detail)
+    elif outcome.status in (PENDING, DEFERRED):
+        logger.info("Mechanism 1 weights not set yet (%s): %s", outcome.status, outcome.detail)
     else:
         logger.warning("Mechanism 1 weights NOT set (%s): %s", outcome.status, outcome.detail)
     try:

@@ -6878,8 +6878,9 @@ second mechanism cannot reach the first.
    `_inference_step`, when the step runs: importing the validator does not
    load the package, and a package that failed to import could not stop a
    validator starting. The package imports its own modules, `config` (its
-   switch) and `epoch_logger` (where the log goes), nothing else of the
-   repository.
+   switch) and `epoch_logger` (where the log goes), and for the ledger
+   scorer `chain_reads` and `benchmarks.slicer` (L7 below), nothing else of
+   the repository.
 2. **No digest.** No mechanism-1 name is in a consensus digest. Its variable
    (`FUGAL_INFERENCE_MECH1`) is classified in `OPERATIONAL_ENV_VARS_MECH1`, a
    list neither `consensus_v4` nor `consensus_v5` hashes; its constants are
@@ -6979,3 +6980,281 @@ Checks: `tests/test_inference_mech1.py`
 send and log nothing). On a real local chain:
 `python scripts/dress_rehearsal.py --scenario inference_mech1` (Docker, not
 part of "all"; `scripts/dress_rehearsal_inference.py`).
+
+### Mechanism 1: the ledger scorer (built, off; `FUGAL_INFERENCE_SCORER=ledger`)
+
+The second scorer for mechanism 1 (`fugal_subnet/inference/artifact.py`,
+`pool.py`, `ledger_scorer.py`; selected in `mech1._step`). An owner-run
+gateway publishes, per epoch, a signed ledger of the dollars each miner's
+relay served. The validator turns it into weights:
+
+```
+denominator = max(pool_ndollars, total_earnings_ndollars)
+w_i         = 65535 * earnings_i // denominator     (at least 1 if earnings_i > 0)
+burn        = 65535 - sum(w_i)                      -> the burn UID
+```
+
+A miner is paid a dollar of emission for a dollar served while the pool
+covers what was served, pro rata when it does not; what nobody earned burns.
+It is **off**: the default scorer is still `burn_everything`, no release pins
+a ledger signing key (`config.INFERENCE_LEDGER_KEYS` is empty), and without
+a pinned key the ledger scorer burns everything too. M1 to M4 above hold
+unchanged; L1 to L8 are what the ledger scorer adds. What is trusted: the
+holder of the pinned key, for the dollar figures (a validator cannot see a
+buyer's request). What is not: the store the files are read from, the
+summary's own account of the chain, and the field's membership.
+
+#### L1 — a ledger is believed for its signature and its bytes
+
+The epoch's five files are read from `<store>/inference/v1/<epoch id>/`
+under size caps and one time budget (`artifact.fetch`), then checked by a
+pure function (`artifact.verify`), in this order: every file within its cap;
+`_FINALIZED` names manifest.json's sha256; the ed25519 signature verifies
+over manifest.json's exact bytes under a pinned key **before a byte of the
+manifest is parsed**, and the manifest names that key; the manifest is for
+this netuid, mechanism 1 and this epoch, and lists the two data files once
+each with the sha256 and size the bytes have; then the summary and every
+row.
+
+The published JSON Schemas are applied, and are not relied on: a JSON Schema
+`integer` admits `1.0`. The module's own checks hold that every money and
+count field is an `int` that is not a `bool`, is not negative and fits in 63
+bits; that no object has a field the contract does not name, or one field
+twice; that a hotkey is a canonical address of this chain (so one account
+has one spelling, and two rows name one miner only if their strings are
+equal); that the summary's row count and `total_earnings_ndollars` are the
+rows'. The schema copies under `fugal_subnet/inference/schemas/` are pinned
+by sha256 to the gateway's.
+
+The pinned keys are compiled (`config.INFERENCE_LEDGER_KEYS`). On finney,
+and on a chain whose genesis hash cannot be read, no environment variable
+adds one; elsewhere `FUGAL_INFERENCE_LEDGER_KEYS` does, so a local chain's
+rehearsal can sign its own ledger.
+
+Checks: `tests/test_inference_scorer_artifact.py` (every rule above, each
+with the artifact signed correctly so it is refused for its own rule;
+`test_a_signature_by_an_unpinned_key_is_refused_before_anything_is_parsed`;
+`test_the_shipped_schemas_are_the_pinned_ones`,
+`test_the_gateways_copies_are_the_pinned_ones`;
+`test_no_release_pins_a_production_key`,
+`test_an_environment_key_counts_only_off_finney`) and
+`tests/test_inference_scorer.py`
+(`test_on_finney_an_environment_key_does_not_switch_the_scorer_on`).
+
+#### L2 — one ledger has one byte form
+
+The bytes are signed, so the same numbers in other bytes are not the same
+ledger. A file whose bytes differ from what the manifest hashed is refused
+(reordered rows, reordered keys, added whitespace, another line ending). A
+rows file that was *signed* in another form is refused too: each row must be
+the one canonical serialisation of itself (keys sorted, no whitespace, UTF-8
+as it is), rows strictly ascending by (hotkey, product, provider), no blank
+line. A perturbed ledger is never read through to the same vector. (The
+contract fixes no byte form for the summary and the manifest beyond their
+hash and signature, and none is imposed. A final newline after the last row
+is accepted present or absent.)
+
+Checks: `tests/test_inference_scorer.py`
+(`test_a_perturbed_artifact_is_refused_not_tolerated`,
+`test_a_perturbed_rows_file_is_refused_even_when_it_is_signed_again`) and
+`tests/test_inference_scorer_artifact.py`
+(`test_a_row_spelled_any_other_way_is_refused_even_signed`,
+`test_rows_are_in_strict_order_and_none_repeats`,
+`test_blank_lines_and_stray_newlines_are_refused`).
+
+#### L3 — the pool is the validator's own, at the ledger's pinned block
+
+The summary states five pool inputs and the block they were read at. The
+validator reads the same five itself at that block (`pool.read_inputs`, each
+read pinned, through `chain_reads.pinned` so a node that no longer keeps the
+block asks the archive), requires the summary's to equal them, and requires
+the two pool figures to be the formulas' (`pool.check`). One unit of
+difference in any of the seven numbers burns the epoch.
+
+```
+pool_alpha_rao = emission_alpha_rao * miner_share_ppb // 10**9 * mech_split_u16 // 65535
+pool_ndollars  = pool_alpha_rao * alpha_price_tao_ppb * tao_usd_micro // 10**15
+```
+
+| input | chain source (pallet `SubtensorModule`), at the pinned block |
+|---|---|
+| `emission_alpha_rao` | `SubnetAlphaOutEmission[netuid]` (alpha created for the subnet's participants per block, rao) × the blocks in one epoch (`slicer.blocks_per_epoch`) |
+| `miner_share_ppb` | slot 4 (miner) of `SubnetEmissionWeights[netuid]`, in parts of 2^64 − 1, as parts per billion, rounded down |
+| `mech_split_u16` | `MechanismEmissionSplit[netuid][1]` when a split of the right length is set; otherwise `65535 // MechanismCountCurrent[netuid]` |
+| `alpha_price_tao_ppb` | the runtime call `SwapRuntimeApi.current_alpha_price(netuid)`: the pool's spot price, TAO per alpha × 10^9, rounded down |
+| `tao_usd_micro` | `TaoUsdPrice` as the runtime accepts it at that block (`accepted` raised 66 parts per million a block since `fed_at`, never above `feed`), in 10^-9 dollars, as microdollars rounded down; a feed more than 300 blocks old is no price and there is no pool |
+
+The ledger's blocks are held to its epoch: the pinned block is the epoch's
+last block or later, the ledger was published at or after it and not after
+the chain's current block, and the pinned block's hash is this chain's (so a
+ledger made on another chain with the same subnet number is refused).
+
+Known limits, stated so they are not rediscovered:
+- The pool is a rate, not a receipt. The chain adds the miners' slot of each
+  block's alpha to a pending total and pays it out at the subnet's own tempo;
+  the pool is that slot for one epoch's worth of blocks at the pinned block's
+  values. It equals what the chain accumulates when the per-block emission,
+  the emission weights and the split do not change inside the epoch, to
+  within one rao a block of rounding.
+- With no split set the chain gives each mechanism `budget // count`, which
+  no u16 states exactly; `65535 // count` is below it by at most one part in
+  65535. A subnet that wants the pool exact sets its split.
+- The alpha price is the spot price at one block. A trade in that block moves
+  it. A slower price (the chain keeps moving averages) would resist that; the
+  contract names one price, and the spot price is the one whose unit it is.
+- A pool of zero (no emission, no price) makes the denominator the total
+  earned: the whole vector goes to the earners.
+
+Checks: `tests/test_inference_scorer_pool.py`
+(`test_the_formulas_on_finneys_numbers`,
+`test_every_input_is_read_at_the_pinned_block`,
+`test_one_unit_off_in_any_figure_is_a_mismatch`,
+`test_the_tao_usd_price_is_the_runtimes_accepted_price_at_the_block`,
+`test_the_even_split_understates_the_chains_by_at_most_one_part_in_65535`,
+`test_a_discarded_block_is_read_from_the_archive`,
+`test_an_emission_vector_that_reads_empty_is_not_taken_for_zero`) and
+`tests/test_inference_scorer.py` (`test_the_pool_must_be_the_validators_own`,
+`test_the_pinned_block_is_this_chains`,
+`test_the_ledgers_blocks_are_ones_its_epoch_can_have`).
+
+#### L4 — the scorer is a pure function of the artifact's bytes and the pinned reads, in integers
+
+`ledger_scorer.score_files(files, keys, reads, ...)` takes the five byte
+strings, the pinned keys and the validator's reads (`Reads`: the pinned
+block's hash, its own pool inputs, the hotkey of each UID at the pinned
+block and now, the current block) and returns the vector. It is handed no
+chain and no store, so two validators with the same bytes and the same reads
+submit the same vector. Every figure on the path is a Python integer: no
+float, no true division, no rounding call (`weights`). The vector is positive
+integers that sum to exactly 65535. Every UID that earned gets at least 1;
+when those floors push the total past 65535 the excess is taken one part at
+a time from the largest weight (of equal weights, the one that earned least,
+then the highest UID), so no miner ends below one that earned less.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_the_scorer_is_a_pure_function_of_the_bytes_and_the_reads`,
+`test_the_vector_is_positive_integers_summing_to_exactly_65535` and its
+neighbours, property tests over random earnings;
+`test_no_float_is_used_on_the_scoring_path`;
+`test_reclaiming_never_puts_a_miner_below_one_that_earned_less`).
+
+#### L5 — a hotkey is paid only for a UID it held then and holds now
+
+A hotkey is paid if it holds a UID at the ledger's pinned block and the same
+UID in the metagraph read at the step. A hotkey with no UID then, or whose
+UID has since gone to another hotkey, gets nothing, and its dollars stay in
+the denominator: its share burns, and is not spread over the others. Weights
+are set by UID, so the second read is what keeps a UID's new holder from
+being paid for the old one's work.
+
+Known limit: between that read and the weights taking effect (longer under
+commit-reveal) a UID can still change hands. The exposure is one epoch's
+share of one UID, until the next step.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_a_hotkey_is_paid_only_if_it_holds_the_same_uid_then_and_now`,
+`test_a_uid_that_changed_hands_is_not_paid_and_the_rest_do_not_move`,
+`test_an_unregistered_hotkeys_dollars_stay_in_the_denominator`).
+
+#### L6 — a failure pays no miner, and a late ledger burns
+
+`ledger_scorer.decide` never raises and answers one of three things:
+
+| answer | when | what is submitted |
+|---|---|---|
+| a vector | the ledger verified, matched the chain and scored | the ledger's vector |
+| a vector | a bad signature, hash, schema, row, block or pool; no store URL or pinned key; no pool on chain; anything unforeseen | all-burn, at once |
+| pending | the ledger is not published, or the store or a chain read failed just now | nothing; from the cutoff on, all-burn |
+| deferred | miners earned and none of them holds a UID (more likely a read gone wrong than a field that left) | nothing; from the cutoff on, all-burn |
+
+The cutoff is 30 blocks before the epoch's weights deadline
+(`CUTOFF_BLOCKS`). From it on, "not yet" becomes all-burn, so a ledger that
+never arrives does not leave last epoch's vector paying.
+
+**What a stale vector means.** The step is called when the router's epoch
+has ended (once, or twice when the router's epoch failed and was retried)
+and makes one submission attempt (M2.5). If its last call in an epoch comes
+before the cutoff and the answer is still "not yet", or the submission is
+refused, or the validator is down, nothing is submitted that epoch and that
+validator's last revealed mechanism-1 vector stays in force: it pays the
+previous ledger's shares for one more epoch. That is the rule, chosen over
+the alternative of committing a provisional all-burn first and the ledger's
+vector after it: two submissions an epoch do not fit the chain's weights
+rate limit and commit-reveal's delay, and would end the one-submission
+record M4 rests on. The exposure is bounded from the scorer's side: every
+vector it ever submits is one epoch's ledger or all-burn, so a stale vector
+is always a vector that was earned one epoch earlier, and the first later
+epoch in which the step runs replaces it.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_the_step_never_raises_and_no_failure_pays_a_miner`, which also flips
+random bits in every file; `test_not_published_is_pending_until_the_cutoff_and_all_burn_from_it`;
+`test_a_chain_read_that_fails_is_pending_then_burn_and_never_a_payment`;
+`test_no_earner_in_the_metagraph_is_deferred_then_burn`;
+`test_a_refused_artifact_burns_at_once_not_at_the_cutoff`;
+`test_without_a_store_or_a_key_the_ledger_scorer_burns`;
+`test_pending_submits_nothing_and_the_next_call_asks_again`;
+`test_a_ledger_scorer_that_breaks_burns_in_integers`).
+
+#### L7 — the ledger's epoch comes from the one source of epoch ids
+
+In the validator's epoch E the ledger scored is the one of epoch E − 1
+(`LEDGER_EPOCH_LAG`): the last epoch that has ended. Its id is
+`slicer.epoch_id_for_block(E − 1)` and the blocks in an epoch are
+`slicer.blocks_per_epoch(config.EPOCH_INTERVAL)`; the package formats no
+epoch id of its own (constraint 8 in AGENTS.md), and an epoch whose boundary
+block is not its index times that length burns. The manifest, the summary
+and every row must carry that id and index; another epoch's artifact, validly
+signed, is refused for its epoch and again for its blocks (L3).
+
+For this the package imports two modules beyond those M1.1 lists:
+`fugal_subnet.chain_reads` (pinned reads with the archive fallback) and
+`fugal_subnet.benchmarks.slicer` (epoch ids and geometry). Neither is a
+score, a proof or a reveal of the router's, and both are named in
+`check_safety_invariants.MECH1_MAY_IMPORT`.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_the_ledger_scored_is_the_epoch_before_the_validators`,
+`test_an_epoch_whose_geometry_is_not_the_one_sources_burns`,
+`test_the_epoch_id_has_one_source`,
+`test_the_ledger_scorer_keeps_mechanism_1_outside_mechanism_0`,
+`test_every_ledger_constant_is_classified_and_in_no_digest`).
+
+#### L8 — the integers computed are the integers submitted
+
+The SDK's weight functions take fractions: they cast to float32, scale the
+largest weight to 65535, round, and drop what rounds to zero. The ledger's
+vector does not pass through them. `mech1.submit_u16` builds the same two
+calls (`set_mechanism_weights`, or the timelocked commit of the same vector)
+from the integers themselves; `burn_everything` keeps the float path, where
+the one weight is 1.0.
+
+Known limit: under Yuma consensus the chain itself rescales a submitted row
+so its largest weight is 65535 before storing it, and normalises the row
+when the epoch runs. The stored row is therefore proportional to the
+submitted integers (to one part in 65535 of the largest), not equal to them.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_a_direct_set_hands_the_chain_exactly_the_integers`,
+`test_a_timelocked_commit_seals_exactly_the_integers`,
+`test_the_sdks_float_path_would_not_have_sent_these_integers`,
+`test_selected_the_ledgers_integers_are_what_is_submitted`,
+`test_the_sdk_still_has_what_the_integer_path_calls`).
+
+#### The mechanism-1 attack suite
+
+`python -m fugal_subnet.inference.attacks` (inside the package, so M1.1's
+"nothing else imports it" needs no exception) runs the shipped step on a
+constructed chain against hostile ledgers, a hostile store and a field that
+moves: a forged or altered manifest, another epoch's artifact or rows, a
+wrong netuid or mechanism, money that is a float, a bool, a string, negative
+or enormous, duplicate rows and duplicate fields, rows out of order or in
+another byte form, unknown fields, oversize files and rows, a total that is
+understated or above the pool, a pool that is not the chain's, a pinned
+block that suits, a UID that changed hands, an unregistered earner, one
+miner listed twice under another spelling, dust earners, a store that
+withholds or is slow, an empty field, a stale price. Each case names what it
+would gain; BLOCKED means nothing is paid on it, SURVIVED that it is scored
+and the gain did not happen, BROKEN that a miner is paid what it should not
+be. `tests/test_inference_scorer_attacks.py` holds every case and shows the
+load-bearing ones break when their rule is removed.

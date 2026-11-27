@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fugal-gateway/manifest.schema.json",
+  "title": "manifest.json: hashes of the epoch's files. manifest.sig is an ed25519 signature over this file's exact bytes",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "netuid",
+    "mechid",
+    "epoch_id",
+    "epoch_index",
+    "files",
+    "published_at_block",
+    "key_id"
+  ],
+  "properties": {
+    "schema": {
+      "const": "fugal.inference.manifest/1"
+    },
+    "netuid": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mechid": {
+      "const": 1
+    },
+    "epoch_id": {
+      "type": "string"
+    },
+    "epoch_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "published_at_block": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "key_id": {
+      "type": "string"
+    },
+    "files": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "sha256",
+          "bytes"
+        ],
+        "properties": {
+          "name": {
+            "enum": [
+              "aggregated.jsonl",
+              "epoch_summary.json"
+            ]
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}

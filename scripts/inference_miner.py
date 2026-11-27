@@ -231,6 +231,7 @@ PROVIDER_STATE_HINTS = {
     "provider_missing": "  <- the relay holds no key for this provider",
     "saturated": "  <- the provider is rate limiting this key (HTTP 429)",
     "model_mismatch": "  <- the provider answered with another model than the one offered",
+    "probation": "  (passing so far; it serves after three checks in a row)",
 }
 
 

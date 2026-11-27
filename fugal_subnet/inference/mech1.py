@@ -12,11 +12,13 @@ tried again (neurons/validator.py, `_inference_step`). It then:
    since the epoch's boundary block (a retried epoch, a restart, a second
    `--once`): the chain's own `LastUpdate` for mechanism 1 is the record, so
    there is no local state to lose;
-3. asks the scorer for the epoch's weights (everything to the burn UID,
-   unless `config.INFERENCE_SCORER` selects the ledger scorer) and submits
-   them the way the chain is configured, commit-reveal when the subnet has
-   it enabled. The ledger scorer may answer "not yet" (`PENDING`,
-   `DEFERRED`): nothing is submitted, and the next call asks again;
+3. asks the scorer for the epoch's weights and submits them the way the
+   chain is configured, commit-reveal when the subnet has it enabled. Which
+   scorer is a pure function of the epoch's block and the release's data
+   (`activation.select`): everything to the burn UID before the activation
+   block (and always, today: no release sets one), the signed ledger from
+   it. The ledger scorer may answer "not yet" (`PENDING`, `DEFERRED`):
+   nothing is submitted, and the next call asks again;
 4. confirms the submission against the chain and reports what happened.
 
 It never raises and makes one submission attempt. A failure is logged and the
@@ -204,20 +206,24 @@ def submit_u16(subtensor, wallet, netuid: int, uids: list[int], weights: list[in
 
 def epoch_step(subtensor, wallet, netuid: int, *, epoch_index: int, boundary_block: int,
                deadline_block: int, resolve_burn_uid, scorer: Scorer | None = None,
-               enabled: bool | None = None, log_dir: str | None = None) -> Outcome:
+               enabled: bool | None = None, log_dir: str | None = None,
+               schedule_view=None) -> Outcome:
     """Mechanism 1's weights for one validator epoch. Never raises.
 
     `boundary_block` is the epoch's first block and `deadline_block` the last
     block its weights may be submitted at (the router's own deadline).
     `resolve_burn_uid()` returns the burn UID exactly as the router resolved
     it for this epoch; it is only called once a submission is due. `scorer`
-    None is the configured one (`config.INFERENCE_SCORER`: burn everything,
-    or the signed ledger).
+    None is the one the epoch's block selects (`activation.select`: burn
+    everything, or the signed ledger). `schedule_view` is the validator's
+    protocol schedule (None while the schedule is off), which may set the
+    blocks a release leaves None.
     """
     try:
         outcome = _step(subtensor, wallet, netuid, epoch_index=epoch_index,
                         boundary_block=boundary_block, deadline_block=deadline_block,
-                        resolve_burn_uid=resolve_burn_uid, scorer=scorer, enabled=enabled)
+                        resolve_burn_uid=resolve_burn_uid, scorer=scorer, enabled=enabled,
+                        schedule_view=schedule_view)
     except Exception as e:  # noqa: BLE001 - mechanism 1 must never cost the router's epoch
         outcome = Outcome(FAILED, f"{type(e).__name__}: {e}", epoch_index=epoch_index)
         _quietly(logger.warning, "Mechanism 1 weights not set this epoch", exc_info=True)
@@ -235,7 +241,7 @@ def _quietly(report, *args, **kwargs) -> None:
 
 
 def _step(subtensor, wallet, netuid, *, epoch_index, boundary_block, deadline_block,
-          resolve_burn_uid, scorer, enabled) -> Outcome:
+          resolve_burn_uid, scorer, enabled, schedule_view=None) -> Outcome:
     if enabled is None:
         from fugal_subnet.config import INFERENCE_MECH1_ENABLED
         enabled = INFERENCE_MECH1_ENABLED
@@ -272,12 +278,16 @@ def _step(subtensor, wallet, netuid, *, epoch_index, boundary_block, deadline_bl
     epoch = InferenceEpoch(netuid=int(netuid), epoch_index=int(epoch_index),
                          boundary_block=int(boundary_block), burn_uid=burn_uid)
     note, send = "", submit
-    if scorer is None and _ledger_selected():
-        wait, uids, weights, note = _ledger_vector(subtensor, epoch, current, deadline_block)
+    selection = _selection(subtensor, epoch, schedule_view) if scorer is None else None
+    if selection is not None and selection.ledger:
+        wait, uids, weights, note = _ledger_vector(subtensor, epoch, current, deadline_block,
+                                                   selection)
         if wait is not None:
             return Outcome(wait, note, block=current, **here)
         send = submit_u16
     else:
+        if selection is not None:
+            note = f"burn-only ({selection.reason})"
         try:
             uids, weights = weight_vector((scorer or burn_everything)(epoch), burn_uid)
         except Exception as e:  # noqa: BLE001 - a scorer that fails pays nobody
@@ -307,20 +317,48 @@ def _step(subtensor, wallet, netuid, *, epoch_index, boundary_block, deadline_bl
                    block=landed, **sent, **here)
 
 
-def _ledger_selected() -> bool:
-    from fugal_subnet.config import INFERENCE_SCORER
-    return INFERENCE_SCORER == "ledger"
+_REPORTED: set[str] = set()
 
 
-def _ledger_vector(subtensor, epoch: InferenceEpoch, current: int, deadline_block: int):
+def _selection(subtensor, epoch: InferenceEpoch, schedule_view):
+    """The epoch's scorer (`activation.select`) from the release's data for
+    this chain and the schedule's view. Never raises: whatever fails is
+    burn-only. A local value finney ignores is logged once per process."""
+    from fugal_subnet.inference import activation
+
+    try:
+        from fugal_subnet import config
+        from fugal_subnet.benchmarks import slicer
+        from fugal_subnet.inference import ledger_scorer
+
+        data = activation.shipped(ledger_scorer._genesis_hash(subtensor))
+        for name in data.ignored:
+            if name not in _REPORTED:
+                _REPORTED.add(name)
+                _quietly(logger.warning, "Mechanism 1: %s is ignored on finney, where the "
+                                         "release decides when the ledger scorer is on", name)
+        return activation.select(epoch_index=epoch.epoch_index,
+                                 boundary_block=epoch.boundary_block,
+                                 blocks_per_epoch=slicer.blocks_per_epoch(config.EPOCH_INTERVAL),
+                                 data=data, view=schedule_view)
+    except Exception as e:  # noqa: BLE001 - a selection that fails pays nobody
+        return activation.Selection(activation.BURN, "selection_error",
+                                    f"{type(e).__name__}: {e}")
+
+
+def _ledger_vector(subtensor, epoch: InferenceEpoch, current: int, deadline_block: int,
+                   selection):
     """(PENDING or DEFERRED or None, uids, weights, note) from the ledger
-    scorer. A vector is integers that sum to 65535 (ledger_scorer.weights):
-    the float `weight_vector` is not on this path. Whatever fails, burns."""
+    scorer, on the store and keys `selection` names. A vector is integers
+    that sum to 65535 (ledger_scorer.weights): the float `weight_vector` is
+    not on this path. Whatever fails, burns."""
     try:
         from fugal_subnet.inference import ledger_scorer
 
         decision = ledger_scorer.decide(subtensor, epoch, current_block=current,
-                                        deadline_block=deadline_block)
+                                        deadline_block=deadline_block,
+                                        base_url=selection.base_url, keys=selection.key_bytes(),
+                                        key_accepts=selection.accepts)
         if decision.wait:
             wait = PENDING if decision.status == ledger_scorer.PENDING else DEFERRED
             return wait, [], [], decision.detail

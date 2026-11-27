@@ -384,6 +384,84 @@ schedule:`; an `ERROR ... which no source serves` means the bucket did not
 serve a named document: the schedule held still decides the next two epochs,
 and the validator catches up once the document is served.
 
+### Mechanism 1's scorer (nothing to set)
+
+Mechanism 1 (inference) burns its whole weight until the release you run
+says otherwise. When the owner turns the ledger scorer on, it is turned on by
+a block shipped in a release (and, once the protocol schedule above is on, by
+a block in a signed schedule): every validator on that release switches at
+the same epoch, with the store URL and the ledger signing keys the release
+compiles. **You install the release; nothing else.** No `FUGAL_INFERENCE_*`
+variable is needed, and on finney none can turn the scorer on early, move its
+block, or point it at another store or key: the validator ignores them there
+and logs one warning naming each.
+
+The one setting that matters is the safety valve:
+`FUGAL_INFERENCE_SCORER=burn` forces this validator to burn mechanism 1's
+whole weight whatever the release says. It can only reduce payouts, so use it
+when something looks wrong and tell the owner. Leave the variable unset
+otherwise: unset follows the release. (`FUGAL_INFERENCE_MECH1=0` is a
+different switch: it stops setting mechanism-1 weights at all.)
+
+Each epoch's choice is in the mechanism-1 log line and in `inference.jsonl`:
+`burn-only (not_scheduled)` before any activation, `burn-only
+(before_activation)` before the block, the ledger's vector from it,
+`burn-only (deactivated)` after a stop, and `burn-only (operator_override)`
+when you forced it.
+
+**Mixed releases.** A validator on a release without the activation block
+keeps burning mechanism 1 after it. Mechanism 1's weights then differ between
+validators on the old release (all to the burn UID) and on the new one (the
+ledger's vector) until everyone upgrades. Yuma consensus clips each miner to
+what a stake majority gives it, so until validators holding most of the stake
+upgrade, mechanism 1 stays close to all-burn, and a validator on the minority
+side earns less of mechanism 1's dividends meanwhile. Mechanism 0 is not
+affected either way: no
+mechanism-0 score, reveal or consensus digest reads anything of mechanism 1.
+With the opt-in auto-updater ("Auto-update" above) the gap is the time a
+signed `validator-v*` tag takes to reach every host; without it, upgrade
+before the block the release announces.
+
+### Scheduling mechanism 1 (owner)
+
+What the owner does, and nothing a validator does (`docs/INVARIANTS.md`, M5;
+`fugal_subnet/inference/activation.py`):
+
+- **Schedule an activation (by release).** In `fugal_subnet/config.py` set
+  `FINNEY_INFERENCE_LEDGER_ON_BLOCK` (an epoch boundary after the upgrade
+  deadline you announce), `FINNEY_INFERENCE_LEDGER_URL` (the gateway's
+  https store) and `INFERENCE_LEDGER_KEYS` (the gateway's public key by key
+  id, with `first_epoch` at or before the epoch before the activation epoch:
+  the first ledger paid is that epoch's). `python
+  scripts/check_safety_invariants.py` refuses a block that is not a boundary,
+  an activation without a store or a covering key, and a shipped schedule
+  that contradicts the compiled block. Cut the release and sign the
+  `validator-v*` tag early enough for every validator to upgrade.
+- **Schedule or move an activation (by signed schedule, once the protocol
+  schedule is on).** Ship the store URL and the keys in a release with
+  `FINNEY_INFERENCE_LEDGER_ON_BLOCK = None`; then draft a schedule that sets
+  `inference_ledger_on` (`scripts/release.py schedule draft --set
+  inference_ledger_on=<block>`; it warns that the name is not one of
+  `config.SCHEDULE_SWITCHES`, which is expected: those are mechanism 0's),
+  sign it and publish it as for any schedule. A
+  block may be set, moved or removed only at least two epochs ahead, and not
+  after it has passed. A block the release compiles cannot be moved by a
+  schedule: the epoch burns on every validator if one tries.
+- **Cancel or stop.** Before the block: a schedule without
+  `inference_ledger_on` (if the schedule set it), or one that sets
+  `inference_ledger_off` at or before it (which also cancels a compiled
+  activation). After the block: a schedule (or a release) that sets
+  `inference_ledger_off` / `FINNEY_INFERENCE_LEDGER_OFF_BLOCK` to a later
+  boundary; from it every validator on the release burns again. In an
+  emergency faster than two epochs, ask validators to set
+  `FUGAL_INFERENCE_SCORER=burn`.
+- **Rotate the ledger key.** Ship the next key in a release with a
+  `first_epoch` in the future, and close the current key's window with
+  `last_epoch` set to the epoch before it; have the gateway sign with the new
+  key from that epoch. A ledger signed by a key outside its window is refused
+  (that epoch burns), so a rotated-out key cannot pay anyone. A key whose
+  window has not opened yet cannot either.
+
 ### Host reference
 
 Measured on a validator host on 2026-11-03, so the numbers are a starting
@@ -498,9 +576,10 @@ are consensus state, their values are in the digest every reveal carries, and
 | `FUGAL_FALLBACK_ENDPOINTS` | — | Comma-separated endpoints the SDK falls back to when the primary drops |
 | `FUGAL_WEIGHTS_SET_RETRIES` | `3` | In-epoch re-submits of `set_weights` after a failure, while blocks remain and the rate limit allows |
 | `FUGAL_INFERENCE_MECH1` | `1` | Whether the validator also sets its mechanism-1 (inference) weights when the subnet runs two or more mechanisms: everything to the burn UID until an inference score exists, once an epoch, after the router's epoch has ended. Does nothing while the subnet runs one mechanism. `0` switches the step off without a downgrade; a validator that leaves mechanism 1 unset stops burning its share of that mechanism's miner emission, so off is for emergencies. Operational: no router score, reveal or digest reads it. Outcomes other than "nothing to do" are appended to `inference.jsonl` beside the epoch log |
-| `FUGAL_INFERENCE_SCORER` | `burn` | Which scorer decides the mechanism-1 weights. `burn`: everything to the burn UID. `ledger`: the gateway's signed per-epoch ledger of dollars served (`docs/INVARIANTS.md`, "Mechanism 1: the ledger scorer"). **Leave it at `burn`**: no release pins a ledger signing key yet, and without one `ledger` burns everything as well. Any other value is `burn`. Operational, in no consensus digest |
-| `FUGAL_INFERENCE_LEDGER_URL` | — | The https base URL the ledger is read from (`<url>/inference/v1/<epoch id>/`). Read only when the scorer is `ledger`. The store is not trusted: a ledger is believed for its signature under a key compiled into the release, so a store that withholds or alters one only makes the epoch burn |
-| `FUGAL_INFERENCE_LEDGER_KEYS` | — | `key_id=<64 hex>[,…]`: ed25519 ledger signing keys for a rehearsal on a local chain. **Ignored on finney** (and whenever the chain's genesis hash cannot be read), where only the keys compiled into the release count |
+| `FUGAL_INFERENCE_SCORER` | unset | **Leave it unset**: mechanism 1's scorer follows the release (burn-only until a release's activation block; "Mechanism 1's scorer" above). `burn`: the safety valve, forces burn-only on this validator whatever the release says. `ledger`: off finney only, the ledger scorer from block 0 (a rehearsal); ignored on finney. Any other value is unset. Operational, in no consensus digest |
+| `FUGAL_INFERENCE_LEDGER_URL` | — | Off finney only: the https base URL the ledger is read from (`<url>/inference/v1/<epoch id>/`). **Ignored on finney**, where the release compiles the store |
+| `FUGAL_INFERENCE_LEDGER_KEYS` | — | Off finney only: `key_id=<64 hex>[:<first epoch>[:<last epoch>]][,…]`, ed25519 ledger signing keys for a rehearsal. **Ignored on finney** (and whenever the chain's genesis hash cannot be read), where only the keys compiled into the release count |
+| `FUGAL_INFERENCE_LEDGER_ON_BLOCK` / `FUGAL_INFERENCE_LEDGER_OFF_BLOCK` | — | Off finney only: the epoch-boundary blocks the ledger scorer is on from and off from on a test or local chain (digits only; anything else burns). **Ignored on finney**, where the release compiles them |
 | `FUGAL_COLLATERAL_MAX_TIMEOUTS` | `10` | Consecutive abandoned collateral fetches before the validator stops dialling the PCCS for the epoch |
 | `FUGAL_STATE_PATH` | `results/success-v1/validator_state.json` | Persisted scoring state. Put it on durable disk |
 | `FUGAL_EPOCH_DIR` | `results/success-v1/epochs` | Where each epoch's `reveal.json` is written |

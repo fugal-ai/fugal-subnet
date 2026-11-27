@@ -4,6 +4,28 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [Unreleased]
 
+### Added — mechanism 1: the ledger scorer turns on by block (built, off)
+- `fugal_subnet/inference/activation.py`: which scorer an epoch's
+  mechanism-1 weights come from is a pure function of the epoch's block and
+  the release's data: burn-only before `config.FINNEY_INFERENCE_LEDGER_ON_BLOCK`,
+  the signed ledger from it, burn-only again from `_OFF_BLOCK`; the store
+  (`FINNEY_INFERENCE_LEDGER_URL`) and the keys (`INFERENCE_LEDGER_KEYS`, now
+  each with the ledger epochs it signs for, so the gateway's key rotates at
+  an epoch) ship in the release. Once the protocol schedule is on, a signed
+  schedule may set either block a release leaves None
+  (`inference_ledger_on`, `inference_ledger_off`); mechanism 1 reads the
+  validator's schedule view and changes no schedule code. **Off**: no block,
+  store or key is set, so nothing changes.
+- Validators: nothing to set. On finney no local variable can turn the
+  scorer on, move it, or point it at another store or key; they are ignored
+  there. **`FUGAL_INFERENCE_SCORER` now defaults to unset** (follow the
+  release); `burn` is the safety valve that forces burn-only; `ledger` is
+  for another chain only. New, off finney only:
+  `FUGAL_INFERENCE_LEDGER_ON_BLOCK`, `_OFF_BLOCK` (`CONSENSUS_ENV_INPUTS_MECH1`).
+- `docs/INVARIANTS.md` M5, `check_safety_invariants.check_mechanism_1_activation`,
+  `tests/test_inference_activation.py`, ten switch cases in the attack
+  suite. **The v4 and v5 digests are unchanged by this entry.**
+
 ### Added — mechanism 1 (inference): the validator's plumbing, burning everything
 - `fugal_subnet/inference/`: a subnet can run a second incentive mechanism
   with its own weights and its own share of emission. When the subnet's

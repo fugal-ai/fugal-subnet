@@ -432,8 +432,10 @@ def test_no_release_pins_a_production_key():
     from fugal_subnet import config
 
     assert config.INFERENCE_LEDGER_KEYS == {}
-    assert config.INFERENCE_SCORER == "burn"
+    assert config.INFERENCE_SCORER == ""             # unset: follow the release
     assert config.INFERENCE_LEDGER_URL == ""
+    assert config.FINNEY_INFERENCE_LEDGER_URL is None
+    assert config.FINNEY_INFERENCE_LEDGER_ON_BLOCK is None
     assert artifact.pinned_keys(config.FINNEY_GENESIS_HASH) == {}
 
 
@@ -446,7 +448,8 @@ def test_an_environment_key_counts_only_off_finney(monkeypatch):
     assert artifact.pinned_keys(config.FINNEY_GENESIS_HASH) == {}
     assert artifact.pinned_keys(config.FINNEY_GENESIS_HASH.upper().replace("0X", "0x")) == {}
     assert artifact.pinned_keys(None) == {}          # a genesis that could not be read
-    monkeypatch.setattr(config, "INFERENCE_LEDGER_KEYS", {"prod": key.hex()})
+    monkeypatch.setattr(config, "INFERENCE_LEDGER_KEYS",
+                        {"prod": {"public_key": key.hex(), "first_epoch": 0}})
     assert artifact.pinned_keys(config.FINNEY_GENESIS_HASH) == {"prod": key}
     other = world_of.public_bytes(world_of.signing_key(2))
     monkeypatch.setattr(config, "INFERENCE_LEDGER_KEYS_ENV", f"prod={other.hex()}")

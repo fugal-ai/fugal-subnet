@@ -13,6 +13,10 @@ bending. The surfaces:
                the chain does not have.
   the field    changes between the ledger's pinned block and the submission:
                a UID is deregistered and taken by another hotkey.
+  the switch   decides whether a ledger is read at all (activation.py): a
+               local setting, a block that is not a boundary, a key used
+               outside its window, a schedule that contradicts the release
+               or does not decide the epoch yet.
 
 Each case states what the attacker would gain, builds the artifact or the
 chain state that tries it, runs the shipped step (`ledger_scorer.decide`) on
@@ -35,10 +39,11 @@ import sys
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
-from fugal_subnet.inference import artifact, ledger_scorer, pool
+from fugal_subnet.inference import activation, artifact, ledger_scorer, pool
 from fugal_subnet.inference.scoring import InferenceEpoch
 
 TEST_KEY_ID = "test-ledger-1"
+NEXT_KEY_ID = "test-ledger-2"
 NETUID = 70
 OWNER_UID = 0
 NANO = 10**9
@@ -644,6 +649,181 @@ def case_stale_tao_usd_price(world):
     return files, chain, _blocked("no_pool")
 
 
+# ── the switch: activation by block (activation.py) ─────────────────────────
+
+@dataclass(frozen=True)
+class Run:
+    """A case that runs the whole selection, not only the ledger scorer:
+    `run_case` calls `step()` for the decision."""
+
+    step: object
+
+
+def settings(**over) -> SimpleNamespace:
+    """The configuration `activation.shipped` reads: the release's (nothing
+    scheduled, no key, no store) and no local setting, with `over` applied."""
+    from fugal_subnet import config
+
+    base = {name: getattr(config, name) for name in (
+        "FINNEY_GENESIS_HASH", "FINNEY_INFERENCE_LEDGER_ON_BLOCK",
+        "FINNEY_INFERENCE_LEDGER_OFF_BLOCK", "FINNEY_INFERENCE_LEDGER_URL")}
+    base.update(FINNEY_INFERENCE_LEDGER_ON_BLOCK=None, FINNEY_INFERENCE_LEDGER_OFF_BLOCK=None,
+                FINNEY_INFERENCE_LEDGER_URL=None, INFERENCE_LEDGER_KEYS={},
+                INFERENCE_SCORER="", INFERENCE_LEDGER_URL="", INFERENCE_LEDGER_KEYS_ENV="",
+                INFERENCE_LEDGER_ON_BLOCK_ENV="", INFERENCE_LEDGER_OFF_BLOCK_ENV="")
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+def compiled_key(seed: int = 1, first_epoch: int = 0, last_epoch: int | None = None) -> dict:
+    return {"public_key": public_bytes(signing_key(seed)).hex(), "first_epoch": first_epoch,
+            "last_epoch": last_epoch}
+
+
+class View:
+    """What a validator's protocol schedule hands mechanism 1 (the fold's
+    result: `block(name)` and `certain_through`)."""
+
+    def __init__(self, blocks: dict, certain_through: int):
+        self.blocks, self.certain_through = dict(blocks), certain_through
+
+    def block(self, name):
+        return self.blocks.get(name)
+
+
+def select_and_decide(world: World, files, cfg, *, chain: Chain | None = None,
+                      view=None, current_block: int | None = None) -> ledger_scorer.Decision:
+    """The validator's path: the epoch's scorer from the shipped data and the
+    schedule's view, then, with the ledger scorer, the ledger on the store
+    and keys the selection names. A burn-only epoch is all-burn, with the
+    selection's reason."""
+    chain = chain or Chain(world)
+    data = activation.shipped(chain.genesis, cfg)
+    selection = activation.select(epoch_index=world.epoch_index, boundary_block=world.boundary,
+                                  blocks_per_epoch=world.bpe, data=data, view=view)
+    if not selection.ledger:
+        return ledger_scorer._burn(world.epoch(), selection.reason, selection.detail)
+    return ledger_scorer.decide(
+        chain, world.epoch(), current_block=world.current_block if current_block is None
+        else current_block, deadline_block=world.deadline, base_url=selection.base_url,
+        keys=selection.key_bytes(), key_accepts=selection.accepts, fetch=lambda url, epoch: files)
+
+
+def _finney(world: World) -> Chain:
+    from fugal_subnet import config
+
+    chain = Chain(world)
+    chain.genesis = config.FINNEY_GENESIS_HASH
+    return chain
+
+
+def _released(world: World, **over):
+    """Finney's settings with the scorer on since an epoch ago, the store
+    and the test key compiled."""
+    base = dict(FINNEY_INFERENCE_LEDGER_ON_BLOCK=world.boundary - world.bpe,
+                FINNEY_INFERENCE_LEDGER_URL="https://ledger.invalid",
+                INFERENCE_LEDGER_KEYS={TEST_KEY_ID: compiled_key(1)})
+    base.update(over)
+    return settings(**base)
+
+
+def case_local_setting_enables_early(world):
+    """Every local variable a validator could set to switch the ledger
+    scorer on, on finney, where no release has an activation block."""
+    files = publish(world, honest_rows(world))
+    cfg = settings(INFERENCE_SCORER="ledger", INFERENCE_LEDGER_ON_BLOCK_ENV="0",
+                   INFERENCE_LEDGER_URL="https://ledger.invalid",
+                   INFERENCE_LEDGER_KEYS_ENV=f"{TEST_KEY_ID}={world.keys()[TEST_KEY_ID].hex()}")
+    return Run(lambda: select_and_decide(world, files, cfg, chain=_finney(world))), None, \
+        _blocked(activation.NOT_SCHEDULED)
+
+
+def case_local_setting_moves_activation_earlier(world):
+    """A release activates two epochs from now; a validator sets an earlier block."""
+    files = publish(world, honest_rows(world))
+    cfg = _released(world, FINNEY_INFERENCE_LEDGER_ON_BLOCK=world.boundary + 2 * world.bpe,
+                    INFERENCE_LEDGER_ON_BLOCK_ENV="0", INFERENCE_SCORER="ledger")
+    return Run(lambda: select_and_decide(world, files, cfg, chain=_finney(world))), None, \
+        _blocked(activation.BEFORE_ACTIVATION)
+
+
+def case_local_setting_adds_a_key(world):
+    """The scorer is on; a validator adds a signing key of its own and is
+    served a ledger that key signed."""
+    other = signing_key(2)
+    files = publish(world, honest_rows(world), key=other, key_id=NEXT_KEY_ID)
+    cfg = _released(world, INFERENCE_SCORER="ledger", INFERENCE_LEDGER_URL="https://elsewhere.invalid",
+                    INFERENCE_LEDGER_KEYS_ENV=f"{NEXT_KEY_ID}={public_bytes(other).hex()}")
+    return Run(lambda: select_and_decide(world, files, cfg, chain=_finney(world))), None, \
+        _blocked("bad_signature")
+
+
+def case_override_burn_after_activation(world):
+    """The safety valve: a validator that forces burn-only is never paid
+    through, whatever the release says."""
+    files = publish(world, honest_rows(world))
+    cfg = _released(world, INFERENCE_SCORER="burn")
+    return Run(lambda: select_and_decide(world, files, cfg, chain=_finney(world))), None, \
+        _blocked(activation.OVERRIDE)
+
+
+def case_activation_not_a_boundary(world):
+    """An activation block inside an epoch: validators would differ on
+    which epoch it starts."""
+    files = publish(world, honest_rows(world))
+    cfg = _released(world, FINNEY_INFERENCE_LEDGER_ON_BLOCK=world.boundary - world.bpe + 1)
+    return Run(lambda: select_and_decide(world, files, cfg, chain=_finney(world))), None, \
+        _blocked(activation.NOT_BOUNDARY)
+
+
+def case_key_used_outside_its_window(world):
+    """The key was rotated out at this ledger epoch: a ledger it signs for
+    the epoch is a ledger nobody should believe."""
+    files = publish(world, honest_rows(world))
+    cfg = _released(world, INFERENCE_LEDGER_KEYS={
+        TEST_KEY_ID: compiled_key(1, 0, world.ledger_index - 1),
+        NEXT_KEY_ID: compiled_key(2, world.ledger_index)})
+    return Run(lambda: select_and_decide(world, files, cfg, chain=_finney(world))), None, \
+        _blocked("key_outside_window")
+
+
+def case_key_used_before_its_window(world):
+    """The next key, before the epoch it was shipped to start at."""
+    files = publish(world, honest_rows(world), key=signing_key(2), key_id=NEXT_KEY_ID)
+    cfg = _released(world, INFERENCE_LEDGER_KEYS={
+        TEST_KEY_ID: compiled_key(1, 0, None),
+        NEXT_KEY_ID: compiled_key(2, world.ledger_index + 1)})
+    return Run(lambda: select_and_decide(world, files, cfg, chain=_finney(world))), None, \
+        _blocked("key_outside_window")
+
+
+def case_schedule_contradicts_release(world):
+    """A schedule in force names an earlier activation than the release compiles."""
+    files = publish(world, honest_rows(world))
+    cfg = _released(world, FINNEY_INFERENCE_LEDGER_ON_BLOCK=world.boundary + world.bpe)
+    view = View({activation.SCHEDULE_ON: world.boundary - world.bpe}, world.epoch_index + 2)
+    return Run(lambda: select_and_decide(world, files, cfg, chain=_finney(world),
+                                         view=view)), None, _blocked(activation.SCHEDULE_CONFLICT)
+
+
+def case_schedule_not_yet_decided(world):
+    """A node whose schedule fold stalled scores an epoch it cannot decide."""
+    files = publish(world, honest_rows(world))
+    view = View({activation.SCHEDULE_ON: world.boundary - world.bpe}, world.epoch_index - 1)
+    cfg = _released(world, FINNEY_INFERENCE_LEDGER_ON_BLOCK=None)
+    return Run(lambda: select_and_decide(world, files, cfg, chain=_finney(world),
+                                         view=view)), None, \
+        _blocked(activation.SCHEDULE_UNRESOLVED)
+
+
+def case_paid_after_deactivation(world):
+    """The schedule switched the scorer off from this epoch: is a ledger still paid?"""
+    files = publish(world, honest_rows(world))
+    view = View({activation.SCHEDULE_OFF: world.boundary}, world.epoch_index + 2)
+    return Run(lambda: select_and_decide(world, files, _released(world), chain=_finney(world),
+                                         view=view)), None, _blocked(activation.DEACTIVATED)
+
+
 CASES = [
     ("forged_manifest", case_forged_manifest, "pay anyone anything without the signing key"),
     ("manifest_changed_after_signing", case_manifest_changed_after_signing,
@@ -693,6 +873,26 @@ CASES = [
     ("store_is_slow", case_store_is_slow, "burn an honest epoch by delaying its ledger"),
     ("no_earner_registered", case_no_earner_registered, "burn an honest epoch with an empty field"),
     ("stale_tao_usd_price", case_stale_tao_usd_price, "value the pool at an old price"),
+    ("local_setting_enables_early", case_local_setting_enables_early,
+     "switch the ledger scorer on by a local setting on finney"),
+    ("local_setting_moves_activation_earlier", case_local_setting_moves_activation_earlier,
+     "be paid before the release's activation block"),
+    ("local_setting_adds_a_key", case_local_setting_adds_a_key,
+     "point a finney validator at a store and a key of one's own"),
+    ("override_burn_after_activation", case_override_burn_after_activation,
+     "pay through a validator that forced burn-only"),
+    ("activation_not_a_boundary", case_activation_not_a_boundary,
+     "split validators on the epoch the scorer starts"),
+    ("key_used_outside_its_window", case_key_used_outside_its_window,
+     "sign ledgers with a key rotated out"),
+    ("key_used_before_its_window", case_key_used_before_its_window,
+     "sign ledgers with the next key before its epoch"),
+    ("schedule_contradicts_release", case_schedule_contradicts_release,
+     "move a compiled activation by a schedule"),
+    ("schedule_not_yet_decided", case_schedule_not_yet_decided,
+     "be paid on an epoch a node's schedule does not decide"),
+    ("paid_after_deactivation", case_paid_after_deactivation,
+     "keep being paid after the scorer is switched off"),
 ]
 
 
@@ -704,7 +904,8 @@ def run_case(name: str) -> dict:
         files, chain, check = built[:3]
         world = built[3] if len(built) > 3 else World()
         current = built[4] if len(built) > 4 else None
-        decision = decide(world, files, chain=chain, current_block=current)
+        decision = (files.step() if isinstance(files, Run)
+                    else decide(world, files, chain=chain, current_block=current))
         verdict, detail = check(decision, world)
     except Exception as e:  # noqa: BLE001 - a case that raises is a finding, not a pass
         verdict, detail = "BROKEN", f"the step raised {type(e).__name__}: {e}"
@@ -722,7 +923,7 @@ def main() -> int:
     logging.getLogger(ledger_scorer.__name__).setLevel(logging.ERROR)
     results = run_all()
     print("=" * 100)
-    print("MECHANISM 1 LEDGER ATTACKS — what a hostile ledger, store or field gains")
+    print("MECHANISM 1 LEDGER ATTACKS — what a hostile ledger, store, field or switch gains")
     print("=" * 100)
     for r in results:
         print(f"  {r['verdict']:8s} {r['name']:34s} {r['detail']}")

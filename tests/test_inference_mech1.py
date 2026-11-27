@@ -344,7 +344,9 @@ def test_the_switch_is_in_no_digest_mechanism_0_publishes():
     assert config.OPERATIONAL_ENV_VARS_MECH1 == (
         "FUGAL_INFERENCE_MECH1", "FUGAL_INFERENCE_SCORER", "FUGAL_INFERENCE_LEDGER_URL",
         "FUGAL_INFERENCE_LEDGER_KEYS")
-    assert config.CONSENSUS_ENV_INPUTS_MECH1 == ("FUGAL_INFERENCE_TEE_MEASUREMENTS",)
+    assert config.CONSENSUS_ENV_INPUTS_MECH1 == (
+        "FUGAL_INFERENCE_TEE_MEASUREMENTS", "FUGAL_INFERENCE_LEDGER_ON_BLOCK",
+        "FUGAL_INFERENCE_LEDGER_OFF_BLOCK")
     mech1 = set(config.OPERATIONAL_ENV_VARS_MECH1) | set(config.CONSENSUS_ENV_INPUTS_MECH1)
     for label in ("CONSENSUS_ENV_VARS", "CONSENSUS_ENV_INPUTS", "OPERATIONAL_ENV_VARS",
                   "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"):
@@ -609,7 +611,7 @@ def _edit(root, rel, old, new, count=1):
 
 
 CALL = """                _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live,
-                                epoch_index, blocks_per_epoch)
+                                epoch_index, blocks_per_epoch, schedule=schedule_tracker)
 """
 PLANTED = {
     "a router module imports the package": (

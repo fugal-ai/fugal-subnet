@@ -1912,7 +1912,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                            v2_window=v2_window, published=pub_holder)
                 # Mechanism 1 (inference): after the epoch is committed.
                 _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live,
-                                epoch_index, blocks_per_epoch)
+                                epoch_index, blocks_per_epoch, schedule=schedule_tracker)
                 if once:
                     break
                 time.sleep(60)
@@ -2441,7 +2441,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             # published heads for this epoch are done. Nothing unless the
             # subnet runs two or more mechanisms; never raises.
             _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live,
-                            epoch_index, blocks_per_epoch)
+                            epoch_index, blocks_per_epoch, schedule=schedule_tracker)
 
         except KeyboardInterrupt:
             logger.info("Validator stopped by user")
@@ -2463,7 +2463,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         if _inference_due_after_failure(epoch_failed, inference_epoch, inference_stepped_failed):
             inference_stepped_failed = inference_epoch[0]
             waited = _inference_step(subtensor, wallet, netuid, inference_epoch[1], metagraph,
-                                     live, inference_epoch[0], blocks_per_epoch)
+                                     live, inference_epoch[0], blocks_per_epoch,
+                                     schedule=schedule_tracker)
 
         if once:
             break
@@ -5240,7 +5241,7 @@ def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_fa
 
 
 def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
-                    blocks_per_epoch) -> float:
+                    blocks_per_epoch, schedule=None) -> float:
     """Mechanism 1 (inference), once the router's epoch has ended; returns the
     seconds it took.
 
@@ -5253,6 +5254,10 @@ def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, 
     two paths where the router's epoch completes, so its weights, reveal and
     state are final before this starts, and in the wait before the retry when
     it failed; never raises (I6; docs/INVARIANTS.md, "Mechanism 1").
+
+    `schedule` is this validator's protocol schedule tracker (None while the
+    schedule is off): mechanism 1 reads its view, which the router's loop has
+    already advanced, and never advances or writes it (M5).
     """
     started = None
     try:
@@ -5264,6 +5269,7 @@ def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, 
             deadline_block=_weights_deadline(epoch_index, blocks_per_epoch),
             resolve_burn_uid=lambda: resolve_burn_uid(subtensor, netuid, boundary_block,
                                                       metagraph, live),
+            schedule_view=schedule.view if schedule is not None else None,
         )
         return max(0.0, time.monotonic() - started)
     except Exception:  # noqa: BLE001 - mechanism 1 must never cost the router's epoch

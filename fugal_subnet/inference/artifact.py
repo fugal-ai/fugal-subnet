@@ -247,16 +247,19 @@ def pinned_keys(genesis_hash: str | None) -> dict[str, bytes]:
     variable can add a signer there. On any other chain the keys in
     `FUGAL_INFERENCE_LEDGER_KEYS` count as well, so a local chain's rehearsal
     can sign its own ledger. No key, no ledger: the scorer burns.
-    """
-    from fugal_subnet import config
 
-    keys = {str(k): _key_bytes(str(k), v) for k, v in dict(config.INFERENCE_LEDGER_KEYS).items()}
-    finney = genesis_hash is None or (
-        str(genesis_hash).lower() == str(config.FINNEY_GENESIS_HASH).lower())
-    if not finney:
-        for key_id, raw in parse_keys(config.INFERENCE_LEDGER_KEYS_ENV).items():
-            keys.setdefault(key_id, raw)
-    return keys
+    Every key, whatever the epochs it may sign for: the validator's step
+    verifies against these and then holds the signer to its window
+    (`activation.Selection.accepts`, checked in `ledger_scorer.decide`).
+    Raises ValueError when a key is not exactly a key.
+    """
+    from fugal_subnet.inference import activation
+
+    data = activation.shipped(genesis_hash)
+    bad = [r for r in data.refused if "LEDGER_KEYS" in r]
+    if bad:
+        raise ValueError("; ".join(bad))
+    return {k.key_id: k.public_key for k in data.keys}
 
 
 # ── fetch ───────────────────────────────────────────────────────────────────

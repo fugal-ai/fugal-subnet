@@ -161,6 +161,7 @@ Bittensor SDK v10.x (10.0.0 - 10.x). Key behaviors:
 
 ### Support
 - `epoch_logger.py`, `logging_setup.py` → structured JSONL epoch logs; logging that survives importing bittensor
+- `inference/` → mechanism 1 (inference), the subnet's second incentive mechanism, as far as the validator goes: `mech1.epoch_step` sets this validator's mechanism-1 weights once an epoch when the subnet runs two or more mechanisms (nothing while it runs one; idempotent through mechanism 1's own `LastUpdate`; never raises), and `scoring.burn_everything` is the only scorer, so the whole vector goes to the burn UID. **Nothing of mechanism 0 imports it** and no digest covers it; the validator calls it from `_inference_step` when the router's epoch has ended (`docs/INVARIANTS.md`, "Mechanism 1"; `check_safety_invariants.check_mechanism_1_isolated`)
 - `consensus.py` → offline multi-validator audit tool (not in the live loop)
 - `attacks/` → three executable attack suites (grader output, hostile miner input, forged TEE proofs); CI runs them. `attacks/seat_v4_world.py` and `attacks/memo_seat_world.py` are the constructed windows the v4 seat and memorisation cases (and the determinism stages) run on
 - `data/models.json`, `data/models_v2.json` → the pinned price tables, one per protocol. Consensus-critical and hash-pinned like `graders.py`: a price change re-scores every miner.

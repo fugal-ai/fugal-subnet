@@ -624,6 +624,25 @@ _SCHEDULE_NAMES: dict[str, tuple[str, ...]] = {
 for _module, _names in _SCHEDULE_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _SCHEDULE_ONLY))
 
+# Mechanism 1 (fugal_subnet/inference): the validator's weights for the
+# subnet's second mechanism. Nothing a mechanism-0 epoch scores, proves,
+# reveals or digests reads these names, at any protocol version, so they are in
+# no section of the digest (docs/INVARIANTS.md, "Mechanism 1"). They are
+# classified here, name by name, because the validator's hook puts the package
+# in the neurons' import closure: a constant added to it fails problems()
+# until someone says which side of that line it is on.
+_MECH1_ONLY = ("mechanism 1 (inference) only: read after the router's epoch has ended, to set "
+               "mechanism-1 weights; no mechanism-0 score, proof, reveal or digest reads it")
+_MECH1_NAMES: dict[str, tuple[str, ...]] = {
+    "fugal_subnet.config": ("INFERENCE_MECH1_ENABLED", "OPERATIONAL_ENV_VARS_MECH1"),
+    "fugal_subnet.inference.mech1": (
+        "INFERENCE_MECHID", "STORAGE_INDEX_STRIDE", "BLOCK_TIME_S",
+        "SET", "ALREADY_SET", "SINGLE_MECHANISM", "DISABLED", "RATE_LIMITED", "PAST_DEADLINE",
+        "NOT_REGISTERED", "FAILED"),
+}
+for _module, _names in _MECH1_NAMES.items():
+    NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _MECH1_ONLY))
+
 # The names each pre-v4 module had in the v3 release. They are classified
 # by the v1-v3 mechanisms (the scoring block, the protocol identity, the
 # environment lists); v4 reads them through those. A name added since is
@@ -724,7 +743,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and FINNEY_V5_COMMIT_FIX_BLOCK (v0.8.1: raw commitment blocks in v5)
     # and the protocol schedule's five names (SIGNED_SCHEDULE.md; off on finney,
     # registered by consensus_v5)
-    "fugal_subnet.config": ("e84ee856ef19fbdd", "2b9b61905b4c5c4f"),
+    # and mechanism 1's switch and its env list (INFERENCE_MECH1_ENABLED,
+    # OPERATIONAL_ENV_VARS_MECH1: operational, in no digest)
+    "fugal_subnet.config": ("fca43f8350fd5f87", "2b9b61905b4c5c4f"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),
@@ -733,6 +754,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.head_archive": ("1ee99a516c64ffb9", "4f53cda18c2baa0c"),
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
     "fugal_subnet.head_publisher": ("9a42d3792535d56c", "4f53cda18c2baa0c"),
+    # Mechanism 1 (inference): its mechid, the storage stride, the block time
+    # and the step's outcome names; mechanism 1 only (NOT_V4).
+    "fugal_subnet.inference.mech1": ("dda2f7d65dc77fd6", "4f53cda18c2baa0c"),
     "fugal_subnet.join_step": ("2c5665a618be04e3", "4f53cda18c2baa0c"),
     "fugal_subnet.labels_v4": ("732ff1197514ee96", "4f53cda18c2baa0c"),
     "fugal_subnet.logging_setup": ("5589929081090786", "4f53cda18c2baa0c"),

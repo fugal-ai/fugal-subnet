@@ -6856,3 +6856,126 @@ what a long-running one did), `check_determinism.py` stage
 and are named by their digest, no compose sets `FUGAL_SCHEDULE_FROM_BLOCK`,
 compiled blocks agree with the newest shipped schedule), and the constants in
 `consensus_v5.REGISTERED`.
+
+## Mechanism 1 (inference; built, does nothing while the subnet runs one mechanism)
+
+A subnet can run several incentive mechanisms, each with its own weights and
+its own share of the subnet's emission; a miner keeps one UID for all of them.
+The router is mechanism 0, and I1-I9 and everything above are about it.
+Mechanism 1 will pay miners for serving inference. What is built is the
+validator's plumbing only (`fugal_subnet/inference`,
+`neurons/validator._inference_step`): once the subnet's mechanism count is
+raised, every validator sets its mechanism-1 weights each epoch, and until a
+scoring rule exists the whole vector goes to the burn UID
+(`inference.scoring.burn_everything`). There is no mechanism-1 consensus to
+keep yet, because the only vector is all-burn. What must be true is that the
+second mechanism cannot reach the first.
+
+### M1 — mechanism 0 never imports mechanism 1, and no digest covers it
+
+1. **No import.** Nothing under `fugal_subnet/` or `neurons/` imports
+   `fugal_subnet.inference`, except `neurons/validator.py` inside
+   `_inference_step`, when the step runs: importing the validator does not
+   load the package, and a package that failed to import could not stop a
+   validator starting. The package imports its own modules, `config` (its
+   switch) and `epoch_logger` (where the log goes), nothing else of the
+   repository.
+2. **No digest.** No mechanism-1 name is in a consensus digest. Its variable
+   (`FUGAL_INFERENCE_MECH1`) is classified in `OPERATIONAL_ENV_VARS_MECH1`, a
+   list neither `consensus_v4` nor `consensus_v5` hashes; its constants are
+   classified `NOT_V4` name by name, so a constant added to the package fails
+   `consensus_v4.problems()` until it is classified, and none is registered.
+   A release that adds mechanism-1 code publishes the digests it published
+   before.
+
+Checks: `check_safety_invariants.check_mechanism_1_isolated` (the imports on
+both sides, the registries and the lists), `tests/test_inference_mech1.py`
+(`test_the_shape_check_catches`: the check fails on a planted import, on
+either side; `test_importing_the_validator_does_not_import_mechanism_1`;
+`test_the_switch_is_in_no_digest_mechanism_0_publishes`), and
+`tests/test_consensus_v4_frozen.py` (the v4 section's bytes).
+
+### M2 — a mechanism-1 failure never changes or delays mechanism 0's weights
+
+1. **After the router, never inside it.** The step runs only when the
+   router's epoch has ended. On the two paths where it completes (scored, and
+   no valid proof) the step follows `save_state` and the router's weights,
+   and nothing of the router's follows it. When the router's epoch fails, the
+   step runs after the epoch's `try`, in the wait before the retry, and that
+   wait is shortened by what the step took; once per epoch on that path, so
+   an epoch that fails on every retry is not slowed by a mechanism-1
+   submission each time.
+2. **Why it runs after a failed epoch at all.** Mechanism 1's weights depend
+   on nothing the router computes. Skipping the step whenever the router's
+   epoch raised would let one fault stop both mechanisms, and a validator
+   whose mechanism-1 weights go stale stops counting in that mechanism. A
+   retry that succeeds reaches the step again and finds the weights on chain.
+3. **It cannot raise.** `inference.epoch_step` returns an outcome for every
+   failure (a chain read, the burn UID, the scorer, the submission, its own
+   log), and `_inference_step` catches whatever is left, a package that does
+   not import included.
+4. **It touches nothing of mechanism 0's.** It reads mechanism 1's own
+   `LastUpdate` (storage index `netuid + 4096`), submits through the weight
+   extrinsics with `mechid=1`, and never calls `subtensor.set_weights` or
+   `blocks_since_last_update`, which are mechanism 0's. The chain keeps
+   `LastUpdate` and the weights rate limit per mechanism, so a mechanism-1
+   submission does not rate-limit the router's.
+5. **One attempt, by the router's deadline.** One submission per call, none
+   after the block the router's own retries stop at (`_weights_deadline`),
+   so a mechanism-1 submission is not started in the next epoch.
+
+Known limit: the step is bounded the way the router's own chain calls are
+(the SDK's), not by a timer of its own. A submission that takes longer than
+the wait it runs in delays the next pass of the loop by the excess.
+`FUGAL_INFERENCE_MECH1=0` switches the step off without a downgrade.
+
+Checks: `check_safety_invariants.check_mechanism_1_isolated` (the three call
+sites and what surrounds them; no `set_weights` in the package) and
+`tests/test_inference_mech1.py` (`test_the_hook_never_raises`,
+`test_the_hook_survives_a_package_that_does_not_import`,
+`test_a_failed_chain_read_never_raises_and_never_submits`,
+`test_a_report_that_cannot_be_written_or_logged_is_not_raised`,
+`test_mechanism_0_is_never_read_or_written`,
+`test_it_reads_mechanism_1s_last_update_not_the_routers`,
+`test_nothing_is_submitted_after_the_epochs_deadline`,
+`test_a_failed_router_epoch_steps_mechanism_1_once_per_epoch`,
+`test_the_step_inside_the_epochs_try_is_caught`).
+
+### M3 — a mechanism-1 failure pays no miner
+
+The step submits one of two vectors: the scorer's, or all-burn. A scorer
+that raises, or returns anything that is not a set of emission fractions (a
+negative, NaN or infinite weight, something that is not a UID), burns the
+epoch whole. A failure anywhere else (a chain read, an unreadable burn UID)
+submits nothing; no partial or guessed vector exists. What a scorer leaves
+unearned goes to the burn UID, never to the miners that did earn.
+
+After a failed submission the last revealed mechanism-1 vector stays in force
+on chain. With `burn_everything` that vector is all-burn too. A scoring rule
+that pays miners must say what a stale vector means before it ships.
+
+Checks: `tests/test_inference_mech1.py` (`test_no_failure_pays_a_miner`,
+`test_a_scorer_that_fails_or_misbehaves_burns_everything`,
+`test_an_unresolvable_burn_uid_submits_nothing_and_does_not_raise`,
+`test_what_is_not_earned_goes_to_the_burn_uid`,
+`test_a_weight_that_is_not_a_share_of_emission_is_refused`).
+
+### M4 — with one mechanism the step does nothing; with two, once an epoch
+
+While the subnet's mechanism count is 1 the step makes one chain read (the
+count) and stops: no other read, no burn UID resolved, no submission, no log
+line. The same release runs before and after the count is raised. With two
+or more, an epoch's mechanism-1 weights are submitted once however often the
+epoch is retried or the process restarted: the record is the chain's own
+`LastUpdate` for mechanism 1 at or after the epoch's boundary block, so there
+is no local state to lose.
+
+Checks: `tests/test_inference_mech1.py`
+(`test_one_mechanism_sends_nothing_and_resolves_nothing`,
+`test_a_retried_epoch_submits_once`, `test_the_next_epoch_submits_again`,
+`test_the_storage_index_is_the_sdks`), and
+`tests/test_v4_flip.py::test_mechanism_1_does_nothing_on_a_one_mechanism_subnet`
+(the shipped loops on a one-mechanism chain read the count every epoch and
+send and log nothing). On a real local chain:
+`python scripts/dress_rehearsal.py --scenario inference_mech1` (Docker, not
+part of "all"; `scripts/dress_rehearsal_inference.py`).

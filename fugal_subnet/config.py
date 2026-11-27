@@ -1521,6 +1521,18 @@ FALLBACK_ENDPOINTS = [
 # outer loop so a transient websocket drop costs seconds, not the epoch.
 WEIGHTS_SET_RETRIES = int(os.getenv("FUGAL_WEIGHTS_SET_RETRIES", "3"))
 
+# --- Mechanism 1, inference (operational) ---
+# When the subnet runs two or more mechanisms, the validator also sets its
+# mechanism-1 weights each epoch (fugal_subnet/inference; everything to the
+# burn UID until inference scoring exists). It does nothing while the subnet
+# runs one mechanism. "0" switches the step off without a downgrade, should it
+# ever get in the router's way; a validator that leaves mechanism 1 unset
+# stops burning its share of that mechanism's miner emission, so off is for
+# emergencies. Operational: nothing mechanism 0 scores, reveals or digests
+# reads it (docs/INVARIANTS.md, "Mechanism 1").
+INFERENCE_MECH1_ENABLED = os.getenv("FUGAL_INFERENCE_MECH1", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+
 # --- Chain identity ---
 # Genesis block hash of Bittensor mainnet (finney). Not configurable: it is the
 # one fact about the chain a --network URL cannot disguise, and it is what
@@ -1745,6 +1757,18 @@ OPERATIONAL_ENV_VARS_V5 = (
     "FUGAL_POOL_CACHE_V5",
     "FUGAL_ARENA_CACHE_DIR",
     "FUGAL_EMBEDDINGS_V5_FILE",
+)
+
+# Mechanism 1's environment variables, in a list of their own for the same
+# reason and one more: OPERATIONAL_ENV_VARS is hashed by the v4 section and
+# OPERATIONAL_ENV_VARS_V5 by the v5 section, and mechanism 1 is in neither.
+# No digest a mechanism-0 epoch publishes covers this list, so adding a
+# mechanism-1 name never moves one (tests/test_inference_mech1.py holds that).
+# Classified like the lists above: check_safety_invariants' env classification
+# reads all five.
+OPERATIONAL_ENV_VARS_MECH1 = (
+    # Whether the validator sets mechanism-1 weights at all (above).
+    "FUGAL_INFERENCE_MECH1",
 )
 
 

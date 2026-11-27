@@ -1936,13 +1936,18 @@ def check_every_env_constant_classified(errors: list[str]) -> None:
 
 MECH1_PACKAGE = "fugal_subnet.inference"
 # What the mechanism-1 package may import of the rest of the repository: its
-# own modules, its switch, and where the epoch log is written.
+# own modules, its switch, and where the epoch log is written; and, for the
+# ledger scorer, the pinned chain reads and the one source of an epoch id
+# (neither is a score, a proof or a reveal of the router's).
 MECH1_MAY_IMPORT = frozenset({
     "fugal_subnet.inference.mech1", "fugal_subnet.inference.scoring",
     "fugal_subnet.config", "fugal_subnet.epoch_logger",
     # inference/approved.py parses relay entries with the router's parse_approved
     # (one entry format, one parser); it reads the module and changes nothing in it.
     "fugal_subnet.tee.verify",
+    "fugal_subnet.inference.artifact", "fugal_subnet.inference.pool",
+    "fugal_subnet.inference.ledger_scorer", "fugal_subnet.inference",
+    "fugal_subnet.chain_reads", "fugal_subnet.benchmarks", "fugal_subnet.benchmarks.slicer",
 })
 # The lists a mechanism-1 environment variable is classified in, and the only
 # ones: no digest of mechanism 0's covers either.

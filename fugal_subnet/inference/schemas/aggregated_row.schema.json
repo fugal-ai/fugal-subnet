@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fugal-gateway/aggregated_row.schema.json",
+  "title": "One line of aggregated.jsonl: dollars one miner earned on one product in one epoch",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "epoch_id",
+    "epoch_index",
+    "miner_hotkey",
+    "product",
+    "provider",
+    "earnings_ndollars",
+    "successful_requests",
+    "failed_requests",
+    "input_tokens",
+    "output_tokens"
+  ],
+  "properties": {
+    "schema": {
+      "const": "fugal.inference.aggregated/1"
+    },
+    "epoch_id": {
+      "type": "string"
+    },
+    "epoch_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "miner_hotkey": {
+      "type": "string",
+      "pattern": "^[1-9A-HJ-NP-Za-km-z]{47,48}$"
+    },
+    "product": {
+      "type": "string"
+    },
+    "provider": {
+      "type": "string"
+    },
+    "earnings_ndollars": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "successful_requests": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failed_requests": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "input_tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "output_tokens": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

@@ -96,6 +96,8 @@ include = ["fugal_subnet*", "neurons*"]
 "fugal_subnet" = ["routing_data/*.json", "vendor/SOURCE.json", "vendor/conformance.json", "vendor/LICENSE", "vendor/NOTICE",
                   "signed_lists/*", "consensus_v4_pre.json"]
 "fugal_subnet.tee" = ["roots/*.der"]
+# The three ledger schemas the mechanism-1 scorer validates against.
+"fugal_subnet.inference" = ["schemas/*.json"]
 # The pinned pool manifests are read at startup (load_all for v1,
 # load_pool(2) for v2). Left out of the wheel the v1 one does not fail — it
 # goes quiet, and the validator loads an unverified pool while logging

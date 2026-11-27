@@ -51,6 +51,37 @@ All notable changes to this project will be documented here. Releases follow [Se
 - Validators: nothing to set. Miners: nothing changes; mechanism 1 pays
   nobody.
 
+### Added — mechanism 1: the ledger scorer (built, off)
+- `fugal_subnet/inference/artifact.py`, `pool.py`, `ledger_scorer.py`: a
+  second scorer for mechanism 1, which turns the gateway's signed per-epoch
+  ledger of dollars served into weights, in integers:
+  `w_i = 65535 * earnings_i // max(pool, total)`, at least 1 for every UID
+  that earned, the rest to the burn UID, exactly 65535 in all. **Off**: the
+  default scorer is still everything-to-burn (`FUGAL_INFERENCE_SCORER=burn`),
+  no release pins a ledger signing key, and without one the ledger scorer
+  burns everything too. Nothing changes for a validator or a miner.
+- A ledger is believed only if its manifest's ed25519 signature verifies
+  under a pinned key, both file hashes and sizes match, every row and the
+  summary pass the published schema and the validator's own stricter checks
+  (integers that are not floats or bools, no duplicate or out-of-order row,
+  no unknown field, the right netuid, mechanism and epoch, totals that add
+  up), and the pool the summary states is the pool the validator computes
+  from the chain at the summary's pinned block (alpha valued at the larger
+  of the pool's spot price and the chain's moving price, so one trade in
+  that block cannot shrink the pool). Anything else is all-burn.
+  A ledger not published 30 blocks before the weights deadline is all-burn
+  too; before that nothing is submitted and the step asks again.
+- A hotkey is paid only for a UID it held at the ledger's pinned block and
+  still holds. The integer vector is submitted as integers
+  (`mech1.submit_u16`), not through the SDK's float conversion.
+- New, all operational and in no consensus digest:
+  `FUGAL_INFERENCE_SCORER` (`burn` | `ledger`), `FUGAL_INFERENCE_LEDGER_URL`
+  (the https store), `FUGAL_INFERENCE_LEDGER_KEYS` (rehearsal signing keys,
+  ignored on finney). **The v4 and v5 digests are unchanged by this entry.**
+- `docs/INVARIANTS.md`, "Mechanism 1: the ledger scorer" (L1-L8), each with
+  checks in `tests/test_inference_scorer*.py`; a mechanism-1 attack suite,
+  `python -m fugal_subnet.inference.attacks` (39 cases, 0 broken).
+
 ### Added — a signed protocol schedule (built, off) and a release tool
 - `fugal_subnet/protocol_schedule.py`: a switch whose code ships in a
   release can take its block from a document the release key signs. The

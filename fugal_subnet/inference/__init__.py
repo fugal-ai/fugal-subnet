@@ -12,6 +12,11 @@ so the mechanism's miner emission burns instead of being paid by a rule
 nobody chose. A real scoring function replaces that one callable; the
 submission, the idempotency and the isolation from mechanism 0 (`mech1`) stay.
 
+The second scorer is built and off (`config.INFERENCE_SCORER`): the gateway's
+signed per-epoch ledger of dollars served, verified (`artifact`), held to the
+chain's own pool (`pool`) and turned into an integer vector
+(`ledger_scorer`). `attacks` is its attack suite.
+
 Nothing here is read by mechanism 0: no score, no weight, no reveal, no
 consensus constant. It runs when the router's epoch has ended and cannot fail
 it (docs/INVARIANTS.md, "Mechanism 1").

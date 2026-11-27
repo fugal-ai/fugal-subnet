@@ -341,7 +341,9 @@ def test_the_switch_is_in_no_digest_mechanism_0_publishes():
     pins the v4 section's bytes)."""
     from fugal_subnet import config, consensus_v4, consensus_v5
 
-    assert config.OPERATIONAL_ENV_VARS_MECH1 == ("FUGAL_INFERENCE_MECH1",)
+    assert config.OPERATIONAL_ENV_VARS_MECH1 == (
+        "FUGAL_INFERENCE_MECH1", "FUGAL_INFERENCE_SCORER", "FUGAL_INFERENCE_LEDGER_URL",
+        "FUGAL_INFERENCE_LEDGER_KEYS")
     assert config.CONSENSUS_ENV_INPUTS_MECH1 == ("FUGAL_INFERENCE_TEE_MEASUREMENTS",)
     mech1 = set(config.OPERATIONAL_ENV_VARS_MECH1) | set(config.CONSENSUS_ENV_INPUTS_MECH1)
     for label in ("CONSENSUS_ENV_VARS", "CONSENSUS_ENV_INPUTS", "OPERATIONAL_ENV_VARS",

@@ -1533,6 +1533,31 @@ WEIGHTS_SET_RETRIES = int(os.getenv("FUGAL_WEIGHTS_SET_RETRIES", "3"))
 INFERENCE_MECH1_ENABLED = os.getenv("FUGAL_INFERENCE_MECH1", "1").strip().lower() not in (
     "0", "false", "no", "off")
 
+# --- Mechanism 1: the ledger scorer (operational; off) ---
+# Which scorer decides mechanism 1's weights. "burn" (the default): everything
+# to the burn UID. "ledger": the gateway's signed per-epoch ledger of dollars
+# served (fugal_subnet/inference/ledger_scorer.py; docs/INVARIANTS.md,
+# "Mechanism 1: the ledger scorer"). Any other value is "burn". The ledger
+# scorer pays only on a ledger signed by a key pinned below and matching the
+# chain; without a store URL and a pinned key it burns everything too, so this
+# switch alone cannot make a validator pay anyone.
+INFERENCE_SCORER = os.getenv("FUGAL_INFERENCE_SCORER", "burn").strip().lower()
+# Where the ledger is published: an https base URL. The epoch's files are read
+# from <url>/inference/v1/<epoch id>/. The store is not trusted (a ledger is
+# believed for its signature, never for where it came from), so the URL is
+# operational: a store that withholds or alters a ledger only makes the epoch
+# burn.
+INFERENCE_LEDGER_URL = os.getenv("FUGAL_INFERENCE_LEDGER_URL", "").strip()
+# The ed25519 public keys a ledger's manifest may be signed with, by key id:
+# {"<key_id>": "<64 hex characters>"}. A trust root, compiled into the
+# release. EMPTY: no release has pinned a production key, so on finney the
+# ledger scorer cannot be switched on by configuration alone.
+INFERENCE_LEDGER_KEYS: dict[str, str] = {}
+# Off finney only (a local chain's rehearsal signs its own ledger):
+# "key_id=<64 hex>[,key_id=<64 hex>]". On finney, and when the chain's genesis
+# hash cannot be read, it is ignored (inference/artifact.pinned_keys).
+INFERENCE_LEDGER_KEYS_ENV = os.getenv("FUGAL_INFERENCE_LEDGER_KEYS", "").strip()
+
 # --- Chain identity ---
 # Genesis block hash of Bittensor mainnet (finney). Not configurable: it is the
 # one fact about the chain a --network URL cannot disguise, and it is what
@@ -1781,6 +1806,11 @@ CONSENSUS_ENV_INPUTS_MECH1 = (
 OPERATIONAL_ENV_VARS_MECH1 = (
     # Whether the validator sets mechanism-1 weights at all (above).
     "FUGAL_INFERENCE_MECH1",
+    # The ledger scorer: which scorer runs, where the ledger is read from, and
+    # (off finney only) a rehearsal's signing keys.
+    "FUGAL_INFERENCE_SCORER",
+    "FUGAL_INFERENCE_LEDGER_URL",
+    "FUGAL_INFERENCE_LEDGER_KEYS",
 )
 
 

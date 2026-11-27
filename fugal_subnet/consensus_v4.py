@@ -634,11 +634,40 @@ for _module, _names in _SCHEDULE_NAMES.items():
 _MECH1_ONLY = ("mechanism 1 (inference) only: read after the router's epoch has ended, to set "
                "mechanism-1 weights; no mechanism-0 score, proof, reveal or digest reads it")
 _MECH1_NAMES: dict[str, tuple[str, ...]] = {
-    "fugal_subnet.config": ("INFERENCE_MECH1_ENABLED", "OPERATIONAL_ENV_VARS_MECH1"),
+    "fugal_subnet.config": (
+        "INFERENCE_MECH1_ENABLED", "OPERATIONAL_ENV_VARS_MECH1",
+        # the ledger scorer: which scorer, the store, the pinned signing keys
+        "INFERENCE_SCORER", "INFERENCE_LEDGER_URL", "INFERENCE_LEDGER_KEYS",
+        "INFERENCE_LEDGER_KEYS_ENV"),
     "fugal_subnet.inference.mech1": (
         "INFERENCE_MECHID", "STORAGE_INDEX_STRIDE", "BLOCK_TIME_S",
         "SET", "ALREADY_SET", "SINGLE_MECHANISM", "DISABLED", "RATE_LIMITED", "PAST_DEADLINE",
-        "NOT_REGISTERED", "FAILED"),
+        "NOT_REGISTERED", "FAILED",
+        # the ledger scorer's "not yet" outcomes and the integer submission
+        "PENDING", "DEFERRED", "U16_WEIGHT_TOTAL", "COMMIT_REVEAL_VERSION"),
+    # The ledger scorer (docs/INVARIANTS.md, "Mechanism 1: the ledger scorer"):
+    # the artifact's file names, schema ids, size caps and field sets; the
+    # pool's units and the runtime constants it mirrors; the vector's total,
+    # the ledger's lag and the cutoff. They decide mechanism 1's weights and
+    # nothing of mechanism 0's.
+    "fugal_subnet.inference.artifact": (
+        "AGGREGATED", "SUMMARY", "MANIFEST", "SIGNATURE", "FINALIZED", "ARTIFACT_PATH",
+        "SCHEMA_ROW", "SCHEMA_SUMMARY", "SCHEMA_MANIFEST", "SCHEMA_DIR",
+        "MAX_AGGREGATED_BYTES", "MAX_SUMMARY_BYTES", "MAX_MANIFEST_BYTES",
+        "MAX_SIGNATURE_BYTES", "MAX_FINALIZED_BYTES", "MAX_ROWS", "MAX_ROW_BYTES", "MAX_AMOUNT",
+        "MAX_CARRIED_EPOCHS", "FETCH_TIMEOUT_S", "FETCH_BUDGET_S", "SS58_PREFIX",
+        "SS58_ALPHABET", "ROW_AMOUNTS", "ROW_FIELDS", "SUMMARY_AMOUNTS", "SUMMARY_FIELDS",
+        "MANIFEST_FIELDS", "MANIFEST_FILE_FIELDS", "_HEX64", "_BLOCK_HASH", "_EPOCH_ID_PATH",
+        "_TRAILING_DIGITS", "_SCHEMA_KEYWORDS", "_SCHEMA_TYPES"),
+    "fugal_subnet.inference.pool": (
+        "PPB", "U16_MAX", "NDOLLAR_DIVISOR", "EMISSION_WEIGHT_ONE", "EMISSION_WEIGHT_SLOTS",
+        "MINER_SLOT", "TAO_USD_MAX_AGE_BLOCKS", "TAO_USD_MAX_STEP_PPB",
+        "TAO_USD_UNITS_PER_MICRO", "INPUT_FIELDS",
+        # the alpha price rule: its name, its `sources` keys, the moving price's fixed point
+        "PRICE_RULE", "SOURCE_SPOT", "SOURCE_MOVING", "SOURCE_RULE",
+        "MOVING_PRICE_FRACTION_BITS"),
+    "fugal_subnet.inference.ledger_scorer": (
+        "WEIGHT_TOTAL", "LEDGER_EPOCH_LAG", "CUTOFF_BLOCKS", "WEIGHTS", "PENDING", "DEFERRED"),
 }
 for _module, _names in _MECH1_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _MECH1_ONLY))
@@ -756,7 +785,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # OPERATIONAL_ENV_VARS_MECH1: operational, in no digest)
     # and CONSENSUS_ENV_INPUTS_MECH1 (the inference relay's approved-list
     # variable: mechanism 1 only, in no digest)
-    "fugal_subnet.config": ("5275bb92e918a86c", "2b9b61905b4c5c4f"),
+    # and the ledger scorer's four names (INFERENCE_SCORER, INFERENCE_LEDGER_URL,
+    # INFERENCE_LEDGER_KEYS, INFERENCE_LEDGER_KEYS_ENV: mechanism 1 only, in no digest)
+    "fugal_subnet.config": ("b91f9754d35c2ae7", "2b9b61905b4c5c4f"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),
@@ -765,9 +796,17 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.head_archive": ("1ee99a516c64ffb9", "4f53cda18c2baa0c"),
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
     "fugal_subnet.head_publisher": ("9a42d3792535d56c", "4f53cda18c2baa0c"),
+    # Mechanism 1's ledger scorer: the artifact's names, caps and field sets,
+    # the vector's total, the ledger's lag and the cutoff, the pool's units and
+    # the runtime constants it mirrors; mechanism 1 only (NOT_V4).
+    "fugal_subnet.inference.artifact": ("4d2971e02aa60354", "4f53cda18c2baa0c"),
+    "fugal_subnet.inference.ledger_scorer": ("b436e294be97a446", "4f53cda18c2baa0c"),
     # Mechanism 1 (inference): its mechid, the storage stride, the block time
     # and the step's outcome names; mechanism 1 only (NOT_V4).
-    "fugal_subnet.inference.mech1": ("dda2f7d65dc77fd6", "4f53cda18c2baa0c"),
+    # and PENDING, DEFERRED, U16_WEIGHT_TOTAL, COMMIT_REVEAL_VERSION (the ledger
+    # scorer's "not yet" outcomes and the integer submission)
+    "fugal_subnet.inference.mech1": ("5febb38fda99a0ec", "4f53cda18c2baa0c"),
+    "fugal_subnet.inference.pool": ("4b7642089b77372a", "4f53cda18c2baa0c"),
     "fugal_subnet.join_step": ("2c5665a618be04e3", "4f53cda18c2baa0c"),
     "fugal_subnet.labels_v4": ("732ff1197514ee96", "4f53cda18c2baa0c"),
     "fugal_subnet.logging_setup": ("5589929081090786", "4f53cda18c2baa0c"),

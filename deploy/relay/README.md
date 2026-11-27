@@ -67,10 +67,15 @@ The same as the router miner's, for the same reasons (`deploy/dstack/README.md`)
 ## Deploy, provision, register
 
 ```bash
-dstack-cloud new fugal-relay && cd fugal-relay     # copy docker-compose.yaml in, set the fields above
+dstack-cloud new fugal-relay && cd fugal-relay     # keep the name: it is in the compose hash
+# copy in the release's docker-compose.yaml and prelaunch.sh (both are hashed), set the
+# fields above and gcp_config.project / bucket / tags in app.json, and:
+rm .env                                            # `new` writes one; the relay has none
 dstack-cloud prepare                               # writes shared/app-compose.json
-dstack-cloud deploy
-dstack-cloud status                                # public IP
+sha256sum shared/app-compose.json                  # MUST equal the approved entry's compose hash
+dstack-cloud deploy                                # prints the external IP (~75 s)
+gcloud compute firewall-rules create <name>-8444 --allow tcp:8444 \
+    --source-ranges <your ip>/32 --target-tags <tag from app.json>    # 8443: the gateway's addresses
 
 # What is it? Pushes nothing.
 python scripts/inference_provision.py --inspect --provision-address http://<ip>:8444

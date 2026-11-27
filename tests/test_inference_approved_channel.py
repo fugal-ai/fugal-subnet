@@ -278,6 +278,10 @@ def test_both_networks_round_trip_through_the_relay_message():
     for network, entry in RELAY_ENTRIES.items():
         assert fetch.select_relay("inference-image-vX", network, message, note) == entry
     assert "approved-entry" not in message and "FUGAL_INFERENCE_TEE_MEASUREMENTS" in note
+    # The relay list is the gateway's, read from its file without a restart; the
+    # note must not send validators to set it (they read no relay list).
+    assert "FUGAL_GATEWAY_RELAY_APPROVED" in note and "no restart" in note
+    assert "Validators:" not in note
 
 
 def test_a_relay_tag_is_refused_as_a_miner_tag():

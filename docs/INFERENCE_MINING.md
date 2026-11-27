@@ -50,9 +50,15 @@ Validators turn that record into mechanism-1 weights.
 
 ## Requirements
 
-- **A hotkey registered on subnet 70.**
+- **A hotkey registered on subnet 70**, for example
+  `btcli subnet register --netuid 70 --wallet.name <coldkey name> --wallet.hotkey <hotkey name>`.
+  The registry refuses a hotkey that has no UID on the subnet.
 - **An invitation.** Entry is by invitation at first: the hotkey must be on an
-  allowlist. Ask the operator.
+  allowlist. Ask the operator, and give them the hotkey's SS58 address.
+- **The gateway's registry address and the catalog's model ids.** The operator
+  gives you both. An offer names a model by the catalog's id (for example
+  `openai/<model>`), not by the provider's own id; there is no endpoint that
+  lists the catalog yet.
 - **At least one permitted provider key.** For version 1 that means a key from
   a model maker called directly, or from one of the attested hosts on the fixed
   list inside the relay image. Resellers and aggregators are not allowed.
@@ -64,6 +70,10 @@ Validators turn that record into mechanism-1 weights.
   the registry records it against your hotkey.
 - Python 3.11-3.12 and the repo set up as in the Miner Guide, to run the
   scripts (`scripts/inference_provision.py` and `scripts/inference_miner.py`).
+  Run them from the repository root. Both read wallets from
+  `~/.bittensor/wallets` unless you pass `--wallet-path`.
+- **The dstack toolchain** (`dstack-cloud`) and `gcloud`, set up as for a router
+  miner ([deploy/dstack/README.md](../deploy/dstack/README.md), "Toolchain").
 
 ## Setup order
 
@@ -77,8 +87,32 @@ file is `deploy/relay/docker-compose.yaml`. **Do not deploy it as it stands:**
 its image digest is a placeholder until an image is built and published. Use
 the image digest given in the announcement, and always pin the image by digest.
 
+The steps, in order (the commands are in the relay README):
+
+1. `dstack-cloud new fugal-relay`. Keep that project name: it is inside the
+   compose hash.
+2. Replace the generated files with the release's: `docker-compose.yaml` with the
+   image pinned by the announced digest, and `prelaunch.sh` exactly as the
+   frozen compose has it. Both are part of the hash.
+3. In `app.json`, set the application settings in the relay README (the
+   defaults that `new` writes are different: `key_provider` `kms`,
+   `gateway_enabled`, `public_logs`, `public_sysinfo` and `public_tcbinfo` all
+   true), and set `gcp_config.project`, `bucket` and `tags`.
+4. **Delete the `.env` file that `new` creates.** The relay's identity has no
+   `.env`, and `deploy` refuses one when `key_provider` is not `kms`.
+5. `dstack-cloud prepare`, then `sha256sum shared/app-compose.json`. **The
+   result must equal the compose hash of the approved entry** (the part after
+   the colon). If it does not, something above differs: do not deploy, because
+   the gateway will refuse the relay.
+6. `dstack-cloud deploy`, and note the external IP it prints. In the test on
+   2026-11-27 the deploy took about 75 seconds and the relay answered about 50
+   seconds later.
+
 The relay listens on two ports: 8443 (TLS, the gateway calls it) and 8444
-(provisioning, for you only: firewall it to your own address).
+(provisioning, for you only). Open 8443 to the gateway's addresses (the
+operator gives them) and 8444 to your own address only, with firewall rules on
+the VM's network tag, for example
+`gcloud compute firewall-rules create <name> --allow tcp:8444 --source-ranges <your ip>/32 --target-tags <the tag in app.json>`.
 
 The relay image is approved on a list of its own, never on the router miner's.
 Approved relay entries are published as signed `inference-image-v<date>` tags;
@@ -117,8 +151,11 @@ python scripts/inference_provision.py --inspect --provision-address http://<ip>:
 
 It prints the base measurement, the compose hash and the instance id the relay
 attests to. The first two must be the approved entry
-(`<base_measurement>:<compose_hash>`); the instance id must be the one you
-created.
+(`<base_measurement>:<compose_hash>`). Note the instance id: Step 3 takes it,
+and refuses a relay that attests to another one (a TD somebody else booted).
+Port 8444 answers about a minute after `deploy` finishes; until then the script
+fails to connect. `curl -sk https://<ip>:8443/healthz` answers `503` until your
+keys are pushed, then `200`.
 
 ### Step 3: Accept the terms and push your keys
 
@@ -164,6 +201,12 @@ to 8 slots. The public result is written to `relay-worker.json`; it holds no
 secret. A relay keeps keys in memory only, so a restarted relay needs a new
 push and a new registration.
 
+**One push per boot.** The provisioning port closes after the push. To change a
+key (a wrong one, a leaked one, one more provider), restart the relay
+(`dstack-cloud stop` then `start`, or deploy a new VM), which makes a new TLS key
+and a new attestation, then run Step 2, Step 3 and `register` again. The key is
+checked against the provider only after you register (Step 5), not by the push.
+
 *The values for `--approved`: to be confirmed, with the image.*
 
 ### Step 4: Register and declare offers
@@ -193,7 +236,11 @@ wallet; it never leaves your machine):
 2. **Declare offers.** An offer is one model from one provider, with a
    **discount** in basis points off the catalog list price (100 basis points is
    1%). The discount can be 0 to 9990. A higher discount makes you cheaper, and
-   so more likely to be chosen, but you earn less per token.
+   so more likely to be chosen, but you earn less per token. `--provider` is a
+   provider name in the relay's `upstreams.json` (`openai`, `anthropic`,
+   `google`, ...) for which you pushed a key; `--model` is the catalog's id for
+   the model. An id the catalog does not list is accepted but never eligible
+   (`product_not_in_catalog`).
 
 To take an offer back:
 
@@ -203,8 +250,13 @@ python scripts/inference_miner.py withdraw --registry https://<gateway> \
     --wallet <coldkey name> --hotkey <hotkey name>
 ```
 
-*The registry's address, and whether a changed discount is a new offer or a
-withdrawal first: to be confirmed.*
+To change a discount, run `offer` again with the new value; no withdrawal is
+needed. A larger discount (a lower price) applies at once. A smaller discount
+(a higher price) waits a day (the gateway's setting; one day by default), and
+the old, lower price stays in force until then. Withdrawing and offering again
+does not skip that wait.
+
+*The registry's address: to be confirmed.*
 
 ### Step 5: Check status
 
@@ -228,6 +280,18 @@ or not, active or not, and counts of workers and offers.
 You want to see that the worker is registered, that its attestation was
 accepted, and that it is eligible. If it is not eligible, see
 [What Makes a Worker Ineligible](#what-makes-a-worker-ineligible).
+
+What to expect, in order. The attestation is checked within seconds of
+`register` (`attestation ok`). The worker is then `pending (health_probation)`
+until it has passed three health checks and three capability checks in a row.
+A capability check is a one-token request to the provider for one of your
+offered models, through your relay, on **your** provider credit; while a worker
+is proving itself it runs every ten minutes by default, so a new worker serves
+about 20 to 30 minutes after it registers. Without an offer there is no
+capability check, so offer before you wait. The summary prints each provider's
+check: `provider openai ok` is what you want; `provider_key_rejected` means the
+provider refused your key (see "One push per boot" in Step 3). Until the worker
+is active, every offer reads `eligible False (no_active_worker)`.
 
 ## How Payment Works
 
@@ -327,7 +391,7 @@ be confirmed.*
 - Never put a key in a file in this repo, in a chat, in a ticket or in a log.
   The scripts do not print keys, and you should not either.
 - If you think a key has leaked, revoke it at the provider first, then push a
-  new one.
+  new one to a restarted relay (a relay takes one push per boot; see Step 3).
 - Remove keys you no longer want to serve by revoking them at the provider and
   withdrawing the matching offers.
 

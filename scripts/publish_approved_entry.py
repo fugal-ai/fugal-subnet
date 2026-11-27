@@ -248,11 +248,14 @@ def relay_release_note(tag: str, entries: dict[str, str], files: dict[str, str],
             f"| published | {date.today().isoformat()} |", "",
             "These are inference relay entries, not router miner entries. They are the "
             "`approved-inference-entry` lines of the signed tag message; this table mirrors "
-            "them. Validators: `python scripts/fetch_approved_entries.py --list inference "
-            "--tag <tag> --network <finney|test>` verifies the signature and prints your "
-            f"network's line. Add it to `{RELAY_ENV}` (never to `FUGAL_TEE_MEASUREMENTS`) "
-            "alongside the current entry, restart, and retire the old one no sooner than 48 "
-            "hours later, per docs/APPROVED_ENTRY_ROTATION.md."]
+            "them. The gateway operator, not validators, uses them: `python "
+            "scripts/fetch_approved_entries.py --list inference --tag <tag> --network "
+            f"<finney|test>` verifies the signature and prints your network's line as `{RELAY_ENV}`. "
+            "Put its `<base>:<compose_hash>` part on its own line in the gateway's "
+            "`FUGAL_GATEWAY_RELAY_APPROVED` file (never in `FUGAL_TEE_MEASUREMENTS`), alongside "
+            "the current entry; the gateway re-reads the file, so no restart is needed. Retire "
+            "the old one no sooner than 48 hours later, per docs/APPROVED_ENTRY_ROTATION.md. "
+            "Validators need nothing for the relay list."]
     return "\n".join(out) + "\n"
 
 

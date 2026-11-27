@@ -635,6 +635,29 @@ def test_status_summaries_read_either_shape():
     assert miner.status_summary(None) == [] and miner.status_summary({"x": 1}) == []
 
 
+def test_the_detailed_summary_says_when_the_provider_refused_the_key():
+    # The shape the registry answered on testnet (2026-11-27) for a relay whose
+    # provider key was refused: the worker passes health checks, so its own
+    # reason and hint read as healthy; only the provider check says otherwise.
+    body = {"view": "detailed", "terms": {"accepted_version": "1", "current_version": "1",
+                                          "current": True},
+            "workers": [{"worker_id": "wk_1", "state": "pending", "reason": "health_probation",
+                         "attestation": {"state": "ok", "reason": ""},
+                         "health": {"state": "probation", "reason": ""},
+                         "providers": [{"provider": "openai", "slots": ["abc"],
+                                        "state": "provider_key_rejected"},
+                                       {"provider": "anthropic", "state": "ok"}]}],
+            "offers": [{"provider": "openai", "model": "openai/m", "eligible": False,
+                        "reason": "no_active_worker"}]}
+    lines = miner.status_summary(body)
+    assert "  attestation      ok" in lines
+    assert "  health           probation" in lines
+    refused = [line for line in lines if "provider         openai" in line]
+    assert refused and "refused your key" in refused[0]
+    assert "  provider         anthropic ok" in lines
+    assert "offer              openai openai/m eligible False (no_active_worker)" in lines
+
+
 # --- the terms are accepted before keys are pushed ------------------------------
 
 

@@ -248,11 +248,13 @@ def test_the_compose_starts_the_relay_with_flags_the_relay_has():
 
 def test_the_placeholder_digest_is_said_to_be_one():
     """Until a release puts a real digest in, the compose and the README both
-    say plainly that there is no image and that nothing ran on real TDX."""
+    say plainly that there is no released image, and the README says that the
+    only run on real TDX was a test build, not a release."""
     readme = (DEPLOY / "README.md").read_text(encoding="utf-8")
     if "@sha256:" + "0" * 64 in COMPOSE:
         assert "NOT RELEASED" in COMPOSE and "placeholder" in COMPOSE
-        assert "NEVER RUN ON REAL TDX" in readme
+        assert "NOT RELEASED" in readme and "TEST BUILD" in readme
+        assert "No release" in readme and "has been built or published" in readme
     assert "Not yet confirmed on hardware" in readme
 
 

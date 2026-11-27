@@ -23,6 +23,16 @@ Requires `git` and network access; no API spend. The release note (a
 mirror, cross-checked) is read with the GitHub CLI when it is installed and
 from GitHub's public API otherwise; if neither answers, the signed message
 alone decides, with a warning.
+
+`--list inference` reads the inference relay's list instead, with the same
+signature check against the same signers and the same networks: only an
+`inference-image-v*` tag, only its `approved-inference-entry <network>:`
+lines, and a tag that also signs a router miner line is refused. It prints
+the FUGAL_INFERENCE_TEE_MEASUREMENTS line. Without --list nothing changes.
+
+    python scripts/fetch_approved_entries.py --list inference \\
+        --tag inference-image-v<date> --network finney
+    # -> FUGAL_INFERENCE_TEE_MEASUREMENTS=<base>:<compose_hash>
 """
 from __future__ import annotations
 
@@ -38,6 +48,14 @@ _ENTRY = r"[0-9a-f]{64}:[0-9a-f]{64}"
 # Mirrors publish_approved_entry.TAG_LINE.
 TAG_LINE_RE = re.compile(rf"^approved-entry (finney|test): ({_ENTRY})$", re.M)
 NOTE_ROW_RE = re.compile(rf"^\| (finney|test) \| `({_ENTRY})` \|", re.M)
+# The inference relay's list. Mirrors publish_approved_entry.RELAY_TAG_PREFIX,
+# RELAY_TAG_LINE and RELAY_ENV.
+RELAY_TAG_PREFIX = "inference-image-v"
+RELAY_TAG_LINE_RE = re.compile(rf"^approved-inference-entry (finney|test): ({_ENTRY})$", re.M)
+RELAY_ENV = "FUGAL_INFERENCE_TEE_MEASUREMENTS"
+# Any line that looks like it names an approved entry, of either list or a
+# mangled copy of one: in a relay tag every such line must be a relay line.
+_ANY_ENTRY_LINE = re.compile(r"^[ \t]*approved\S*[ \t].*$", re.M | re.I)
 
 
 def run(*cmd, **kw) -> str:
@@ -127,6 +145,35 @@ def select(tag: str, network: str, tag_message: str, notes: str) -> str:
     return signed[network]
 
 
+def select_relay(tag: str, network: str, tag_message: str, notes: str) -> str:
+    """select() for the inference relay's list. The tag must be an
+    inference-image-v* tag, every entry-like line of its signed message must be
+    an `approved-inference-entry` line (a router miner line, or one copied
+    across with its prefix edited, refuses the whole tag), and the note is
+    cross-checked as for the router miner's list."""
+    if not tag.startswith(RELAY_TAG_PREFIX):
+        raise SystemExit(f"{tag} is not an {RELAY_TAG_PREFIX}* tag: relay entries are read only "
+                         "from those (the router miner's image-v* tags carry its list)")
+    stray = [line.strip() for line in _ANY_ENTRY_LINE.findall(tag_message)
+             if not RELAY_TAG_LINE_RE.fullmatch(line)]
+    if stray:
+        raise SystemExit(f"{tag}'s signed message has entry lines that are not relay lines "
+                         f"({stray[0]!r}): a relay tag signs approved-inference-entry lines "
+                         "only. Refusing the tag")
+    signed = entries(tag_message, RELAY_TAG_LINE_RE)
+    if not signed:
+        raise SystemExit(f"{tag}'s signed tag message carries no approved-inference-entry lines: "
+                         "it approves no relay image")
+    if network not in signed:
+        raise SystemExit(f"{tag} signs no relay entry for {network} "
+                         f"(it has: {', '.join(sorted(signed))})")
+    mirrored = entries(notes, NOTE_ROW_RE).get(network)
+    if mirrored is not None and mirrored != signed[network]:
+        raise SystemExit(f"{tag}: the release note's {network} entry {mirrored} differs from the "
+                         f"signed one {signed[network]}; refusing both")
+    return signed[network]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -135,7 +182,13 @@ def main() -> int:
                     help="which network's entry to print (finney/70 or test/552)")
     ap.add_argument("--no-verify", action="store_true",
                     help="skip the signature check (reading only; never for approval)")
+    ap.add_argument("--list", choices=("miner", "inference"), default="miner",
+                    help="which approved list: the router miner's (default, image-v*, "
+                         "FUGAL_TEE_MEASUREMENTS) or the inference relay's "
+                         "(inference-image-v*, FUGAL_INFERENCE_TEE_MEASUREMENTS)")
     args = ap.parse_args()
+    if args.list == "inference":
+        return relay_main(args)
 
     fetch_tag(args.tag)
     if args.no_verify:
@@ -148,6 +201,25 @@ def main() -> int:
     message = run("git", "tag", "-l", "--format=%(contents)", args.tag, cwd=ROOT)
     notes = release_notes(args.tag)
     print(f"FUGAL_TEE_MEASUREMENTS={select(args.tag, args.network, message, notes)}")
+    return 0
+
+
+def relay_main(args) -> int:
+    """main() for --list inference: the same fetch and signature check, the
+    relay's tag and lines, and its own variable."""
+    if not args.tag.startswith(RELAY_TAG_PREFIX):
+        raise SystemExit(f"--list inference reads {RELAY_TAG_PREFIX}* tags, not {args.tag!r}")
+    fetch_tag(args.tag)
+    if args.no_verify:
+        print(f"# tag {args.tag}: signature NOT verified (--no-verify); do not approve from this",
+              file=sys.stderr)
+    else:
+        verify_tag(args.tag)
+        print(f"# tag {args.tag}: signature verified against deploy/keys/allowed_signers",
+              file=sys.stderr)
+    message = run("git", "tag", "-l", "--format=%(contents)", args.tag, cwd=ROOT)
+    notes = release_notes(args.tag)
+    print(f"{RELAY_ENV}={select_relay(args.tag, args.network, message, notes)}")
     return 0
 
 

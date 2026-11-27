@@ -1881,10 +1881,12 @@ def check_every_env_constant_classified(errors: list[str]) -> None:
         # v5's names live in their own lists (kept out of the v4 digest); a
         # name is classified by the union, so it is in exactly one class.
         "CONSENSUS_ENV_INPUTS": set(config.CONSENSUS_ENV_INPUTS)
-        | set(getattr(config, "CONSENSUS_ENV_INPUTS_V5", ())),
-        # Mechanism 1's are in a third list, in no digest of mechanism 0's.
+        | set(getattr(config, "CONSENSUS_ENV_INPUTS_V5", ()))
+        # Mechanism 1's are in a list of their own, in no digest of mechanism 0's.
+        | set(getattr(config, "CONSENSUS_ENV_INPUTS_MECH1", ())),
         "OPERATIONAL_ENV_VARS": set(config.OPERATIONAL_ENV_VARS)
         | set(getattr(config, "OPERATIONAL_ENV_VARS_V5", ()))
+        # and so are its operational ones.
         | set(getattr(config, "OPERATIONAL_ENV_VARS_MECH1", ())),
     }
     for name in sorted(read):

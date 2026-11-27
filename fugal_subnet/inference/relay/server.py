@@ -624,11 +624,29 @@ def build_parser() -> argparse.ArgumentParser:
                     help="forwarded requests that may arrive at once")
     ap.add_argument("--mock-attestation", action="store_true",
                     help="synthetic quotes, for tests and rehearsals: proves nothing")
+    ap.add_argument("--rehearsal-resolve", default="", metavar="FILE",
+                    help="rehearsals only, refused without --mock-attestation: listed hosts "
+                         "resolve to 127.0.0.1 at the file's ports and only the file's "
+                         "authority is trusted (rehearsal.py). Adds no host")
     return ap
 
 
-async def _serve(args) -> None:
-    relay = Relay(mock=args.mock_attestation, rate=args.rate, burst=args.burst)
+def _relay_from_args(args) -> Relay:
+    """The relay the command line asks for. A rehearsal file is read only for
+    a mock relay (rehearsal.load refuses any other before reading it)."""
+    if not args.rehearsal_resolve:
+        return Relay(mock=args.mock_attestation, rate=args.rate, burst=args.burst)
+    from fugal_subnet.inference.relay import rehearsal
+
+    plan = rehearsal.load(args.rehearsal_resolve, mock=args.mock_attestation,
+                          listed_hosts=[u.host for u in upstream_list.load().values()])
+    logger.warning("REHEARSAL RESOLUTION: %s resolve to 127.0.0.1 and only the rehearsal "
+                   "authority is trusted. Never on a real relay.", ", ".join(sorted(plan.ports)))
+    return Relay(mock=args.mock_attestation, rate=args.rate, burst=args.burst,
+                 resolver=plan.resolver(), upstream_ssl=plan.ssl_context())
+
+
+async def _serve(args, relay: Relay) -> None:
     # As the first process of a container nothing ends this one on SIGTERM
     # unless it asks to be told.
     done = asyncio.Event()
@@ -648,5 +666,13 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    asyncio.run(_serve(args))
+    from fugal_subnet.inference.relay.rehearsal import RehearsalError
+
+    try:
+        relay = _relay_from_args(args)
+    except (RehearsalError, OSError) as e:
+        # Before any port is bound. The message names rules, never a value.
+        logger.error("not started: %s", e if isinstance(e, RehearsalError) else type(e).__name__)
+        return 2
+    asyncio.run(_serve(args, relay))
     return 0

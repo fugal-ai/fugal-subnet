@@ -171,6 +171,7 @@ def test_the_compose_starts_the_relay_with_flags_the_relay_has():
     assert words[:3] == ["/app/.venv/bin/python", "-m", "fugal_subnet.inference.relay"]
     args = server.build_parser().parse_args(words[3:])
     assert (args.port, args.provision_port, args.mock_attestation) == (8443, 8444, False)
+    assert args.rehearsal_resolve == "", "a real relay's compose never passes a rehearsal file"
     assert (args.port, args.provision_port) == (server.RELAY_PORT, server.PROVISION_PORT)
 
 

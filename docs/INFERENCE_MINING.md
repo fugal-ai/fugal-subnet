@@ -1,17 +1,21 @@
 # Fugal Subnet - Inference Mining Guide
 
-> **Draft. This mechanism is not live.** It is not announced, nothing here is
-> open to the public, and details will change. The relay and its two scripts
-> are in the repository, and the command lines below are theirs. **No release
-> relay image has been built or published**: there is no frozen compose, and
-> the image digest in `deploy/relay/docker-compose.yaml` is a placeholder (all
+> **Draft. This mechanism does not pay yet.** Mechanism 1's code is in the
+> release, switched off: validators burn its whole share until a later
+> release sets the block where payment starts. Entry will be by invitation,
+> and details will change. The relay and its two scripts are in the
+> repository, and the command lines below are theirs. **No release relay
+> image has been built or published**: there is no frozen compose, and the
+> image digest in `deploy/relay/docker-compose.yaml` is a placeholder (all
 > zeros). A test build of the relay has run once on real TDX hardware on GCP
 > (2026-11-27); that test says nothing about the release image, which will
-> have its own digest. Items marked **(to be confirmed)** are not final. Do not
-> push a real key anywhere until the mechanism is announced and you have the
-> final image digest.
+> have its own digest. There is no registry to register with yet. Items
+> marked **(to be confirmed)** are not final. Do not push a real key anywhere
+> until you are invited and have the final image digest from a signed
+> `inference-image-v<date>` tag.
 
-Serve model requests from your own provider accounts and earn alpha for it.
+Serve model requests from your own provider accounts and, once payment
+starts, earn alpha for it.
 This is separate from router-head mining (see [MINER_GUIDE.md](MINER_GUIDE.md)),
 which is not changed by anything here. You can do either, or both.
 
@@ -50,7 +54,9 @@ Validators turn that record into mechanism-1 weights.
 
 ## Requirements
 
-- **A hotkey registered on subnet 70.**
+- **A hotkey registered on subnet 70.** One registration serves both
+  mechanisms: the same UID and hotkey. Once the second mechanism is added the
+  subnet has 128 UIDs, not 256.
 - **An invitation.** Entry is by invitation at first: the hotkey must be on an
   allowlist. Ask the operator.
 - **At least one permitted provider key.** For version 1 that means a key from
@@ -129,7 +135,6 @@ python scripts/inference_provision.py \
     --approved <base_measurement>:<compose_hash> --instance-id <from --inspect> \
     --hotkey-ss58 <your hotkey's address> \
     --node-secret-file ~/.fugal/relay-node.secret \
-    --key-file anthropic=~/.fugal/anthropic.keys \
     --key-file openai=~/.fugal/openai.keys \
     --out relay-worker.json
 ```
@@ -151,6 +156,8 @@ python scripts/inference_provision.py --terms-only --registry https://<gateway> 
 
 Keys never go on the command line. Each `--key-file` is `PROVIDER=PATH`: a file
 of one provider's keys, one per line, mode 0600 (the run refuses otherwise).
+Give one `--key-file` per provider you serve. Named models start with
+OpenAI's, so the example pushes OpenAI keys only.
 The node secret file is made (0600) if it does not exist. Only your hotkey's
 address is given; no hotkey private key is read or sent. `--dry-run` checks
 everything locally and contacts nothing.
@@ -179,7 +186,7 @@ python scripts/inference_miner.py register --registry https://<gateway> \
     --worker-file relay-worker.json --node-secret-file ~/.fugal/relay-node.secret \
     --wallet <coldkey name> --hotkey <hotkey name>
 python scripts/inference_miner.py offer --registry https://<gateway> \
-    --provider anthropic --model <model id> --discount-bp 1500 \
+    --provider openai --model <model id> --discount-bp 1500 \
     --wallet <coldkey name> --hotkey <hotkey name>
 ```
 
@@ -199,7 +206,7 @@ To take an offer back:
 
 ```bash
 python scripts/inference_miner.py withdraw --registry https://<gateway> \
-    --provider anthropic --model <model id> \
+    --provider openai --model <model id> \
     --wallet <coldkey name> --hotkey <hotkey name>
 ```
 

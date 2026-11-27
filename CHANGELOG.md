@@ -4,6 +4,60 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [Unreleased]
 
+## [0.9.0] - ____
+
+### Upgrade by ____ UTC, 24 hours before the second mechanism is added at block ____: mechanism 1 (inference) ships switched off
+- **What this release is.** The code for the subnet's second incentive
+  mechanism, inference ("mechanism 1"), **switched off on mainnet**: no
+  activation block, no ledger store and no ledger key
+  (`config.FINNEY_INFERENCE_LEDGER_ON_BLOCK`, `_OFF_BLOCK` and
+  `FINNEY_INFERENCE_LEDGER_URL` are `None`, `INFERENCE_LEDGER_KEYS` is
+  empty). **Mechanism 1 pays no miner in this release.**
+- **While the subnet runs one mechanism, as it does today,** a v0.9.0
+  validator does what v0.8.1 does. Mechanism 0 is unchanged: no constant,
+  score, reveal or consensus digest moves (the v4 and v5 digests are
+  v0.8.1's). Once an epoch the mechanism-1 step reads the mechanism count and
+  stops: no submission, and no log line above debug unless that one chain
+  read fails (then a warning, asked again about every minute until the read
+  answers; the router's epoch is not affected).
+- **From the block the subnet owner raises the mechanism count to 2,** a
+  v0.9.0 validator also sets its mechanism-1 weights once an epoch, all to
+  the burn UID (commit-reveal, as for mechanism 0). Mechanism 1's share of
+  the miner emission burns until a later release sets the block where
+  payment starts.
+- **Validators:** `git pull && uv sync --locked --extra tee`, `uv run python
+  neurons/validator.py --check` (same flags and environment as your
+  service; exit 0 = ready), restart. Nothing to configure: no
+  `FUGAL_INFERENCE_*` variable is needed, and on finney none can turn
+  mechanism 1's payment on. With auto-update installed, the signed
+  `validator-v0.9.0` tag does this for you. A validator not on v0.9.0 when
+  the count changes sets no mechanism-1 weights until it upgrades; its
+  mechanism 0 is not affected. Emergency switch, should it ever be needed:
+  `FUGAL_INFERENCE_SCORER=burn` (not `FUGAL_INFERENCE_MECH1=0`, which leaves
+  the last vector in force). Details: `docs/VALIDATOR_GUIDE.md`, "Upgrading"
+  and "Mechanism 1's scorer".
+- **Router miners (mechanism 0):** nothing to do. No new image, no
+  re-provisioning, no rule change. At the on-chain change the subnet moves
+  from 256 to 128 UIDs: the chain keeps the 128 UIDs that received the most
+  emission (with the owner's UID and any UID still in its immunity period),
+  deregisters the rest, and renumbers the ones that stay to 0-127. Your
+  hotkey keeps its registration if it keeps a seat, but its UID number may
+  change. From then on the miner emission is split between the two
+  mechanisms: ____% to mechanism 0 and ____% to mechanism 1.
+- **Inference miners (mechanism 1):** entry is by invitation at first. No
+  relay image is released yet (the digest in
+  `deploy/relay/docker-compose.yaml` is a placeholder), and the relay
+  release, the registry and the final miner terms come separately. Draft
+  guide: `docs/INFERENCE_MINING.md`.
+- **Next:** a later release sets the activation block, the ledger store and
+  the ledger key. Payment starts at that block, on every validator running
+  that release, and it is announced at least 20 epochs (about 24 hours)
+  ahead.
+- Also in this release, merged since v0.8.1: the signed protocol schedule
+  (built, off), `scripts/release.py` and the opt-in validator auto-update
+  (the last two entries below).
+- Package version 0.9.0.
+
 ### Changed — mechanism 1: operator scripts and the relay image
 - The miner accepts the registry's current terms before provider keys are
   first pushed into a relay: `scripts/inference_provision.py --registry`

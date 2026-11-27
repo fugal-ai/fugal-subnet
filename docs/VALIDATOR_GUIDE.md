@@ -171,6 +171,32 @@ committed in the release (`fugal_subnet/validator_setup.py`), the embeddings
 file is fetched and verified, and on finney the archive and fallback endpoints
 default to OpenTensor's when unset.
 
+**v0.9.0 (mechanism 1, switched off) timing:** update and restart (the
+commands above) **at least 24 hours before the block the subnet owner adds
+the second mechanism at**, as announced. Nothing to set. Mechanism 1 pays
+nobody in this release: it ships no activation block, no ledger store and no
+ledger key ("Mechanism 1's scorer" below).
+
+- *How to tell it worked, today (one mechanism):* `--check` prints the same
+  READY line as v0.8.1, and the service runs its epochs as before. A follower
+  logs `fugal v0.9.0` in its `Following root:` line. The mechanism-1 step
+  reads the mechanism count once an epoch and logs nothing above debug.
+- *From the owner's change (two mechanisms):* once an epoch, after the
+  router's weights, the journal shows `Mechanism 1 weights set: [<burn UID>]
+  -> [1.0] (commit recorded; the weights apply at the reveal; burn-only
+  (not_scheduled))`, and the same outcome is appended to `inference.jsonl`
+  beside the epoch log. `Mechanism 1 weights NOT set (...)` names what
+  failed; the step asks again about every minute and never holds up the
+  router's epoch.
+- *A validator not on v0.9.0 at the change* sets no mechanism-1 weights until
+  it upgrades. Its mechanism 0 is not affected.
+- *Rollback:* check out v0.8.1 again (`git checkout <v0.8.1 commit> && uv
+  sync --locked --extra tee`, restart), or with auto-update see "Disable"
+  below. Before the owner's change this is exactly the old behaviour. After
+  it, the validator simply stops setting mechanism-1 weights; its last
+  mechanism-1 vector (all burn) stays in force on chain. Mechanism 0 is the
+  same in both releases, so a rollback does not split it.
+
 **v0.7.0 (protocol v4) timing:** update and restart **before block
 9,572,760** (the boundary of epoch 26591), at or after the merge that adds
 the v0.7.0 frozen composes, so the v4 miner image is approved. Every

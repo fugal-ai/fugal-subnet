@@ -208,8 +208,8 @@ image would verify as a router miner and a router miner image as a relay.
 checks a relay's attestation. The owner-run gateway does, and it reads the
 approved relay entries from a file, `FUGAL_GATEWAY_RELAY_APPROVED` (one
 `<base_measurement>:<compose_hash>` per line; blank lines and `#` comments
-are skipped), set in the gateway's environment (see the gateway repository's
-`docs/MINERS_OPERATIONS.md`). Validators need nothing for the relay list.
+are skipped), set in the gateway's environment. Validators need nothing for
+the relay list.
 The variable name `FUGAL_INFERENCE_TEE_MEASUREMENTS` belongs to this
 repository's own list module (`fugal_subnet/inference/approved.py`) and to the
 line the two scripts print; no validator or neuron code reads it.

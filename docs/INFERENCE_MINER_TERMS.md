@@ -6,9 +6,10 @@
 > yet been reviewed by counsel. Do not rely on it as a final agreement. The
 > mechanism these terms cover is not live.
 
-These terms are between you (the "miner") and **[CONTRACTING PARTY LEGAL NAME -
-PLACEHOLDER, TO BE FILLED IN BEFORE USE]** (the "operator"). The operator runs
-the gateway that sends buyer requests to miners' relays.
+These terms are between you (the "miner") and the operator of the Fugal
+gateway (the "operator"), whose legal name will be stated here before these
+terms are in force. The operator runs the gateway that sends buyer requests to
+miners' relays.
 
 You accept these terms before your provider API keys are first pushed into a
 relay: the provisioning script (`scripts/inference_provision.py --registry

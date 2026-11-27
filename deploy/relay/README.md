@@ -85,7 +85,7 @@ python scripts/inference_provision.py \
     --approved <base>:<compose_hash> --instance-id <from --inspect> \
     --hotkey-ss58 <hotkey address> \
     --node-secret-file ~/.fugal/relay-node.secret \
-    --key-file anthropic=~/.fugal/anthropic.keys --key-file openai=~/.fugal/openai.keys \
+    --key-file openai=~/.fugal/openai.keys \
     --out relay-worker.json
 
 # Register (sends the terms version you accepted above) and offer.
@@ -93,7 +93,7 @@ python scripts/inference_miner.py register --registry https://<gateway> \
     --worker-file relay-worker.json --node-secret-file ~/.fugal/relay-node.secret \
     --wallet <name> --hotkey <name>
 python scripts/inference_miner.py offer    --registry https://<gateway> \
-    --provider anthropic --model <model id> --discount-bp 1500 --wallet <name> --hotkey <name>
+    --provider openai --model <model id> --discount-bp 1500 --wallet <name> --hotkey <name>
 # Signed by the hotkey: the detailed view (--hotkey-ss58 <address>: anyone's public view).
 python scripts/inference_miner.py status   --registry https://<gateway> --wallet <name> --hotkey <name>
 # New terms later: accept them without a push, then register again.
@@ -101,7 +101,7 @@ python scripts/inference_provision.py --terms-only --registry https://<gateway> 
     --hotkey-ss58 <hotkey address>
 # Take an offer back.
 python scripts/inference_miner.py withdraw --registry https://<gateway> \
-    --provider anthropic --model <model id> --wallet <name> --hotkey <name>
+    --provider openai --model <model id> --wallet <name> --hotkey <name>
 ```
 
 Key files hold one key per line and must be mode 0600. The node secret file is
@@ -135,7 +135,7 @@ python -m fugal_subnet.inference.relay --mock-attestation --port 8443 --provisio
 python scripts/inference_provision.py --mock --registry http://127.0.0.1:<registry port> \
     --provision-address http://127.0.0.1:8444 --relay https://127.0.0.1:8443 \
     --hotkey-ss58 <address> --node-secret-file /tmp/node.secret \
-    --key-file anthropic=/tmp/anthropic.keys
+    --key-file openai=/tmp/openai.keys
 ```
 
 Mock mode proves nothing about the machine or the image and says so in every

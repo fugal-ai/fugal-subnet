@@ -1,10 +1,12 @@
 # Fugal Subnet - Inference Mining Guide
 
 > **Draft. This mechanism is not live.** It is not announced, nothing here is
-> open to the public, and details will change. Commands marked **(to be
-> confirmed)** are not final: the relay scripts are not in the repository yet,
-> so no command line is shown for them. Do not push a real key anywhere until
-> the mechanism is announced and you have the final image digest.
+> open to the public, and details will change. The relay and its two scripts
+> are in the repository, and the command lines below are theirs. **No relay
+> image has been built or published**: there is no frozen compose, and the image
+> digest in `deploy/relay/docker-compose.yaml` is a placeholder (all zeros).
+> Items marked **(to be confirmed)** are not final. Do not push a real key
+> anywhere until the mechanism is announced and you have the final image digest.
 
 Serve model requests from your own provider accounts and earn alpha for it.
 This is separate from router-head mining (see [MINER_GUIDE.md](MINER_GUIDE.md)),
@@ -41,25 +43,33 @@ Validators turn that record into mechanism-1 weights.
   a model maker called directly, or from one of the attested hosts on the fixed
   list inside the relay image. Resellers and aggregators are not allowed.
 - **A GCP project with Intel TDX VMs.** The relay image is approved on GCP only.
-- **Acceptance of the [miner terms](INFERENCE_MINER_TERMS.md).** You accept once,
-  before your keys are first pushed. Acceptance is recorded against your hotkey.
+- **Acceptance of the [miner terms](INFERENCE_MINER_TERMS.md).** You accept when
+  you register the worker (Step 4), by naming the version the registry
+  publishes. Acceptance is recorded against your hotkey.
 - Python 3.11-3.12 and the repo set up as in the Miner Guide, to run the
-  scripts.
+  scripts (`scripts/inference_provision.py` and `scripts/inference_miner.py`).
 
 ## Setup order
 
 ### Step 1: Deploy the relay image
 
 Deploy the relay image on a GCP TDX VM, the same way as a router miner. The
-recipe in [deploy/dstack/README.md](../deploy/dstack/README.md) shows the
-toolchain and application settings. Use the compose file and image digest given
-in the announcement. Always pin the image by digest.
+relay's own recipe is [deploy/relay/README.md](../deploy/relay/README.md)
+(application settings, ports, what is measured); the toolchain is the router
+miner's ([deploy/dstack/README.md](../deploy/dstack/README.md)). The compose
+file is `deploy/relay/docker-compose.yaml`. **Do not deploy it as it stands:**
+its image digest is a placeholder until an image is built and published. Use
+the image digest given in the announcement, and always pin the image by digest.
+
+The relay listens on two ports: 8443 (TLS, the gateway calls it) and 8444
+(provisioning, for you only: firewall it to your own address).
 
 The relay image is approved on a list of its own, never on the router miner's.
 Approved relay entries are published as signed `inference-image-v<date>` tags
 and read from `FUGAL_INFERENCE_TEE_MEASUREMENTS`; the router miner's list
 (`image-v<date>` tags, `FUGAL_TEE_MEASUREMENTS`) is separate, and one image is
-never on both. A relay's frozen compose is committed under `deploy/relay/`. See
+never on both. A relay's frozen compose will be committed under `deploy/relay/`
+at its release; none is there yet. See
 [APPROVED_ENTRY_ROTATION.md](APPROVED_ENTRY_ROTATION.md), "Relay image list".
 You can read the entry a tag approves yourself:
 
@@ -68,8 +78,9 @@ python scripts/fetch_approved_entries.py --list inference \
     --tag inference-image-v<date> --network finney
 ```
 
-*Relay compose file, image digest and the first `inference-image-v<date>` tag:
-to be confirmed.*
+*Image digest, frozen compose (and so the compose hash an approved entry
+names) and the first `inference-image-v<date>` tag: to be confirmed. No image
+has been built.*
 
 ### Step 2: Check its attestation
 
@@ -80,56 +91,111 @@ and a fresh nonce you choose. A quote that does not match means you must not
 push keys.
 
 The provisioning script makes this check for you before it sends anything.
+To look first, and push nothing:
 
-*How to run the check on its own: to be confirmed.*
+```bash
+python scripts/inference_provision.py --inspect --provision-address http://<ip>:8444
+```
+
+It prints the base measurement, the compose hash and the instance id the relay
+attests to. The first two must be the approved entry
+(`<base_measurement>:<compose_hash>`); the instance id must be the one you
+created.
 
 ### Step 3: Push your keys
 
-*Command: to be confirmed. The provisioning script (expected name
-`scripts/inference_provision.py`) is not in the repository yet.*
+```bash
+python scripts/inference_provision.py \
+    --provision-address http://<ip>:8444 --relay https://<ip>:8443 \
+    --approved <base_measurement>:<compose_hash> --instance-id <from --inspect> \
+    --hotkey-ss58 <your hotkey's address> \
+    --node-secret-file ~/.fugal/relay-node.secret \
+    --key-file anthropic=~/.fugal/anthropic.keys \
+    --key-file openai=~/.fugal/openai.keys \
+    --out relay-worker.json
+```
 
-The script shows the miner terms and asks you to accept them if you have not
-yet. It then checks the attestation and sends each key to the relay. For each
-key, the relay gives back an opaque 12-character id (a "slot"). The gateway
+Keys never go on the command line. Each `--key-file` is `PROVIDER=PATH`: a file
+of one provider's keys, one per line, mode 0600 (the run refuses otherwise).
+The node secret file is made (0600) if it does not exist. Only your hotkey's
+address is given; no hotkey private key is read or sent. `--dry-run` checks
+everything locally and contacts nothing.
+
+The script checks the attestation, seals the keys to the relay and sends them,
+then reads the relay's attestation again over TLS and checks that it now binds
+your hotkey, the TLS key of that connection and the slots your keys make. For
+each key the relay holds an opaque 12-character id (a "slot"). The gateway
 uses the slot to pick a key without ever seeing the key. A provider can have up
-to 8 slots.
+to 8 slots. The public result is written to `relay-worker.json`; it holds no
+secret. A relay keeps keys in memory only, so a restarted relay needs a new
+push and a new registration.
+
+*The values for `--approved`: to be confirmed, with the image.*
 
 ### Step 4: Register and declare offers
 
-*Command: to be confirmed. The miner script (expected name
-`scripts/inference_miner.py`) is not in the repository yet.*
+Read the miner terms the registry publishes, then register and offer. You
+accept the terms by passing their version to `register`; it is never done for
+you, and the run refuses a version that is not the current one.
 
-This does two things, both signed with your hotkey:
+```bash
+python scripts/inference_miner.py terms --registry https://<gateway>
+python scripts/inference_miner.py register --registry https://<gateway> \
+    --worker-file relay-worker.json --node-secret-file ~/.fugal/relay-node.secret \
+    --accept-terms <version> --wallet <coldkey name> --hotkey <hotkey name>
+python scripts/inference_miner.py offer --registry https://<gateway> \
+    --provider anthropic --model <model id> --discount-bp 1500 \
+    --wallet <coldkey name> --hotkey <hotkey name>
+```
+
+This does two things, both signed with your hotkey (read from your local
+wallet; it never leaves your machine):
 
 1. **Register the worker.** The registration holds the relay's HTTPS endpoint,
    its signing key, its TLS key, the providers and slots it holds, and the terms
-   version you accepted.
+   version you accepted. It also carries the node secret, which the gateway
+   presents to the relay, so it is sent over https only.
 2. **Declare offers.** An offer is one model from one provider, with a
    **discount** in basis points off the catalog list price (100 basis points is
    1%). The discount can be 0 to 9990. A higher discount makes you cheaper, and
    so more likely to be chosen, but you earn less per token.
 
-*Flags, and how to change or withdraw an offer: to be confirmed.*
+To take an offer back:
+
+```bash
+python scripts/inference_miner.py withdraw --registry https://<gateway> \
+    --provider anthropic --model <model id> \
+    --wallet <coldkey name> --hotkey <hotkey name>
+```
+
+*The registry's address, and whether a changed discount is a new offer or a
+withdrawal first: to be confirmed.*
 
 ### Step 5: Check status
 
-*Command: to be confirmed (the same miner script).*
+```bash
+python scripts/inference_miner.py status --registry https://<gateway> \
+    --hotkey-ss58 <your hotkey's address>
+```
 
-You want to see that the worker is registered, that its attestation was
-accepted, and that it is eligible. If it is not eligible, see
+It prints what the registry holds for the hotkey. You want to see that the
+worker is registered, that its attestation was accepted, and that it is
+eligible. If it is not eligible, see
 [What Makes a Worker Ineligible](#what-makes-a-worker-ineligible).
 
-*Status output: to be confirmed.*
+*The fields of the status output: to be confirmed.*
 
 ## How Payment Works
 
 **What is built today.** Validators already have the mechanism-1 step: once the
 subnet runs a second mechanism, each validator sets its mechanism-1 weights
-every epoch. Until the scoring rule below is built, the whole of that weight
-goes to the burn UID, so mechanism 1 pays no miner yet
-(`FUGAL_INFERENCE_MECH1` in the [Validator Guide](VALIDATOR_GUIDE.md);
-[INVARIANTS.md](INVARIANTS.md), "Mechanism 1"). The rule below is the planned
-one. *Its final form, and the block it starts at: to be confirmed.*
+every epoch. The rule below is built and switched off: by default the whole of
+that weight goes to the burn UID, and no release pins the key the gateway's
+record must be signed with, so mechanism 1 pays no miner yet
+(`FUGAL_INFERENCE_MECH1` and `FUGAL_INFERENCE_SCORER` in the
+[Validator Guide](VALIDATOR_GUIDE.md); [INVARIANTS.md](INVARIANTS.md),
+"Mechanism 1" and "Mechanism 1: the ledger scorer"). *Its final form, and the
+block it starts at: to be confirmed.*
 
 For every request your relay serves, you earn:
 
@@ -216,4 +282,5 @@ be confirmed.*
   hosts are permitted.
 - **Resellers and aggregators** as an upstream.
 - **Open entry.** Entry is by invitation, through a hotkey allowlist.
-- **Final commands, image digest and compose file.** See the markers above.
+- **A built relay image, its digest, a frozen compose and an approved entry.**
+  See the markers above.

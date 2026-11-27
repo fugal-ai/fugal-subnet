@@ -625,6 +625,27 @@ PLANTED = {
     "the package reads the router's scoring": (
         "fugal_subnet/inference/scoring.py", None, "\nfrom fugal_subnet import rewards  # noqa\n",
         "imports fugal_subnet.rewards"),
+    "the relay reads the router's scoring": (
+        "fugal_subnet/inference/relay/receipt.py", None,
+        "\nfrom fugal_subnet import rewards  # noqa\n", "imports fugal_subnet.rewards"),
+    "the relay reads what only the validator's side may": (
+        "fugal_subnet/inference/relay/upstreams.py", None,
+        "\nfrom fugal_subnet import chain_reads  # noqa\n", "imports fugal_subnet.chain_reads"),
+    "the relay imports the validator's side of the package": (
+        "fugal_subnet/inference/relay/keys.py", None,
+        "\nfrom fugal_subnet.inference import ledger_scorer  # noqa\n",
+        "imports fugal_subnet.inference: the relay"),
+    "the validator's side imports the relay": (
+        "fugal_subnet/inference/scoring.py", None,
+        "\nfrom fugal_subnet.inference.relay import contract  # noqa\n",
+        "imports fugal_subnet.inference.relay: mechanism 1"),
+    "the validator's side reads the sealed channel": (
+        "fugal_subnet/inference/pool.py", None,
+        "\nfrom fugal_subnet.tee import provision  # noqa\n", "imports fugal_subnet.tee: mechanism 1"),
+    "a module the relay reads imports the relay": (
+        "fugal_subnet/tee/provision.py", None,
+        "\nfrom fugal_subnet.inference.relay import keys  # noqa\n",
+        "imports fugal_subnet.inference: mechanism 0"),
     "the package calls mechanism 0's set_weights": (
         "fugal_subnet/inference/mech1.py", None,
         "\n\ndef _wrong(subtensor):\n    return subtensor.set_weights(mechid=1)\n", ".set_weights()"),
@@ -650,6 +671,30 @@ def test_the_shape_check_catches(case, tmp_path):
     errors = []
     _safety().check_mechanism_1_isolated(errors, root=root)
     assert any(expected in e for e in errors), errors
+
+
+def test_the_relay_has_an_import_list_of_its_own():
+    """The relay is a separate program (a mechanism-1 miner's TDX VM), so the
+    check holds it to its own list and the validator's side to another: what
+    the relay may read of the sealed channel the validator's side may not, and
+    the reverse. The list is what the relay's image test sees it load."""
+    safety = _safety()
+    spec = importlib.util.spec_from_file_location(
+        "relay_image_test", ROOT / "tests" / "test_inference_relay_image.py")
+    image = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(image)
+    assert set(safety.MECH1_RELAY_MAY_IMPORT) == image.MAY_IMPORT
+    assert not any(m == safety.MECH1_PACKAGE or m.startswith(safety.MECH1_PACKAGE + ".")
+                   for m in safety.MECH1_RELAY_MAY_IMPORT)
+    assert not any(m.startswith(safety.MECH1_RELAY_PACKAGE) for m in safety.MECH1_MAY_IMPORT)
+    # the sealed channel is the relay's to read, the chain and the epoch id the scorer's
+    only_relay = set(safety.MECH1_RELAY_MAY_IMPORT) - set(safety.MECH1_MAY_IMPORT)
+    assert only_relay == {"fugal_subnet", "fugal_subnet.tee", "fugal_subnet.tee.dstack_client",
+                          "fugal_subnet.tee.provision", "fugal_subnet.tee.runtime"}
+    for module in ("fugal_subnet.chain_reads", "fugal_subnet.benchmarks.slicer",
+                   "fugal_subnet.tee.verify", "fugal_subnet.epoch_logger"):
+        assert module in safety.MECH1_MAY_IMPORT
+        assert module not in safety.MECH1_RELAY_MAY_IMPORT
 
 
 def test_the_step_inside_the_epochs_try_is_caught(tmp_path):

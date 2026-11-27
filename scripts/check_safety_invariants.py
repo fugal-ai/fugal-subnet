@@ -1949,6 +1949,19 @@ MECH1_MAY_IMPORT = frozenset({
     "fugal_subnet.inference.ledger_scorer", "fugal_subnet.inference",
     "fugal_subnet.chain_reads", "fugal_subnet.benchmarks", "fugal_subnet.benchmarks.slicer",
 })
+# The relay (fugal_subnet/inference/relay) is a separate program: what a
+# mechanism-1 miner runs in its own TDX VM. It never runs inside a validator
+# or a router miner, so it has a list of its own rather than a wider one
+# above: its own modules, the sealed channel's primitives, the guest agent
+# socket, and (mock mode only) the synthetic quote, which reads config. It
+# imports none of the validator's side of the package, and that side imports
+# none of it. tests/test_inference_relay_image.py holds what it loads at run
+# time (its MAY_IMPORT) to the entries here outside the package.
+MECH1_RELAY_PACKAGE = "fugal_subnet.inference.relay"
+MECH1_RELAY_MAY_IMPORT = frozenset({
+    "fugal_subnet", "fugal_subnet.config", "fugal_subnet.tee",
+    "fugal_subnet.tee.dstack_client", "fugal_subnet.tee.provision", "fugal_subnet.tee.runtime",
+})
 # The lists a mechanism-1 environment variable is classified in, and the only
 # ones: no digest of mechanism 0's covers either.
 MECH1_ENV_LISTS = ("CONSENSUS_ENV_INPUTS_MECH1", "OPERATIONAL_ENV_VARS_MECH1")
@@ -2000,6 +2013,10 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
     2. The package imports nothing of the repository beyond MECH1_MAY_IMPORT,
        and never calls `set_weights` or `blocks_since_last_update` on
        anything (mechanism 0's entry point and mechanism 0's `LastUpdate`).
+       The relay under it (MECH1_RELAY_PACKAGE, a separate program) is held
+       to its own list instead, MECH1_RELAY_MAY_IMPORT plus its own modules:
+       the validator's side of the package and the relay import nothing of
+       each other.
     3. `main` calls `_inference_step` at exactly three places: after
        `save_state` and the router's weights on the two paths where the
        router's epoch completes, with nothing of the router's after it; and
@@ -2039,8 +2056,10 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                           "router's epoch must not load mechanism 1")
 
     # 2. what the package imports and calls
+    relay_dir = package_dir / "relay"
     for path in sorted(package_dir.rglob("*.py")):
         rel = path.relative_to(root).as_posix()
+        in_relay = relay_dir in path.parents
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
             modules = []
             if isinstance(node, ast.ImportFrom):
@@ -2055,7 +2074,16 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                 modules = [a.name for a in node.names]
             for module in modules:
                 top = module.split(".")[0]
-                if top in ("fugal_subnet", "neurons") and module not in MECH1_MAY_IMPORT:
+                if top not in ("fugal_subnet", "neurons"):
+                    continue
+                if in_relay:
+                    own = (module == MECH1_RELAY_PACKAGE
+                           or module.startswith(MECH1_RELAY_PACKAGE + "."))
+                    if not own and module not in MECH1_RELAY_MAY_IMPORT:
+                        errors.append(f"{rel}:{node.lineno} imports {module}: the relay reads "
+                                      "only its own modules and the sealed channel's "
+                                      "(MECH1_RELAY_MAY_IMPORT)")
+                elif module not in MECH1_MAY_IMPORT:
                     errors.append(f"{rel}:{node.lineno} imports {module}: mechanism 1 reads "
                                   "nothing of the router's (MECH1_MAY_IMPORT)")
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \

@@ -81,6 +81,48 @@ All notable changes to this project will be documented here. Releases follow [Se
 - `docs/INVARIANTS.md`, "Mechanism 1: the ledger scorer" (L1-L8), each with
   checks in `tests/test_inference_scorer*.py`; a mechanism-1 attack suite,
   `python -m fugal_subnet.inference.attacks` (39 cases, 0 broken).
+- `tests/fixtures/inference_example_epoch/` and
+  `tests/test_inference_example_epoch.py`: one epoch's five files as the
+  gateway's finalizer wrote them (constructed, signed with a test key no
+  release pins), verified and scored on their real bytes. The chain they
+  name is made up, so the comparison with a chain is stubbed there.
+
+### Added — mechanism 1: the relay an inference miner runs (built, not released)
+- `fugal_subnet/inference/relay/`: a small server for a TDX confidential VM
+  that holds its miner's own model-provider API keys, takes requests only
+  from the gateway and forwards each to one host of a fixed list inside the
+  image (`upstreams.json`). `python -m fugal_subnet.inference.relay`.
+  **Not released**: no relay image has been built or published, there is no
+  frozen compose, the digest in `deploy/relay/docker-compose.yaml` is a
+  placeholder, and nothing has run on real TDX (`deploy/relay/README.md`
+  lists what a first deployment has to confirm). Nothing changes for a
+  validator or a router miner.
+- `scripts/inference_provision.py` (verify the relay's attestation, push the
+  keys sealed, verify again, write the public worker record) and
+  `scripts/inference_miner.py` (`terms`, `register`, `offer`, `withdraw`,
+  `status`). `docs/INFERENCE_MINING.md` shows their command lines.
+- The relay's sealed push has a closed field list of its own
+  (`relay/keys.py`: the hotkey's address, a node secret, the provider keys).
+  The router miner's provisioning payload and its field list
+  (`fugal_subnet/tee/provision.py`, `tests/test_provision_schema.py`) are
+  unchanged.
+- A `relay` extra in `pyproject.toml`: `aiohttp==3.14.5` and
+  `cryptography==50.0.1`, the versions `uv.lock` already resolved (aiohttp
+  through the chain SDK). An extra, not a dependency of validators; no
+  locked version moved. The relay image installs from
+  `deploy/relay/requirements.txt`, written from the same lock.
+- `check_safety_invariants.check_mechanism_1_isolated` holds the relay to an
+  import list of its own (`MECH1_RELAY_MAY_IMPORT`): the relay and the
+  validator's side of the package import nothing of each other, and nothing
+  mechanism 0 imports may import any of `fugal_subnet.inference`.
+- **The root `Dockerfile` copies `fugal_subnet/` whole, so the next router
+  miner image will contain the files of `fugal_subnet/inference/` (the
+  validator's side and the relay) as well.** The miner imports none of them
+  and nothing in the TD runs them, but they are bytes of the measured image:
+  that image's digest, compose hash and approved entry are new ones, as for
+  any release that changes a file under `fugal_subnet/`. The root
+  `Dockerfile` is unchanged. **The v4 and v5 digests are unchanged by this
+  entry.**
 
 ### Added — a signed protocol schedule (built, off) and a release tool
 - `fugal_subnet/protocol_schedule.py`: a switch whose code ships in a

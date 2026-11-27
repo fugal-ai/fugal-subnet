@@ -6882,7 +6882,14 @@ second mechanism cannot reach the first.
    `inference/approved.py`, for `parse_approved`: a relay entry has the
    router miner's entry format and one parser reads both), and for the ledger
    scorer `chain_reads` and `benchmarks.slicer` (L7 below), nothing else of
-   the repository.
+   the repository. The relay (`fugal_subnet/inference/relay`) is a separate
+   program, what a mechanism-1 miner runs in its own TDX VM; it runs in no
+   validator and no router miner, and it is held to a list of its own
+   (`MECH1_RELAY_MAY_IMPORT`): its own modules, `tee.provision` (the sealed
+   channel's primitives), `tee.dstack_client` (the guest agent socket) and,
+   for mock mode's synthetic quote only, `tee.runtime` and `config`. The
+   validator's side of the package and the relay import nothing of each
+   other, and none of the modules the relay reads imports the package.
 2. **No digest.** No mechanism-1 name is in a consensus digest. Its variables
    are classified in two lists neither `consensus_v4` nor `consensus_v5`
    hashes, and in no other: `OPERATIONAL_ENV_VARS_MECH1`
@@ -6901,12 +6908,15 @@ second mechanism cannot reach the first.
 Checks: `check_safety_invariants.check_mechanism_1_isolated` (the imports on
 both sides, the registries and the lists), `tests/test_inference_mech1.py`
 (`test_the_shape_check_catches`: the check fails on a planted import, on
-either side; `test_importing_the_validator_does_not_import_mechanism_1`;
+either side, and between the relay and the validator's side;
+`test_the_relay_has_an_import_list_of_its_own`;
+`test_importing_the_validator_does_not_import_mechanism_1`;
 `test_the_switch_is_in_no_digest_mechanism_0_publishes`;
 `test_the_check_catches_a_misclassified_mechanism_1_variable`),
 `tests/test_inference_approved.py` (the relay list is read on its own and no
-digest names it), and `tests/test_consensus_v4_frozen.py` (the v4 section's
-bytes).
+digest names it), `tests/test_inference_relay_image.py` (what the relay loads
+when it runs is that list and nothing heavy), and
+`tests/test_consensus_v4_frozen.py` (the v4 section's bytes).
 
 ### M2 — a mechanism-1 failure never changes or delays mechanism 0's weights
 
@@ -7281,3 +7291,20 @@ would gain; BLOCKED means nothing is paid on it, SURVIVED that it is scored
 and the gain did not happen, BROKEN that a miner is paid what it should not
 be. `tests/test_inference_scorer_attacks.py` holds every case and shows the
 load-bearing ones break when their rule is removed.
+
+#### The writer's own bytes
+
+Every check above runs on artifacts this repository builds for itself.
+`tests/fixtures/inference_example_epoch/` holds one epoch's five files as the
+gateway's finalizer wrote them (a constructed epoch, signed with a test key
+no release pins), and `tests/test_inference_example_epoch.py` puts those
+bytes through `artifact.verify` and `ledger_scorer.score`: the key id, the
+epoch id, the byte forms (newlines, base64), both hashes and sizes, the
+canonical rows and their order, the total, the pool figures recomputed from
+the summary's own inputs, the price as the larger of the two in `sources`,
+and a vector that sums to 65535 with the unearned part burned. Its chain is
+a made-up one, so that test stubs the chain-equality step (the pinned block's
+hash and the pool inputs are taken from the summary) and holds L3 only as
+arithmetic; the chain reads are held by `tests/test_inference_scorer_pool.py`.
+A failure there is a difference between the two sides of the contract, and
+the fixture is not what is edited.

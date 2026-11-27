@@ -43,7 +43,10 @@ All notable changes to this project will be documented here. Releases follow [Se
   deregisters the rest, and renumbers the ones that stay to 0-127. Your
   hotkey keeps its registration if it keeps a seat, but its UID number may
   change. From then on the miner emission is split between the two
-  mechanisms: ____% to mechanism 0 and ____% to mechanism 1.
+  mechanisms: about 90% to mechanism 0 and 10% to mechanism 1 (split
+  `[58982, 6553]` of 65535). With half of mechanism 0's miner share burning
+  under v5, the v5 seat's holder then receives 45% of all miner emission
+  instead of 50%. Mechanism 1's 10% burns until payment starts.
 - **Inference miners (mechanism 1):** entry is by invitation at first. No
   relay image is released yet (the digest in
   `deploy/relay/docker-compose.yaml` is a placeholder), and the relay

@@ -635,6 +635,27 @@ def test_status_summaries_read_either_shape():
     assert miner.status_summary(None) == [] and miner.status_summary({"x": 1}) == []
 
 
+def test_a_key_with_another_issuers_prefix_is_refused_before_anything_is_sent(tmp_path):
+    # Seen on testnet (2026-11-27): an OpenRouter key in the openai key file was
+    # pushed, and OpenAI refused it only after the one push a relay takes.
+    def keyfile(name, text):
+        p = tmp_path / name
+        p.write_text(text)
+        p.chmod(0o600)
+        return str(p)
+
+    router_key = "sk-or-v1-" + "0" * 64
+    with pytest.raises(prov.Refusal) as e:
+        mixed = keyfile("a", "sk-proj-fine\n" + router_key + "\n")
+        prov.check_key_issuers(prov.keys_from([f"openai={mixed}"]))
+    assert "line 2" in str(e.value) and "OpenRouter" in str(e.value)
+    assert router_key not in str(e.value) and "0" * 16 not in str(e.value)
+    with pytest.raises(prov.Refusal):
+        prov.check_key_issuers(prov.keys_from([f"openai={keyfile('b', 'sk-ant-api03-x')}"]))
+    prov.check_key_issuers(prov.keys_from([f"anthropic={keyfile('c', 'sk-ant-api03-x')}"]))
+    prov.check_key_issuers(prov.keys_from([f"openai={keyfile('d', 'sk-proj-x')}"]))
+
+
 def test_the_detailed_summary_says_when_the_provider_refused_the_key():
     # The shape the registry answered on testnet (2026-11-27) for a relay whose
     # provider key was refused: the worker passes health checks, so its own

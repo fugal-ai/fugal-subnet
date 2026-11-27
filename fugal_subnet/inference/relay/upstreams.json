@@ -1,0 +1,53 @@
+{
+  "schema": "fugal.inference.upstreams/1",
+  "upstreams": [
+    {
+      "provider": "anthropic",
+      "class": "maker",
+      "host": "api.anthropic.com",
+      "paths": ["/v1/messages"],
+      "auth": "x-api-key",
+      "wire": "anthropic"
+    },
+    {
+      "provider": "openai",
+      "class": "maker",
+      "host": "api.openai.com",
+      "paths": ["/v1/chat/completions", "/v1/responses"],
+      "auth": "bearer",
+      "wire": "openai"
+    },
+    {
+      "provider": "google",
+      "class": "maker",
+      "host": "generativelanguage.googleapis.com",
+      "paths": ["/v1beta/models"],
+      "auth": "x-goog-api-key",
+      "wire": "gemini"
+    },
+    {
+      "provider": "redpill",
+      "class": "attested_host",
+      "host": "api.redpill.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
+    },
+    {
+      "provider": "nearai",
+      "class": "attested_host",
+      "host": "cloud-api.near.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
+    },
+    {
+      "provider": "tinfoil",
+      "class": "attested_host",
+      "host": "inference.tinfoil.sh",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
+    }
+  ]
+}

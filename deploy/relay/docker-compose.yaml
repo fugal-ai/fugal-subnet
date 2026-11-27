@@ -1,0 +1,48 @@
+# The inference relay as a dstack application. This file becomes the
+# `docker_compose_file` string inside app-compose.json, and sha256 of THAT
+# file's raw bytes is the app identity an approved entry names: every byte
+# here is part of what a verifier accepts. Change one and the entry must be
+# approved again.
+#
+# Nothing per-miner is in here, deliberately. The hotkey address, the node
+# secret and the provider keys arrive after boot over the sealed channel
+# (scripts/inference_provision.py), which is what lets every honest relay
+# share one compose hash. The upstream hosts are not here either: they are
+# upstreams.json inside the image, and there is no variable to set.
+#
+# Pin the image BY DIGEST. A tag that moves leaves this hash stable while the
+# code under it changes.
+#
+# STATUS: NOT RELEASED. The digest below is a placeholder (all zeros): no
+# relay image has been built or published, and this compose has never run on
+# real TDX. A release replaces the digest and freezes this file
+# (deploy/relay/README.md, "Release"). Do not deploy it as it stands.
+#
+# This directory is deploy/relay/, never deploy/dstack/: every frozen compose
+# under deploy/dstack/ is a router miner's identity, and a relay is not one.
+services:
+  relay:
+    image: ghcr.io/fugal-ai/fugal-inference-relay@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    restart: unless-stopped
+    ports:
+      - "8443:8443"   # relay port (TLS): the gateway calls it; attestation and health are open
+      - "8444:8444"   # provisioning port: firewall to the operator's IP only
+    volumes:
+      # The guest agent socket: how the relay asks for TDX+TPM attestations.
+      # Nothing else is mounted: the relay keeps no state, and its keys live
+      # in memory only.
+      - /var/run/dstack.sock:/var/run/dstack.sock
+    environment:
+      - PYTHONUNBUFFERED=1
+      # NOT set, on purpose: anything naming an upstream. The relay reads no
+      # environment variable for its hosts, its keys or its limits.
+    entrypoint:
+      - /app/.venv/bin/python
+      - -m
+      - fugal_subnet.inference.relay
+      - --port
+      - "8443"
+      - --provision-port
+      - "8444"
+      # NOT passed, on purpose: --mock-attestation. A compose that passes it
+      # has another hash, and its quotes verify nowhere.

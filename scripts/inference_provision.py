@@ -159,16 +159,17 @@ def check_key_issuers(provider_keys: dict[str, list[str]]) -> None:
 # relay restart to fix (one push per boot), so a known mismatch is refused here,
 # before anything is sent. Only the prefix is ever compared or named.
 KEY_ISSUER_PREFIXES = (
-    ("sk-or-", "OpenRouter (an aggregator, not a permitted upstream)"),
-    ("sk-ant-", "anthropic"),
+    # (prefix, the provider id that issues it, how to name it)
+    ("sk-or-", "openrouter", "OpenRouter (an aggregator, not a permitted upstream)"),
+    ("sk-ant-", "anthropic", "anthropic"),
 )
 
 
 def foreign_key_owner(provider: str, key: str) -> str | None:
     """The issuer a key's prefix names when it is not `provider`, else None."""
-    for prefix, issuer in KEY_ISSUER_PREFIXES:
-        if key.startswith(prefix) and not issuer.startswith(provider):
-            return issuer
+    for prefix, issuer, name in KEY_ISSUER_PREFIXES:
+        if key.startswith(prefix) and provider != issuer:
+            return name
     return None
 
 

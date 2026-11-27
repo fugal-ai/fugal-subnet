@@ -1947,6 +1947,7 @@ MECH1_MAY_IMPORT = frozenset({
     "fugal_subnet.tee.verify",
     "fugal_subnet.inference.artifact", "fugal_subnet.inference.pool",
     "fugal_subnet.inference.ledger_scorer", "fugal_subnet.inference",
+    "fugal_subnet.inference.activation",
     "fugal_subnet.chain_reads", "fugal_subnet.benchmarks", "fugal_subnet.benchmarks.slicer",
 })
 # The relay (fugal_subnet/inference/relay) is a separate program: what a
@@ -2024,7 +2025,10 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
        once in the loop's wait for the next epoch (the `if epoch_index is
        None` branch, before anything of the router's), under
        `_inference_retry_due`, with that wait's sleep shortened by what the
-       step took.
+       step took. Every one of the four hands the step the validator's
+       protocol schedule the same way (`schedule=schedule_tracker`), so the
+       scorer a step selects (activation.select) never depends on which path
+       asked.
     4. No mechanism-1 name is in a digest of mechanism 0's: its variables are
        in the two lists of MECH1_ENV_LISTS only (consensus inputs in one,
        operational in the other, no name in both, and no third list), and
@@ -2172,11 +2176,19 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                       f"end(s) of the epoch, {failed} failed one(s) and {waiting} wait(s); it "
                       "must be 2, 1 and 1 (the scored end, the no-proof end, after a failed "
                       "epoch, and asked again from the wait for the next epoch)")
-    total = sum(1 for n in ast.walk(tree) if isinstance(n, ast.Call)
-                and getattr(n.func, "id", "") == "_inference_step")
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", "") == "_inference_step"]
+    total = len(calls)
     if total != committed + failed + waiting:
         errors.append(f"neurons/validator.py: _inference_step is called {total} times, "
                       f"{total - committed - failed - waiting} of them outside main's four places")
+    for call in calls:
+        passed = [k.value for k in call.keywords if k.arg == "schedule"]
+        if not (len(passed) == 1 and isinstance(passed[0], ast.Name)
+                and passed[0].id == "schedule_tracker"):
+            errors.append(f"neurons/validator.py:{call.lineno} calls _inference_step without "
+                          "`schedule=schedule_tracker`: every call site hands mechanism 1 the "
+                          "same schedule view, or the scorer it selects depends on the path")
 
     # 4. no mechanism-1 name in a digest of mechanism 0's
     if root != ROOT:
@@ -2216,6 +2228,81 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
             for name in sorted(mech1_config & set(names)):
                 errors.append(f"{label}.REGISTERED registers fugal_subnet.config:{name}, a "
                               "mechanism-1 name")
+
+
+def check_mechanism_1_activation(errors: list[str], cfg=None, signers: bytes | None = None,
+                                 shipped_dir: Path | None = None) -> None:
+    """Mechanism 1's activation data as this release compiles it for finney
+    (fugal_subnet/inference/activation.py; docs/INVARIANTS.md, M5).
+
+    1. The ledger keys are exactly the documented form: distinct ids, 64 hex
+       characters, an integer window that does not close before it opens.
+    2. Each compiled block (FINNEY_INFERENCE_LEDGER_ON_BLOCK, _OFF_BLOCK) is
+       None or an epoch boundary under slicer.blocks_per_epoch, and a
+       deactivation block is after the activation block.
+    3. A compiled activation block comes with an https store URL and a key
+       whose window covers the first ledger it pays (the epoch before the
+       activation epoch): otherwise every validator would burn from it.
+    4. The newest signed schedule this release ships does not give either
+       block another value than the one compiled (the epoch would burn on
+       every node: activation.SCHEDULE_CONFLICT).
+
+    That the shipped state is OFF (no block compiled) is a test, not a check
+    here: a release that schedules the scorer passes this check.
+    """
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import protocol_schedule as ps
+    from fugal_subnet.benchmarks import slicer
+    from fugal_subnet.inference import activation
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    where = "fugal_subnet/config.py"
+    try:
+        keys = activation.compiled_keys(cfg.INFERENCE_LEDGER_KEYS)
+    except ValueError as e:
+        errors.append(f"{where}: INFERENCE_LEDGER_KEYS: {e}")
+        keys = ()
+    bpe = slicer.blocks_per_epoch(cfg.EPOCH_INTERVAL)
+    blocks = {}
+    for name in ("FINNEY_INFERENCE_LEDGER_ON_BLOCK", "FINNEY_INFERENCE_LEDGER_OFF_BLOCK"):
+        value = getattr(cfg, name, None)
+        if value is not None and (type(value) is not int or value < 0 or value % bpe):
+            errors.append(f"{where}: {name}={value!r} is not an epoch boundary ({bpe} blocks an "
+                          "epoch)")
+            value = None
+        blocks[name] = value
+    on, off = blocks["FINNEY_INFERENCE_LEDGER_ON_BLOCK"], blocks["FINNEY_INFERENCE_LEDGER_OFF_BLOCK"]
+    if on is not None and off is not None and off <= on:
+        errors.append(f"{where}: FINNEY_INFERENCE_LEDGER_OFF_BLOCK ({off}) is not after the "
+                      f"activation block ({on}): the scorer would never be on")
+    if on is not None:
+        url = str(cfg.FINNEY_INFERENCE_LEDGER_URL or "")
+        if not url.startswith("https://"):
+            errors.append(f"{where}: FINNEY_INFERENCE_LEDGER_ON_BLOCK is set and "
+                          "FINNEY_INFERENCE_LEDGER_URL is not an https URL")
+        first_paid = on // bpe - 1
+        if not any(k.accepts(first_paid) for k in keys):
+            errors.append(f"{where}: no INFERENCE_LEDGER_KEYS window covers ledger epoch "
+                          f"{first_paid}, the first one the activation block ({on}) pays")
+    newest = None
+    for _digest, (payload, sig) in sorted(ps.shipped_documents(shipped_dir).items()):
+        try:
+            doc = ps.verify(payload, sig, signers=signers)
+        except ps.ScheduleRefused:
+            continue                         # check_protocol_schedule reports it
+        if doc.chain == str(cfg.FINNEY_GENESIS_HASH).lower() and (
+                newest is None or doc.serial > newest.serial):
+            newest = doc
+    if newest is not None:
+        for name, compiled in ((activation.SCHEDULE_ON, on), (activation.SCHEDULE_OFF, off)):
+            scheduled = newest.get(name)
+            if compiled is not None and scheduled is not None and scheduled != compiled:
+                errors.append(f"{where}: mechanism 1's {name} is compiled at {compiled}, the "
+                              f"newest shipped schedule (serial {newest.serial}) says "
+                              f"{scheduled}: every validator on this release would burn")
 
 
 def check_v4_constants_in_digest(errors: list[str]) -> None:
@@ -3011,6 +3098,7 @@ def main(argv: list[str] | None = None) -> None:
     check_every_env_constant_classified(errors)
     check_v4_constants_in_digest(errors)
     check_mechanism_1_isolated(errors)
+    check_mechanism_1_activation(errors)
     check_documented_flags(errors)
     if v5_gate:
         check_v5_release(errors)            # every v4 condition is one of v5's

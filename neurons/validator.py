@@ -1410,7 +1410,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 if _inference_retry_due(inference_retry):
                     waited, inference_retry = _inference_step(
                         subtensor, wallet, netuid, inference_retry[1], inference_retry[2],
-                        live, inference_retry[0], blocks_per_epoch)
+                        live, inference_retry[0], blocks_per_epoch, schedule=schedule_tracker)
                 time.sleep(max(0.0, 30 - waited))
                 continue
             if epoch_index <= last_epoch_index:
@@ -1932,7 +1932,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 # Mechanism 1 (inference): after the epoch is committed.
                 _took, inference_retry = _inference_step(
                     subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
-                    blocks_per_epoch)
+                    blocks_per_epoch, schedule=schedule_tracker)
                 if once:
                     break
                 time.sleep(60)
@@ -2462,7 +2462,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             # subnet runs two or more mechanisms; never raises.
             _took, inference_retry = _inference_step(
                 subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
-                blocks_per_epoch)
+                blocks_per_epoch, schedule=schedule_tracker)
 
         except KeyboardInterrupt:
             logger.info("Validator stopped by user")
@@ -2485,7 +2485,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             inference_stepped_failed = inference_epoch[0]
             waited, inference_retry = _inference_step(
                 subtensor, wallet, netuid, inference_epoch[1], metagraph, live,
-                inference_epoch[0], blocks_per_epoch)
+                inference_epoch[0], blocks_per_epoch, schedule=schedule_tracker)
 
         if once:
             break
@@ -5262,7 +5262,7 @@ def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_fa
 
 
 def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
-                    blocks_per_epoch) -> tuple[float, tuple | None]:
+                    blocks_per_epoch, schedule=None) -> tuple[float, tuple | None]:
     """Mechanism 1 (inference), once the router's epoch has ended; returns the
     seconds it took and, when the answer was "not yet", what the loop's wait
     needs to ask again: (epoch index, boundary block, metagraph, the
@@ -5279,7 +5279,13 @@ def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, 
     failed, and from the wait for the next epoch while an answer was "not
     yet". The step returns inside its own time budget and does not start
     where that budget could reach the next epoch; this never raises (I6;
-    docs/INVARIANTS.md, "Mechanism 1").
+    docs/INVARIANTS.md, "Mechanism 1"). Which scorer runs is the epoch's
+    block's (`activation.select`): before the activation block the step burns
+    once and is done; from it on, a "not yet" is asked again.
+
+    `schedule` is this validator's protocol schedule tracker (None while the
+    schedule is off): mechanism 1 reads its view, which the router's loop has
+    already advanced, and never advances or writes it (M5).
     """
     started = None
     try:
@@ -5291,6 +5297,7 @@ def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, 
             deadline_block=_weights_deadline(epoch_index, blocks_per_epoch),
             resolve_burn_uid=lambda: resolve_burn_uid(subtensor, netuid, boundary_block,
                                                       metagraph, live),
+            schedule_view=schedule.view if schedule is not None else None,
         )
         ended = time.monotonic()
         # Five blocks between asks: the ledger is published a few blocks
@@ -5345,8 +5352,9 @@ def _mechanism_1_switch_warning(enabled: bool, log_dir: str) -> str | None:
     return (f"FUGAL_INFERENCE_MECH1=0, but the last mechanism-1 vector this validator submitted "
             f"(block {last.get('block')}, UIDs {uids}) pays miners. Switched off, the step "
             "submits nothing, and that vector stays in force on chain and keeps paying. To stop "
-            "paying, switch the step back on with FUGAL_INFERENCE_SCORER=burn: it then submits "
-            "the burn vector each epoch.")
+            "paying, switch the step back on with FUGAL_INFERENCE_SCORER=burn, the emergency "
+            "switch (honoured on every network, finney included): it then submits the burn "
+            "vector each epoch.")
 
 
 def _warn_if_mechanism_1_off_while_paying() -> None:

@@ -818,9 +818,11 @@ def test_the_step_with_the_ledger_scorer_never_raises(world, net, monkeypatch):
         net.last_update.clear()
         statuses.append(step(net, world).status)
     # a field or a price that cannot be read: not yet. A genesis that cannot
-    # be read: treated as finney, where no key is pinned, so all-burn.
+    # be read: treated as finney, where no release sets an activation block,
+    # so burn-only (the ledger scorer is not even asked).
     assert statuses == [mech1.PENDING, mech1.PENDING, mech1.SET]
-    assert net.submits == [([world.burn_uid], [TOTAL], True)]
+    assert net.submits == []
+    assert net.float_submits == [([world.burn_uid], [1.0], True)]
 
 
 def test_mechanism_0_is_not_read_or_written_by_the_ledger_scorer(world, net):

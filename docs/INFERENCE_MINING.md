@@ -195,13 +195,14 @@ eligible. If it is not eligible, see
 
 **What is built today.** Validators already have the mechanism-1 step: once the
 subnet runs a second mechanism, each validator sets its mechanism-1 weights
-every epoch. The rule below is built and switched off: by default the whole of
-that weight goes to the burn UID, and no release pins the key the gateway's
-record must be signed with, so mechanism 1 pays no miner yet
-(`FUGAL_INFERENCE_MECH1` and `FUGAL_INFERENCE_SCORER` in the
-[Validator Guide](VALIDATOR_GUIDE.md); [INVARIANTS.md](INVARIANTS.md),
-"Mechanism 1" and "Mechanism 1: the ledger scorer"). *Its final form, and the
-block it starts at: to be confirmed.*
+every epoch. The rule below is built and switched off: it turns on at a block
+a release sets (the same block on every validator), and no release sets one
+or pins the key the gateway's record must be signed with, so the whole of
+that weight goes to the burn UID and mechanism 1 pays no miner yet
+("Mechanism 1's scorer" in the [Validator Guide](VALIDATOR_GUIDE.md);
+[INVARIANTS.md](INVARIANTS.md), "Mechanism 1", M5 and "Mechanism 1: the
+ledger scorer"). *Its final form, and the block it starts at: to be
+confirmed.*
 
 For every request your relay serves, you earn:
 

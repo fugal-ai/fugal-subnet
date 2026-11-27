@@ -304,16 +304,19 @@ def read_chain(subtensor, ledger, *, netuid: int, current_block: int,
 
 
 def decide(subtensor, epoch, *, current_block: int, deadline_block: int, base_url=None,
-           keys=None, fetch=None) -> Decision:
+           keys=None, fetch=None, key_accepts=None) -> Decision:
     """Mechanism 1's vector for the validator's `epoch`, from the ledger of
     the epoch before it. Never raises: anything unforeseen is all-burn.
 
     `base_url`, `keys` and `fetch` default to the configured store, the keys
-    pinned for this chain and `artifact.fetch`.
+    pinned for this chain and `artifact.fetch`. `key_accepts(key_id,
+    ledger_epoch)`, when given, says whether the key that signed may sign for
+    the ledger's epoch (`activation.Selection.accepts`); a ledger signed
+    outside its key's window is refused (all-burn, `key_outside_window`).
     """
     try:
         return _decide(subtensor, epoch, int(current_block), int(deadline_block), base_url, keys,
-                       fetch)
+                       fetch, key_accepts)
     except Exception as e:  # noqa: BLE001 - a scorer that fails pays nobody
         try:
             return _burn(epoch, "scorer_error", f"{type(e).__name__}: {e}")
@@ -321,7 +324,8 @@ def decide(subtensor, epoch, *, current_block: int, deadline_block: int, base_ur
             raise RuntimeError("the ledger scorer could not form a vector") from None
 
 
-def _decide(subtensor, epoch, current_block, deadline_block, base_url, keys, fetch) -> Decision:
+def _decide(subtensor, epoch, current_block, deadline_block, base_url, keys, fetch,
+            key_accepts=None) -> Decision:
     from fugal_subnet import config
     from fugal_subnet.benchmarks import slicer
     from fugal_subnet.inference import artifact, pool
@@ -337,10 +341,14 @@ def _decide(subtensor, epoch, current_block, deadline_block, base_url, keys, fet
     epoch_id = slicer.epoch_id_for_block(index)
     here = {"ledger_epoch": epoch_id}
 
-    if base_url is None:
-        base_url = config.INFERENCE_LEDGER_URL
-    if keys is None:
-        keys = artifact.pinned_keys(_genesis_hash(subtensor))
+    if base_url is None or keys is None:
+        from fugal_subnet.inference import activation
+
+        genesis = _genesis_hash(subtensor)
+        if base_url is None:
+            base_url = activation.shipped(genesis).base_url
+        if keys is None:
+            keys = artifact.pinned_keys(genesis)
     if not base_url or not keys:
         return _burn(epoch, "not_configured", "the ledger scorer needs a store URL and a pinned "
                                               "signing key; this validator has "
@@ -369,6 +377,9 @@ def _decide(subtensor, epoch, current_block, deadline_block, base_url, keys, fet
                                  epoch_id_of=slicer.epoch_id_for_block)
     except artifact.Refused as e:
         return _burn(epoch, e.reason, e.detail, here)
+    if key_accepts is not None and not key_accepts(ledger.key_id, ledger.epoch_index):
+        return _burn(epoch, "key_outside_window", f"key {ledger.key_id!r} does not sign for "
+                                                  f"ledger epoch {ledger.epoch_index}", here)
 
     try:
         # Before any chain read: a ledger whose blocks are impossible is

@@ -6898,7 +6898,8 @@ second mechanism cannot reach the first.
    `CONSENSUS_ENV_INPUTS_MECH1`
    (`FUGAL_INFERENCE_TEE_MEASUREMENTS`, the relay's approved list, kept apart
    from the router miner's: `docs/APPROVED_ENTRY_ROTATION.md`, "Relay image
-   list"). A mechanism-1 variable in a list a mechanism-0 digest covers, in
+   list"; and another chain's `FUGAL_INFERENCE_LEDGER_ON_BLOCK` and
+   `_OFF_BLOCK`, M5). A mechanism-1 variable in a list a mechanism-0 digest covers, in
    both lists, or in a third list fails the check. Its constants are
    classified `NOT_V4` name by name, so a constant added to the package fails
    `consensus_v4.problems()` until it is classified, and none is registered.
@@ -6932,7 +6933,11 @@ when it runs is that list and nothing heavy), and
    for the next epoch (`if epoch_index is None:`) asks again every 60 seconds
    (five blocks), its 30-second sleep shortened by what the step took, until
    the epoch is set or the step answers that it can no longer submit. Four
-   call sites in all, and no other.
+   call sites in all, and no other, and each hands the step the validator's
+   protocol schedule the same way (`schedule=schedule_tracker`), so the
+   scorer an ask selects (M5) does not depend on which path asked. Before
+   the activation block the step burns once and is done (its answer is not
+   "not yet"); from it on, a ledger not published yet is asked again.
 2. **Why it runs after a failed epoch at all.** Mechanism 1's weights depend
    on nothing the router computes. Skipping the step whenever the router's
    epoch raised would let one fault stop both mechanisms, and a validator
@@ -6972,7 +6977,9 @@ one chain read alongside the router's, as any slow read could before.
 then submits nothing, and the last mechanism-1 vector this validator submitted
 **stays in force on chain and keeps paying** what it paid. To stop mechanism 1
 paying miners, leave the step on and set `FUGAL_INFERENCE_SCORER=burn`: each
-epoch's vector is then the burn vector. A validator started with the step off
+epoch's vector is then the burn vector. It is the one emergency switch, and
+it is honoured on every network, finney included: it can only reduce payouts,
+so it is the one local mechanism-1 setting finney does not ignore (M5). A validator started with the step off
 while its last submitted vector pays miners logs a warning saying so
 (`neurons/validator._warn_if_mechanism_1_off_while_paying`, read from its own
 `inference.jsonl`).
@@ -7040,7 +7047,90 @@ send and log nothing). On a real local chain:
 `python scripts/dress_rehearsal.py --scenario inference_mech1` (Docker, not
 part of "all"; `scripts/dress_rehearsal_inference.py`).
 
-### Mechanism 1: the ledger scorer (built, off; `FUGAL_INFERENCE_SCORER=ledger`)
+### M5 — the ledger scorer is on by block, from the release, never by a local setting on finney
+
+Which scorer decides an epoch's mechanism-1 weights is
+`activation.select(epoch, the release's data, the schedule's view)`:
+burn-only before the activation block, the signed ledger (L1-L8 below) from
+it, burn-only again from the deactivation block. Nobody coordinates a
+switch-over: every validator on a release that carries the block changes
+scorer at the same epoch, and needs no mechanism-1 variable to do it.
+
+1. **A pure function of the block and shipped data.** The data is the
+   release's (`activation.shipped`): finney's two blocks
+   (`config.FINNEY_INFERENCE_LEDGER_ON_BLOCK`, `_OFF_BLOCK`), its store
+   (`FINNEY_INFERENCE_LEDGER_URL`) and the ledger keys
+   (`INFERENCE_LEDGER_KEYS`). The selection reads no chain, no network and
+   nothing a node accumulates, so a validator that starts after the
+   activation block answers exactly as one that ran through it. **Shipped
+   OFF**: no release sets a block, a store or a key.
+2. **The signed schedule may set a block the release leaves None.** Once a
+   release switches the protocol schedule on (I1 above), a schedule may name
+   `inference_ledger_on` and `inference_ledger_off`. The fold that adopts it
+   is mechanism 0's, unchanged: signed by a listed key, serial forward only
+   (no replay), every block an epoch boundary set, moved or removed at least
+   `SCHEDULE_LEAD_EPOCHS` ahead and never after it passed. Mechanism 1 only
+   reads the view the validator's loop already holds (`ScheduleView.block`,
+   `certain_through`); it registers nothing in `config.SCHEDULE_SWITCHES`
+   (in the v5 digest) and changes no schedule code. A schedule carries
+   blocks only, so the store and the keys come from the release alone. A
+   compiled block takes precedence; a schedule that names it with another
+   block makes the epoch burn on every node (`schedule_conflict`), and an
+   epoch past the view's `certain_through` burns (`schedule_unresolved`).
+   Setting the off block at or before the on block cancels an activation.
+3. **No local setting enables it early on finney.** On finney, and on a
+   chain whose genesis hash cannot be read, `FUGAL_INFERENCE_SCORER=ledger`,
+   `FUGAL_INFERENCE_LEDGER_ON_BLOCK`, `_OFF_BLOCK`, `_URL` and `_KEYS` are
+   ignored (logged once). The one local setting finney honours is
+   `FUGAL_INFERENCE_SCORER=burn`, which forces burn-only and can only reduce
+   payouts. Another chain (a rehearsal, a test network) configures all of it
+   locally; a local value that is not one burns the epoch.
+4. **Boundaries.** Every block is an epoch boundary under
+   `slicer.blocks_per_epoch` (the one epoch function); one that is not burns
+   the epoch, and the release check refuses it.
+5. **Key windows.** Each ledger key carries the ledger epochs it signs for
+   (`first_epoch`, optional `last_epoch`). A ledger whose signer is outside
+   its window is refused (`key_outside_window`, all-burn), so the gateway's
+   key is rotated at an epoch by shipping the next key ahead with a later
+   `first_epoch` and closing the old one.
+6. **Mixed versions.** A validator on a release without the block keeps
+   burning; one on a release without this module keeps its own scorer, which
+   burns by default. Until every validator runs the release, mechanism 1's
+   weights differ between the two groups: the old ones' weight goes to the
+   burn UID. Yuma consensus clips each miner's weight to what a stake
+   majority gives it, so until validators holding a majority of stake run
+   the release, mechanism 1 stays close to all-burn, and the validators on
+   the minority side earn less of mechanism 1's validator dividends
+   meanwhile. No one is paid who should not be. **Mechanism 0 is
+   unaffected either way**: M1 holds, and no mechanism-0 score, reveal or
+   digest reads anything of this (the v4 section stays v0.7.0's, the v5
+   section is unchanged).
+
+The first ledger an activation pays is the one of the epoch before the
+activation epoch (the validator's epoch E scores the ledger of E - 1, L7).
+
+Checks: `tests/test_inference_activation.py`
+(`test_the_shipped_state_is_off`,
+`test_burn_before_the_block_the_ledger_from_it_and_burn_from_the_off_block`,
+`test_the_answer_reads_nothing_a_node_accumulates`,
+`test_the_answer_with_a_schedule_is_the_same_for_a_node_that_starts_late`,
+`test_on_finney_no_local_setting_turns_it_on_moves_it_or_repoints_it`,
+`test_the_operator_override_only_turns_it_off`,
+`test_an_activation_block_must_be_an_epoch_boundary`,
+`test_rotation_at_an_epoch`,
+`test_a_ledger_signed_outside_its_keys_window_is_refused`,
+`test_a_forged_schedule_entry_changes_nothing`,
+`test_a_replayed_schedule_entry_changes_nothing`,
+`test_a_schedule_cannot_set_a_block_inside_its_lead_or_off_a_boundary`,
+`test_a_schedule_that_contradicts_the_release_burns_and_one_that_agrees_does_not`,
+`test_an_epoch_the_schedule_does_not_decide_burns`,
+`test_activation_is_in_no_digest_and_mechanism_0_does_not_read_it`,
+`test_the_release_check_catches`), the attack suite's switch cases (below),
+`check_safety_invariants.check_mechanism_1_activation` (the compiled data:
+boundaries, an activation with a store and a covering key, no shipped
+schedule that contradicts it) and `tests/test_consensus_v4_frozen.py`.
+
+### Mechanism 1: the ledger scorer (built, off until a release's activation block; M5)
 
 The second scorer for mechanism 1 (`fugal_subnet/inference/artifact.py`,
 `pool.py`, `ledger_scorer.py`; selected in `mech1._step`). An owner-run
@@ -7055,9 +7145,10 @@ burn        = 65535 - sum(w_i)                      -> the burn UID
 
 A miner is paid a dollar of emission for a dollar served while the pool
 covers what was served, pro rata when it does not; what nobody earned burns.
-It is **off**: the default scorer is still `burn_everything`, no release pins
-a ledger signing key (`config.INFERENCE_LEDGER_KEYS` is empty), and without
-a pinned key the ledger scorer burns everything too. M1 to M4 above hold
+It is **off**: no release sets an activation block (M5), so every epoch
+runs `burn_everything`; no release pins a ledger signing key
+(`config.INFERENCE_LEDGER_KEYS` is empty) or a store, and without them the
+ledger scorer burns everything too. M1 to M4 above hold
 unchanged; L1 to L8 are what the ledger scorer adds. What is trusted: the
 holder of the pinned key, for the dollar figures (a validator cannot see a
 buyer's request). What is not: the store the files are read from, the
@@ -7093,10 +7184,11 @@ equal); that the summary's row count and `total_earnings_ndollars` are the
 rows'. The schema copies under `fugal_subnet/inference/schemas/` are pinned
 by sha256 to the gateway's.
 
-The pinned keys are compiled (`config.INFERENCE_LEDGER_KEYS`). On finney,
-and on a chain whose genesis hash cannot be read, no environment variable
-adds one; elsewhere `FUGAL_INFERENCE_LEDGER_KEYS` does, so a local chain's
-rehearsal can sign its own ledger.
+The pinned keys are compiled (`config.INFERENCE_LEDGER_KEYS`), each with
+the ledger epochs it signs for (M5.5). On finney, and on a chain whose
+genesis hash cannot be read, no environment variable adds one; elsewhere
+`FUGAL_INFERENCE_LEDGER_KEYS` does, so a local chain's rehearsal can sign its
+own ledger.
 
 Checks: `tests/test_inference_scorer_artifact.py` (every rule above, each
 with the artifact signed correctly so it is refused for its own rule;
@@ -7373,7 +7465,15 @@ understated or above the pool, a pool that is not the chain's, a spot price
 pushed down in the pinned block, a pinned block that suits (inside the epoch, one block early,
 one block late), a UID that changed hands, an unregistered earner, one
 miner listed twice under another spelling, dust earners, a store that
-withholds or is slow or answers a compressed bomb, an empty field, a stale price. Each case names what it
+withholds or is slow or answers a compressed bomb, an empty field, a stale
+price; and the switch (M5): a
+local setting that tries to turn the scorer on, move its block or add a key
+on finney, the burn-only override after activation, an activation block that
+is not a boundary, a key used before or after its window, a schedule that
+contradicts the release or does not decide the epoch yet, a ledger after
+deactivation. (A forged or replayed schedule document is refused by the
+schedule's own fold; `tests/test_inference_activation.py` runs that fold on
+signed documents, since the package may not import it.) Each case names what it
 would gain; BLOCKED means nothing is paid on it, SURVIVED that it is scored
 and the gain did not happen, BROKEN that a miner is paid what it should not
 be. `tests/test_inference_scorer_attacks.py` holds every case and shows the

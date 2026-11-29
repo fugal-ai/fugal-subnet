@@ -176,8 +176,7 @@ equals the router miner image's, and the gateway's real verifier accepted the
 relay's attestation and refused every tampered case. **Not run in that test:**
 whether the relay sees each caller's real source address, a container-only
 crash (as opposed to a VM restart), and any region other than `us-central1`.
-TO CONFIRM against the test record which of the other items below it
-observed; until then treat an item as unconfirmed. Recommendation from that
+Treat every item below as unconfirmed for the release image. Recommendation from that
 test: create the relay VM (and a router miner VM) with no service account.
 
 Each of these is believed true and none has been checked for the release image:

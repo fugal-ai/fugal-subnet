@@ -2,8 +2,8 @@
 #
 #     docker build -f deploy/relay/Dockerfile .
 #
-# STATUS: this file has never been built into a published image, and no image
-# from it has run on real TDX. See deploy/relay/README.md, "Release".
+# STATUS: no release image has been built or published from this file; a test
+# build ran once on real TDX. See deploy/relay/README.md, "Release".
 #
 # Same base, by the same digest, as the miner image (the repository's
 # Dockerfile): one base to review, and a trust store and Python already known

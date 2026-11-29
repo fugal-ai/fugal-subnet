@@ -414,7 +414,7 @@ be confirmed.*
 
 ## Not Yet Available
 
-- **Clouds other than GCP.** Only the GCP base measurement is approved.
+- **Clouds other than GCP.** Only GCP is supported for the first image.
 - **Cloud-account upstreams.** A relay cannot use a key from a cloud provider's
   hosted model service. Only makers called directly and the fixed attested
   hosts are permitted.

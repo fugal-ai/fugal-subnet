@@ -4,6 +4,86 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-30
+
+### Upgrade before block 9,628,200 (about 16:27 UTC on 2026-12-01): mechanism 1 (inference) starts paying
+- **What this release is.** It schedules mechanism 1's payment on mainnet.
+  It compiles the activation block (`config.FINNEY_INFERENCE_LEDGER_ON_BLOCK`
+  = 9,628,200, epoch 26745), the ledger store
+  (`FINNEY_INFERENCE_LEDGER_URL` = `https://fugalai.com/ledger`) and the
+  gateway's ledger signing key (`INFERENCE_LEDGER_KEYS`: key id `a45aa4d1e8aeb43d`,
+  valid from ledger epoch 26744). No deactivation block.
+- **Before the block,** a v0.10.0 validator does what v0.9.0 does: while
+  the subnet runs two mechanisms it sets mechanism-1 weights all to the burn
+  UID, now logged `burn-only (before_activation)` instead of
+  `burn-only (not_scheduled)`.
+- **From the block,** in each epoch E it fetches the gateway's signed ledger
+  of epoch E-1, verifies it against the pinned key and the chain values at
+  the ledger's pinned block, and sets mechanism-1 weights from the dollars
+  each miner served. Any failure burns that epoch. A ledger that is late is
+  asked for again about every minute until 30 blocks before the weights
+  deadline, then that epoch burns.
+- **If the subnet still runs one mechanism at the block,** nothing happens
+  until it runs two: the mechanism-1 step reads the count and stops, as in
+  v0.9.0 (no fetch, no submission). Mechanism 0 is not affected either way.
+- **Mechanism 0 is unchanged:** no constant, score, reveal or consensus
+  digest moves (the activation values are mechanism 1 only and in no
+  digest).
+- **Validators:** `git pull && uv sync --locked --extra tee`, `uv run python
+  neurons/validator.py --check`, restart, before the block. Nothing to
+  configure. Outbound HTTPS to `fugalai.com` is needed from the block on.
+  Emergency switch: `FUGAL_INFERENCE_SCORER=burn` (not
+  `FUGAL_INFERENCE_MECH1=0`). A validator still on v0.9.0 after the block
+  keeps burning mechanism 1; while validators holding most of the stake run
+  v0.10.0, the miners are paid. Details: `docs/VALIDATOR_GUIDE.md`,
+  "Upgrading" and "Mechanism 1's scorer".
+- **Changed since the v0.9.0 notice: the emission split is 50/50.** The
+  subnet owner's split call is `[32768, 32767]` of 65535 (mechanism 0,
+  mechanism 1), not `[58982, 6553]` as v0.9.0's notes said. No code reads a
+  fixed split: validators and the gateway read it from the chain.
+- **Router miners (mechanism 0):** nothing to do. From the split, mechanism 0
+  receives half of the miner emission; with half of mechanism 0's share
+  burning under v5, the v5 seat's holder then receives 25% of all miner
+  emission (50% before the split).
+- **Inference miners (mechanism 1):** mechanism 1 receives the other half of
+  the miner emission. A miner's weight is capped by the dollars it served
+  (`docs/INFERENCE_MINING.md`, "How Payment Works"); what is not earned
+  burns. The first relay image is released:
+  `ghcr.io/fugal-ai/fugal-inference-relay@sha256:a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159`,
+  frozen compose `deploy/relay/app-compose.frozen-2026-11-29-finney.json`,
+  approved entry in the signed tag `inference-image-v2026.11.29`
+  (`f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`).
+  Four providers: OpenAI, Anthropic, Google (Gemini API) and OpenRouter;
+  each served one real request through that image on a live GCP TD on
+  2026-11-29. Entry is by invitation. In each epoch a validator pays the
+  previous epoch's ledger, and only while the subnet runs two mechanisms: the
+  first ledger that can be paid is epoch 26744's (the epoch before the
+  block). If the subnet is not yet running two mechanisms at the block, the
+  first ledger paid is the one before the first epoch in which it does, and
+  earlier ledgers are never paid. Guide: `docs/INFERENCE_MINING.md`.
+- **Not checked yet:** a paid epoch on mainnet; the ledger store at
+  `https://fugalai.com/ledger` serving a real ledger to a validator; the
+  relay's view of callers' source addresses, a container-only crash, two
+  quotes at once, regions other than `us-central1`. The relay code ships
+  more providers than the image lists; they are not usable until a later
+  image adds them after their own real test.
+
+### Added — mechanism 1: the first relay image
+- The relay source the image was built from (the measured relay build,
+  commit `7be3d53`): the upstream list trimmed to the four tested providers,
+  the wider relay code (more wire formats and provider rules, a Vertex AI
+  token path and logging check, OpenRouter's BYOK refusal) and its tests.
+  The image's `fugal_subnet/config.py` and `__init__.py` are 0.9.0's, and
+  its `fugal_subnet/inference/__init__.py` differs from this release's only
+  in the docstring: the relay reads neither the version nor any mechanism-1
+  ledger value.
+- `deploy/relay/docker-compose.yaml` pins the image by digest and is byte
+  for byte the compose that was measured; its header comment still says
+  "NOT RELEASED", because those bytes are inside the compose hash.
+- `scripts/release.py validator-tag` refuses while `fugal_subnet/config.py`
+  says `PLACEHOLDER`.
+- Package version 0.10.0.
+
 ## [0.9.0] - 2026-11-29
 
 ### Upgrade before block 9,614,410 (about 18:30 UTC on 2026-11-29), the earliest block at which the second mechanism is added: mechanism 1 (inference) ships switched off

@@ -427,22 +427,24 @@ def test_the_address_codec_is_the_sdks():
 
 # ── the pinned keys ─────────────────────────────────────────────────────────
 
-def test_no_release_pins_a_production_key():
-    """The switch that selects the ledger scorer cannot make a validator pay
-    anyone on finney: there is no key to believe a ledger by."""
+def test_the_release_pins_exactly_one_ledger_key_and_no_local_setting():
+    """Release 0.10.0 pins one ledger key, compiled; nothing local adds or
+    moves one on finney (an environment key counts only off finney, below)."""
     from fugal_subnet import config
 
-    assert config.INFERENCE_LEDGER_KEYS == {}
+    assert len(config.INFERENCE_LEDGER_KEYS) == 1
     assert config.INFERENCE_SCORER == ""             # unset: follow the release
     assert config.INFERENCE_LEDGER_URL == ""
-    assert config.FINNEY_INFERENCE_LEDGER_URL is None
-    assert config.FINNEY_INFERENCE_LEDGER_ON_BLOCK is None
-    assert artifact.pinned_keys(config.FINNEY_GENESIS_HASH) == {}
+    assert config.FINNEY_INFERENCE_LEDGER_URL == "https://fugalai.com/ledger"
+    pinned = artifact.pinned_keys(config.FINNEY_GENESIS_HASH)
+    assert set(pinned) == set(config.INFERENCE_LEDGER_KEYS)
+    assert all(len(v) == 32 for v in pinned.values())
 
 
 def test_an_environment_key_counts_only_off_finney(monkeypatch):
     from fugal_subnet import config
 
+    monkeypatch.setattr(config, "INFERENCE_LEDGER_KEYS", {})   # as a release with no key
     key = world_of.public_bytes(world_of.signing_key(1))
     monkeypatch.setattr(config, "INFERENCE_LEDGER_KEYS_ENV", f"rehearsal={key.hex()}")
     assert artifact.pinned_keys("0x" + "11" * 32) == {"rehearsal": key}

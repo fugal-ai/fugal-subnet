@@ -16,6 +16,18 @@
         --key-file openai=~/.fugal/openai.keys \
         --out relay-worker.json
 
+    Vertex AI's host names a region, given here and fixed in the relay until
+    it restarts (docs/INFERENCE_UPSTREAMS.md):
+
+        --key-file vertex=~/.fugal/vertex-sa.json --region vertex=us-central1 \
+        --models vertex=gemini-2.5-pro,gemini-2.5-flash
+
+    The relay serves only the models given, and only while each one's
+    provider-side logging reads off (docs/INFERENCE_UPSTREAMS.md).
+
+    For Vertex AI the key file is the service account's JSON key file, one
+    key per file (mode 0600 like every key file).
+
 What happens, in this order, and nothing is sent before the step above it
 passes:
 
@@ -90,9 +102,14 @@ TERMS_SUMMARY = (
     "  compliance is yours, and the operator is not liable for a provider's action.",
     "You supply only capacity you are authorised to supply, from the permitted",
     "  upstreams built into the relay image, and keep to the discounts you declare.",
+    "You offer each model under the provider that serves it, so it carries that",
+    "  provider's true class; mislabelled supply can be suspended.",
     "You are paid in the subnet's alpha, not dollars: weight is dollars served over",
     "  the larger of the epoch's pool and all miners' earnings. You pay your provider",
     "  bill yourself and carry the price and scaling risk.",
+    "You keep provider-side logging, storage and review of request and response",
+    "  content off for the accounts you supply, and turn on no-retention settings",
+    "  where they exist; a breach can remove the hotkey.",
     "A worker that fails its checks can be suspended, and earns nothing meanwhile.",
 )
 
@@ -127,8 +144,10 @@ def node_secret_from(path: str) -> str:
     return read_private(path, "node secret file").decode("ascii", "replace").strip()
 
 
-def keys_from(specs) -> dict[str, list[str]]:
-    """{provider: keys} from --key-file PROVIDER=PATH values."""
+def keys_from(specs, listed=None) -> dict[str, list[str]]:
+    """{provider: keys} from --key-file PROVIDER=PATH values. For a provider
+    whose upstream mints tokens from a service account, the file is one
+    service-account JSON key, taken whole."""
     out: dict[str, list[str]] = {}
     for spec in specs or []:
         provider, eq, path = spec.partition("=")
@@ -137,6 +156,12 @@ def keys_from(specs) -> dict[str, list[str]]:
         if provider in out:
             raise Refusal(f"--key-file names {provider} twice; put its keys in one file")
         text = read_private(path, f"{provider} key file").decode("utf-8", "replace")
+        upstream = (listed or {}).get(provider)
+        if upstream is not None and upstream.auth == "google-service-account":
+            out[provider] = [text.strip()] if text.strip() else []
+            if not out[provider]:
+                raise Refusal(f"{provider} key file is empty")
+            continue
         keys = [line.strip() for line in text.splitlines() if line.strip()]
         if not keys:
             raise Refusal(f"{provider} key file is empty")
@@ -158,11 +183,45 @@ def check_key_issuers(provider_keys: dict[str, list[str]]) -> None:
 # refused by that provider only after the relay is provisioned, which costs a
 # relay restart to fix (one push per boot), so a known mismatch is refused here,
 # before anything is sent. Only the prefix is ever compared or named.
+#
+# Only prefixes the issuer documents as its own are listed, and only ones no
+# other listed provider's keys can start with. Many providers issue keys that
+# start with a bare "sk-" or document no format at all; those are not refused,
+# because a wrong refusal would stop a good push. Each issuer is a provider id
+# in upstreams.json (tests/test_inference_relay_scripts.py holds that).
 KEY_ISSUER_PREFIXES = (
     # (prefix, the provider id that issues it, how to name it)
-    ("sk-or-", "openrouter", "OpenRouter (an aggregator, not a permitted upstream)"),
+    ("sk-or-", "openrouter", "openrouter"),           # documented as sk-or-v1-<64 hex>
     ("sk-ant-", "anthropic", "anthropic"),
+    ("sk-engy-", "engy", "engy"),
+    ("cpk_", "chutes", "chutes"),
+    ("ci_live_", "examplereseller", "examplereseller"),
 )
+
+
+def targets_from(regions, models=()) -> dict[str, dict]:
+    """provider_targets from --region and --models values (PROVIDER=VALUE
+    each). Shapes only: the relay checks the values against its own list, and
+    so does keys.validate_payload before anything is sent."""
+    out: dict[str, dict] = {}
+
+    def pairs(specs, flag):
+        seen = {}
+        for spec in specs or []:
+            provider, eq, value = spec.partition("=")
+            if not eq or not provider or not value:
+                raise Refusal(f"{flag} takes PROVIDER=VALUE")
+            if provider in seen:
+                raise Refusal(f"{flag} names {provider} twice")
+            seen[provider] = value
+        return seen
+
+    for provider, value in pairs(regions, "--region").items():
+        out.setdefault(provider, {})["region"] = value
+    for provider, value in pairs(models, "--models").items():
+        out.setdefault(provider, {})["models"] = [m.strip() for m in value.split(",")
+                                                  if m.strip()]
+    return out
 
 
 def foreign_key_owner(provider: str, key: str) -> str | None:
@@ -477,9 +536,16 @@ def provision(provision_address: str, relay_url: str, payload: dict, *, approved
             raise Refusal("the relay's attestation document carries no quote") from None
         facts = check_quote(quote, expected, **{
             **expect, "tpm_intermediates": tpm_intermediates or carried or None})
-    slots = [{"provider": p, "slots": s} for p, s in keys.slots_for(payload).items()]
-    if doc["providers"] != slots:
-        raise Refusal("the relay reports other slots than our keys make")
+    slots = keys.provider_report(payload, providers)
+    # Each row's provider-side logging state is the relay's live reading
+    # (logging_check.py), shown to the operator, not part of the record.
+    logging_states = {row["provider"]: row.get("logging", {}) for row in doc["providers"]}
+    if [{k: v for k, v in row.items() if k != "logging"} for row in doc["providers"]] != slots:
+        raise Refusal("the relay reports other slots, or other cloud hosts, than our keys and "
+                      "values make")
+    for provider, state in sorted(logging_states.items()):
+        print(f"  {provider:<16} provider-side logging: {state.get('state', 'not reported')}"
+              + "".join(f"; {m['model']} {m['state']}" for m in state.get("models", [])))
     return {
         "hotkey": doc["hotkey"],
         "relay": relay_url.rstrip("/"),
@@ -572,6 +638,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="0600 file holding the node secret as hex; made if absent")
     ap.add_argument("--key-file", action="append", default=[], metavar="PROVIDER=PATH",
                     help="0600 file of one provider's API keys, one per line (repeatable)")
+    ap.add_argument("--region", action="append", default=[], metavar="PROVIDER=REGION",
+                    help="The Vertex AI region (vertex, vertex_anthropic), one of the image's "
+                         "list")
+    ap.add_argument("--models", action="append", default=[], metavar="PROVIDER=A,B",
+                    help="The Vertex publisher models the relay may serve (vertex, "
+                         "vertex_anthropic), comma-separated")
     ap.add_argument("--out", default="relay-worker.json",
                     help="Where the public worker record is written")
     ap.add_argument("--dry-run", action="store_true",
@@ -635,19 +707,31 @@ def _run(args) -> int:
     from fugal_subnet.inference.relay import upstreams as upstream_list
     from fugal_subnet.tee.provision import ProvisionError
 
+    listed = upstream_list.load()
     payload = {
         "hotkey_ss58": args.hotkey_ss58,
         "node_secret": node_secret_from(args.node_secret_file),
-        "provider_keys": keys_from(args.key_file),
+        "provider_keys": keys_from(args.key_file, listed),
     }
+    targets = targets_from(args.region, args.models)
+    if targets:
+        payload["provider_targets"] = targets
     try:
-        payload = keys.validate_payload(payload, upstream_list.load())
+        payload = keys.validate_payload(payload, listed)
     except ProvisionError as e:
         raise Refusal(f"not pushed: {e}") from None
     check_key_issuers(payload["provider_keys"])
     print(f"hotkey             {payload['hotkey_ss58']}")
-    for provider, slots in keys.slots_for(payload).items():
-        print(f"  {provider:<16} {len(slots)} key(s), slots {' '.join(slots)}")
+    # Each provider with its supply class: the label buyers see on its routes.
+    for row in keys.provider_report(payload, listed):
+        provider, slots = row["provider"], row["slots"]
+        print(f"  {provider:<16} {listed[provider].cls:<13} {len(slots)} key(s), "
+              f"slots {' '.join(slots)}")
+        if "target" in row:
+            # Public: the host the relay will dial and the values it was made of.
+            print(f"  {'':<16} host {row['target']['host']}" + "".join(
+                f", {k} {','.join(v) if isinstance(v, list) else v}"
+                for k, v in sorted(row["target"].items()) if k != "host"))
     if not args.mock:
         print(f"approved entry     {base[:16]}...:{app[:16]}...")
         print(f"instance_id        {args.instance_id or '(ANY: --allow-any-instance)'}")

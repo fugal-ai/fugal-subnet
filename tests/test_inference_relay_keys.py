@@ -1,4 +1,4 @@
-"""The relay's sealed push takes three fields and nothing else, structurally.
+"""The relay's sealed push takes four fields and nothing else, structurally.
 
 `ALLOWED_FIELDS` is the boundary between "what a miner may put into a relay"
 and "where the relay sends a request". A field added to it silently is how a
@@ -30,7 +30,14 @@ SECRET = "0a" * 32
 #   node_secret     the operator's own secret: what the gateway presents, and
 #                   the key slot ids are derived with
 #   provider_keys   the miner's own API keys, by provider id of the image's list
-EXPECTED = {"hotkey_ss58", "node_secret", "provider_keys"}
+#   provider_targets  optional: for a templated cloud upstream only, the values
+#                   that pick one host inside the image's own template (an
+#                   Azure resource label and deployment names, a Vertex region
+#                   of the file's list). Never a host, URL or path: added
+#                   deliberately in v0.10.0, held by
+#                   tests/test_inference_relay_clouds.py
+EXPECTED = {"hotkey_ss58", "node_secret", "provider_keys", "provider_targets"}
+OPTIONAL = {"provider_targets"}
 
 # Named one by one so a failure says WHICH thing leaked in. The first group
 # would let a miner choose where requests go; the second would bring a
@@ -95,7 +102,8 @@ def test_no_field_names_a_destination_or_a_signing_key(field):
 
 def test_a_valid_payload_passes_and_every_field_is_required():
     assert keys.validate_payload(_payload(), PROVIDERS) == _payload()
-    for name in EXPECTED:
+    assert keys.OPTIONAL_FIELDS == OPTIONAL
+    for name in EXPECTED - OPTIONAL:
         short = _payload()
         del short[name]
         with pytest.raises(ProvisionError, match="missing"):

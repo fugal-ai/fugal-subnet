@@ -1,18 +1,16 @@
 # Fugal Subnet - Inference Mining Guide
 
-> **Draft. This mechanism does not pay yet.** Mechanism 1's code is in the
-> release, switched off: validators burn its whole share until a later
-> release sets the block where payment starts. Entry will be by invitation,
-> and details will change. The relay and its two scripts are in the
-> repository, and the command lines below are theirs. **No release relay
-> image has been built or published**: there is no frozen compose, and the
-> image digest in `deploy/relay/docker-compose.yaml` is a placeholder (all
-> zeros). A test build of the relay has run once on real TDX hardware on GCP
-> (2026-11-27); that test says nothing about the release image, which will
-> have its own digest. There is no registry to register with yet. Items
-> marked **(to be confirmed)** are not final. Do not push a real key anywhere
-> until you are invited and have the final image digest from a signed
-> `inference-image-v<date>` tag.
+> **Payment starts at a block release 0.10.0 compiles**
+> (`FINNEY_INFERENCE_LEDGER_ON_BLOCK` in `fugal_subnet/config.py`; the
+> release notice gives it with its date). Until then validators burn
+> mechanism 1's whole share. Entry is by invitation. The first relay image is
+> released: its digest is pinned in `deploy/relay/docker-compose.yaml`, its
+> frozen compose is `deploy/relay/app-compose.frozen-2026-11-29-finney.json`,
+> and its approved entry is in the signed tag `inference-image-v2026.11.29`
+> (measured on one live GCP TD on 2026-11-29). It ships four providers:
+> `openai`, `anthropic`, `google` and `openrouter`. Items marked **(to be
+> confirmed)** are not final. Push a real key only once you are invited, and
+> only to a relay whose attestation matches that entry.
 
 Serve model requests from your own provider accounts and, once payment
 starts, earn alpha for it.
@@ -40,10 +38,10 @@ Validators turn that record into mechanism-1 weights.
 - It removes the gateway's own headers and the buyer's credential headers
   before the request leaves.
 - It talks to a provider in that provider's own format. Three formats are
-  built: OpenAI's, Anthropic's and Google's. The Anthropic and Google formats
-  were written to the providers' documented formats and have not yet been
-  checked against the real providers; treat them as untested until the
-  announcement says otherwise.
+  built: OpenAI's, Anthropic's and Google's. Each served real requests
+  through an attested relay on 2026-11-28 and 2026-11-29. Not every model has
+  been tried: several newer Gemini models were capacity-limited at Google
+  during those runs.
 - For version 1 it does not pass provider beta features or server-side tool
   features through: the `anthropic-beta` and `openai-beta` headers are
   dropped, and the Responses API (`/v1/responses`), whose purpose is tools the
@@ -66,9 +64,8 @@ Validators turn that record into mechanism-1 weights.
   example `openai/<model>`), not by the provider's own id; the gateway's
   public `GET /v1/models` (its buyer API, not the registry) lists the
   catalog's ids.
-- **At least one permitted provider key.** For version 1 that means a key from
-  a model maker called directly, or from one of the attested hosts on the fixed
-  list inside the relay image. Resellers and aggregators are not allowed.
+- **At least one permitted provider key**: a key for one of the providers on
+  the fixed list inside the relay image ([Providers and Classes](#providers-and-classes)).
 - **A GCP project with Intel TDX VMs.** The relay image is approved on GCP only.
 - **Acceptance of the [miner terms](INFERENCE_MINER_TERMS.md).** You accept
   before your provider keys are first pushed into a relay (Step 3): the
@@ -82,6 +79,59 @@ Validators turn that record into mechanism-1 weights.
 - **The dstack toolchain** (`dstack-cloud`) and `gcloud`, set up as for a router
   miner ([deploy/dstack/README.md](../deploy/dstack/README.md), "Toolchain").
 
+## Providers and Classes
+
+The relay can call only the providers built into its image
+(`fugal_subnet/inference/relay/upstreams.json`). Each is listed with its
+**class**, and buyers see that class on every request your relay serves for
+it. The class is fixed by the image, per provider: you cannot choose or change
+it, and you must offer each model under the provider that actually serves it.
+
+| Provider id | Class | Notes |
+|---|---|---|
+| `anthropic`, `openai`, `google` | maker | the model's own maker; `openai` requests always carry `store: false`; `google` is the Gemini API (not Vertex AI) |
+| `openrouter` | marketplace | requests go through other people's keys and account configuration; they always carry `provider.data_collection: "deny"`, and replies served with an account's own provider key are refused |
+
+This image ships only the providers that passed a real request through a real
+attested relay. The relay code supports more (DeepSeek, Mistral, xAI, Z.ai,
+Moonshot, MiniMax, Amazon Bedrock, Google Vertex AI, DeepInfra, Tinfoil,
+RedPill, NEAR AI, Engy, Chutes, MoonMath, SayGM),
+and they are added in tested batches, each batch a new image and a new approved
+entry. Models a provider documents as a customer's own (OpenAI `ft:`
+fine-tunes, for example) are refused by the relay; offer only the provider's
+public catalog models. Azure OpenAI and Microsoft Foundry were considered and
+are not offered. Hosts, paths, sources, test status and what was left out are
+in [INFERENCE_UPSTREAMS.md](INFERENCE_UPSTREAMS.md).
+
+**What the class means for your traffic.** A buyer chooses either "Direct
+only" or "Best price". Through a miner, "Direct only" requests may go to
+makers, clouds, hosts and attested hosts. "Best price" requests may go to any
+class. So a route through an aggregator, a reseller or a marketplace can
+receive only "Best price" requests, which can be much less traffic than a route through a maker for the
+same model at the same discount. How many buyers choose each is not known yet.
+
+**Resold supply is labelled.** A request served through an aggregator, a
+reseller or a marketplace is shown to the buyer as such. Supply offered under a
+class it does not have is mislabelled supply, and the operator may suspend the
+worker for it ([miner terms](INFERENCE_MINER_TERMS.md), sections 3 and 6).
+
+Vertex AI and the other providers the relay code knows are not in the first
+image; their setup is documented when an image ships them
+([INFERENCE_UPSTREAMS.md](INFERENCE_UPSTREAMS.md)).
+
+**Content stays out of your provider account.** The relay protects your key
+and the usage it reports; it cannot see your provider account's settings. The
+[miner terms](INFERENCE_MINER_TERMS.md) (version 3, section 3) require that
+you do not enable or use any provider-side logging, storage or review of
+request or response content (for example Bedrock model invocation logging,
+Vertex AI request-response logging, stored completions) and that you turn on
+a provider's no-retention setting where one exists. Breach is a ground for
+removal.
+
+**Your provider's terms are yours to check.** You confirm, when you accept the
+miner terms, that your provider accounts permit supplying capacity this way.
+Several providers' terms restrict sharing keys or reselling access; read yours.
+
 ## Setup order
 
 ### Step 1: Deploy the relay image
@@ -90,17 +140,18 @@ Deploy the relay image on a GCP TDX VM, the same way as a router miner. The
 relay's own recipe is [deploy/relay/README.md](../deploy/relay/README.md)
 (application settings, ports, what is measured); the toolchain is the router
 miner's ([deploy/dstack/README.md](../deploy/dstack/README.md)). The compose
-file is `deploy/relay/docker-compose.yaml`. **Do not deploy it as it stands:**
-its image digest is a placeholder until an image is built and published. Use
-the image digest given in the announcement, and always pin the image by digest.
+file is `deploy/relay/docker-compose.yaml`, with the first release image
+pinned by digest
+(`ghcr.io/fugal-ai/fugal-inference-relay@sha256:a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159`).
+Use it byte for byte, comments included: every byte is inside the compose hash.
 
 The steps, in order (the commands are in the relay README):
 
 1. `dstack-cloud new fugal-relay`. Keep that project name: it is inside the
    compose hash.
-2. Replace the generated files with the release's: `docker-compose.yaml` with the
-   image pinned by the announced digest, and `prelaunch.sh` exactly as the
-   frozen compose has it. Both are part of the hash.
+2. Replace the generated files with the release's: `docker-compose.yaml` from
+   this repository, and `prelaunch.sh` exactly as the frozen compose has it
+   (its `pre_launch_script`). Both are part of the hash.
 3. In `app.json`, set the application settings in the relay README (the
    defaults that `new` writes are different: `key_provider` `kms`,
    `gateway_enabled`, `public_logs`, `public_sysinfo` and `public_tcbinfo` all
@@ -127,8 +178,8 @@ the router miner's list (`image-v<date>` tags, `FUGAL_TEE_MEASUREMENTS`) is
 separate, and one image is never on both. The gateway, not a validator, checks
 your relay's attestation against the relay list: the gateway operator keeps
 the approved entries in a file the gateway reads. Validators need nothing for
-this. A relay's frozen compose will be committed under `deploy/relay/` at its
-release; none is there yet. See
+this. The first relay's frozen compose is
+`deploy/relay/app-compose.frozen-2026-11-29-finney.json`. See
 [APPROVED_ENTRY_ROTATION.md](APPROVED_ENTRY_ROTATION.md), "Relay image list".
 You can read the entry a tag approves yourself:
 
@@ -137,9 +188,10 @@ python scripts/fetch_approved_entries.py --list inference \
     --tag inference-image-v<date> --network finney
 ```
 
-*Image digest, frozen compose (and so the compose hash an approved entry
-names) and the first `inference-image-v<date>` tag: to be confirmed. No release
-image has been built.*
+The first tag is `inference-image-v2026.11.29`. Its finney entry is
+`f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`;
+`sha256sum shared/app-compose.json` after `prepare` must print the part after
+the colon.
 
 ### Step 2: Check its attestation
 
@@ -215,7 +267,7 @@ key (a wrong one, a leaked one, one more provider), restart the relay
 and a new attestation, then run Step 2, Step 3 and `register` again. The key is
 checked against the provider only after you register (Step 5), not by the push.
 
-*The values for `--approved`: to be confirmed, with the image.*
+`--approved` takes the entry the tag signs (above, Step 1).
 
 ### Step 4: Register and declare offers
 
@@ -246,7 +298,8 @@ wallet; it never leaves your machine):
    1%). The discount can be 0 to 9990. A higher discount makes you cheaper, and
    so more likely to be chosen, but you earn less per token. `--provider` is a
    provider name in the relay's `upstreams.json` (`openai`, `anthropic`,
-   `google`, ...) for which you pushed a key; `--model` is the catalog's id for
+   `google`, ..., see [Providers and Classes](#providers-and-classes)) for
+   which you pushed a key; `--model` is the catalog's id for
    the model. An id the catalog does not list is accepted but never eligible
    (`product_not_in_catalog`).
 
@@ -314,21 +367,23 @@ per boot" in Step 3).
 
 **What is built today.** Validators already have the mechanism-1 step: once the
 subnet runs a second mechanism, each validator sets its mechanism-1 weights
-every epoch. The rule below is built and switched off: it turns on at a block
-a release sets (the same block on every validator; no local setting on mainnet
-turns it on), and no release sets one or pins the key the gateway's record
-must be signed with, so the whole of that weight goes to the burn UID and
-mechanism 1 pays no miner yet ("Mechanism 1's scorer" in the
-[Validator Guide](VALIDATOR_GUIDE.md); [INVARIANTS.md](INVARIANTS.md),
-"Mechanism 1", M5 and "Mechanism 1: the ledger scorer"). *Its final form, and
-the block it starts at: to be confirmed.*
+every epoch. The rule below turns on at the block release 0.10.0 compiles
+(the same block on every validator; no local setting on mainnet turns it on),
+with the gateway's ledger store and the public key its record must be signed
+with. Before that block the whole of that weight goes to the burn UID. From it,
+each epoch pays the previous epoch's signed record ("Mechanism 1's scorer" in
+the [Validator Guide](VALIDATOR_GUIDE.md); [INVARIANTS.md](INVARIANTS.md),
+"Mechanism 1", M5 and "Mechanism 1: the ledger scorer").
 
 **Which requests reach your relay.** Only a buyer's request for a named model
 that is paid for (paid credit, a stake allowance, or a funded wallet) and that
 the gateway could reserve the full bill for before calling anyone. A free-tier
 request never reaches a relay. A request left to the router (`fugal/auto`, or a
-model name the gateway does not list) does not either: today the router's pick
-is served by the router's own supplier only.
+model name the gateway does not list) reaches a relay only for a router entry
+whose pinned call has a passing, signed equivalence ("parity") record for that
+miner's route: the gateway's operator tests one entry on one worker at a time
+and publishes the record, and a re-registered worker needs a new one. Without
+a record the router's pick is served by the router's own supplier.
 
 For a request your relay serves, you earn:
 
@@ -396,6 +451,8 @@ An ineligible worker is not sent requests and earns nothing. Reasons include:
   with the one it asked for. A mismatch counts against the worker.
 - **The relay is unreachable** or fails its health check.
 - **No usable key** is held for a provider you offered.
+- **Mislabelled supply:** a model offered under a provider that does not
+  actually serve it.
 
 *The exact thresholds, how long a worker stays out, and how to get back in: to
 be confirmed.*
@@ -414,11 +471,12 @@ be confirmed.*
 
 ## Not Yet Available
 
-- **Clouds other than GCP.** Only GCP is supported for the first image.
-- **Cloud-account upstreams.** A relay cannot use a key from a cloud provider's
-  hosted model service. Only makers called directly and the fixed attested
-  hosts are permitted.
-- **Resellers and aggregators** as an upstream.
+- **Clouds other than GCP.** Only GCP is supported for the first image (its
+  base measurement is the only one approved).
+- **Providers other than the first image's four** (`openai`, `anthropic`,
+  `google`, `openrouter`). The relay code knows more; each joins a later image
+  only after its own real request through an attested relay.
+- **Azure OpenAI and Microsoft Foundry.** Not offered: a deployment can serve
+  a customer's own weights under any name, and the relay cannot bind a
+  deployment to a catalog model yet ([INFERENCE_UPSTREAMS.md](INFERENCE_UPSTREAMS.md)).
 - **Open entry.** Entry is by invitation, through a hotkey allowlist.
-- **A built relay image, its digest, a frozen compose and an approved entry.**
-  See the markers above.

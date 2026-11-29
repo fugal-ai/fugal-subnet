@@ -494,11 +494,13 @@ def test_without_a_store_or_a_key_the_ledger_scorer_burns(world):
 
 
 def test_on_finney_an_environment_key_does_not_switch_the_scorer_on(world, monkeypatch):
-    """The shipped configuration: a store URL and a signing key in the
-    environment, a correctly signed ledger, and finney's genesis. No compiled
-    key, so nothing is paid."""
+    """A release with no compiled store or key (v0.9.0's): a store URL and a
+    signing key in the environment, a correctly signed ledger, and finney's
+    genesis. No compiled key, so nothing is paid."""
     from fugal_subnet import config
 
+    monkeypatch.setattr(config, "FINNEY_INFERENCE_LEDGER_URL", None)
+    monkeypatch.setattr(config, "INFERENCE_LEDGER_KEYS", {})
     files = world_of.publish(world, world_of.honest_rows(world))
     monkeypatch.setattr(config, "INFERENCE_LEDGER_URL", "https://ledger.invalid")
     monkeypatch.setattr(config, "INFERENCE_LEDGER_KEYS_ENV",
@@ -818,8 +820,8 @@ def test_the_step_with_the_ledger_scorer_never_raises(world, net, monkeypatch):
         net.last_update.clear()
         statuses.append(step(net, world).status)
     # a field or a price that cannot be read: not yet. A genesis that cannot
-    # be read: treated as finney, where no release sets an activation block,
-    # so burn-only (the ledger scorer is not even asked).
+    # be read: treated as finney, whose activation block is after this world's
+    # block, so burn-only (the ledger scorer is not even asked).
     assert statuses == [mech1.PENDING, mech1.PENDING, mech1.SET]
     assert net.submits == []
     assert net.float_submits == [([world.burn_uid], [1.0], True)]

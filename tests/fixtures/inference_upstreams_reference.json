@@ -1,0 +1,309 @@
+{
+  "schema": "fugal.inference.upstreams/1",
+  "upstreams": [
+    {
+      "provider": "anthropic",
+      "class": "maker",
+      "host": "api.anthropic.com",
+      "paths": ["/v1/messages"],
+      "auth": "x-api-key",
+      "wire": "anthropic",
+      "reasoning": {
+        "thinking.type": ["enabled", "adaptive", "disabled"],
+        "thinking.budget_tokens": {"min": 1024, "max": 128000},
+        "output_config.effort": ["low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "provider": "openai",
+      "class": "maker",
+      "host": "api.openai.com",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "force_body": {"store": false},
+      "refuse_model_prefixes": ["ft:"],
+      "reasoning": {
+        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "provider": "google",
+      "class": "maker",
+      "host": "generativelanguage.googleapis.com",
+      "paths": ["/v1beta/models"],
+      "auth": "x-goog-api-key",
+      "wire": "gemini",
+      "reasoning": {
+        "generationConfig.thinkingConfig.thinkingLevel": ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"],
+        "generationConfig.thinkingConfig.thinkingBudget": {"min": -1, "max": 32768},
+        "generationConfig.thinkingConfig.includeThoughts": [true, false]
+      }
+    },
+    {
+      "provider": "deepseek",
+      "class": "maker",
+      "host": "api.deepseek.com",
+      "paths": ["/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "reasoning": {
+        "thinking.type": ["enabled", "disabled"],
+        "reasoning_effort": ["none", "low", "high", "max"]
+      }
+    },
+    {
+      "provider": "mistral",
+      "class": "maker",
+      "host": "api.mistral.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "refuse_model_prefixes": ["ft:"],
+      "reasoning": {
+        "reasoning_effort": ["none", "low", "medium", "high", "max"]
+      }
+    },
+    {
+      "provider": "xai",
+      "class": "maker",
+      "host": "api.x.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "reasoning": {
+        "reasoning_effort": ["none", "low", "medium", "high", "xhigh"]
+      }
+    },
+    {
+      "provider": "zai",
+      "class": "maker",
+      "host": "api.z.ai",
+      "paths": ["/api/paas/v4/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "reasoning": {
+        "thinking.type": ["enabled", "disabled"],
+        "thinking.clear_thinking": [true, false]
+      }
+    },
+    {
+      "provider": "moonshot",
+      "class": "maker",
+      "host": "api.moonshot.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "reasoning": {
+        "reasoning_effort": ["low", "high", "max"]
+      }
+    },
+    {
+      "provider": "minimax",
+      "class": "maker",
+      "host": "api.minimax.io",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "reasoning": {
+        "reasoning_effort": ["low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "provider": "bedrock",
+      "class": "cloud",
+      "host": "bedrock-mantle.us-east-1.api.aws",
+      "paths": ["/anthropic/v1/messages"],
+      "auth": "x-api-key",
+      "wire": "anthropic",
+      "refuse_model_prefixes": ["arn:"],
+      "reasoning": {
+        "thinking.type": ["enabled", "adaptive", "disabled"],
+        "thinking.budget_tokens": {"min": 1024, "max": 128000},
+        "output_config.effort": ["low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "provider": "vertex",
+      "class": "cloud",
+      "host_template": {"kind": "vertex_region", "suffix": "googleapis.com",
+                        "regions": ["global", "us", "eu", "us-central1", "us-east1", "us-east4", "us-east5",
+                    "us-south1", "us-west1", "us-west4", "northamerica-northeast1", "southamerica-east1",
+                    "europe-central2", "europe-north1", "europe-southwest1", "europe-west1",
+                    "europe-west2", "europe-west3", "europe-west4", "europe-west6", "europe-west8",
+                    "europe-west9", "asia-east1", "asia-east2", "asia-northeast1", "asia-northeast3",
+                    "asia-south1", "asia-southeast1", "australia-southeast1", "me-central1",
+                    "me-central2", "me-west1"]},
+      "paths": ["/v1/projects/{project}/locations/{region}/publishers/google/models/"],
+      "logging_check": {
+        "path": "/v1beta1/projects/{project}/locations/{region}/publishers/google/models/{model}:fetchPublisherModelConfig",
+        "scope": "https://www.googleapis.com/auth/cloud-platform",
+        "interval_s": 300
+      },
+      "auth": "google-service-account",
+      "token_host": "oauth2.googleapis.com",
+      "token_scope": "https://www.googleapis.com/auth/cloud-platform.read-only",
+      "wire": "gemini",
+      "reasoning": {
+        "generationConfig.thinkingConfig.thinkingLevel": ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"],
+        "generationConfig.thinkingConfig.thinkingBudget": {"min": -1, "max": 32768},
+        "generationConfig.thinkingConfig.includeThoughts": [true, false]
+      }
+    },
+    {
+      "provider": "vertex_anthropic",
+      "class": "cloud",
+      "host_template": {"kind": "vertex_region", "suffix": "googleapis.com",
+                        "regions": ["global", "us", "eu", "us-east5", "europe-west1", "asia-southeast1"]},
+      "paths": ["/v1/projects/{project}/locations/{region}/publishers/anthropic/models/"],
+      "logging_check": {
+        "path": "/v1beta1/projects/{project}/locations/{region}/publishers/anthropic/models/{model}:fetchPublisherModelConfig",
+        "scope": "https://www.googleapis.com/auth/cloud-platform",
+        "interval_s": 300
+      },
+      "auth": "google-service-account",
+      "token_host": "oauth2.googleapis.com",
+      "token_scope": "https://www.googleapis.com/auth/cloud-platform.read-only",
+      "wire": "anthropic",
+      "force_body": {"anthropic_version": "vertex-2023-10-16"},
+      "reasoning": {
+        "thinking.type": ["enabled", "adaptive", "disabled"],
+        "thinking.budget_tokens": {"min": 1024, "max": 128000}
+      }
+    },
+    {
+      "provider": "deepinfra",
+      "class": "host",
+      "host": "api.deepinfra.com",
+      "paths": ["/v1/openai/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "refuse_model_prefixes": ["deploy_id:", "anthropic/", "google/gemini"],
+      "allow_model_orgs": ["ByteDance", "deepseek-ai", "google", "ibm-granite", "inclusionAI",
+                           "meta-llama", "meta-models", "microsoft", "MiniMaxAI", "mistralai",
+                           "moonshotai", "nvidia", "openai", "Qwen", "RadixArk", "Sao10K",
+                           "tencent", "thinkingmachines", "XiaomiMiMo", "zai-org"],
+      "reasoning": {
+        "reasoning_effort": ["none", "low", "medium", "high"],
+        "reasoning.effort": ["none", "low", "medium", "high"],
+        "reasoning.enabled": [true, false]
+      }
+    },
+    {
+      "provider": "engy",
+      "class": "marketplace",
+      "host": "api.engy.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "force_body": {"provider": {"zdr": true}},
+      "reasoning": {
+        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "reasoning.effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "provider": "chutes",
+      "class": "marketplace",
+      "host": "llm.chutes.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
+    },
+    {
+      "provider": "moonmath",
+      "class": "marketplace",
+      "host": "zro.moonmath.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
+    },
+    {
+      "provider": "redpill",
+      "class": "aggregator",
+      "host": "tee.redpill.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "reasoning": {
+        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "reasoning.effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "reasoning.max_tokens": {"min": 1, "max": 128000},
+        "reasoning.exclude": [true, false]
+      }
+    },
+    {
+      "provider": "nearai",
+      "class": "aggregator",
+      "host": "cloud-api.near.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
+    },
+    {
+      "provider": "tinfoil",
+      "class": "attested_host",
+      "host": "inference.tinfoil.sh",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "reasoning": {
+        "reasoning_effort": ["low", "medium", "high"]
+      }
+    },
+    {
+      "provider": "openrouter",
+      "class": "marketplace",
+      "host": "openrouter.ai",
+      "paths": ["/api/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "force_body": {"provider.data_collection": "deny"},
+      "force_body_siblings": {"provider": ["order", "allow_fallbacks", "require_parameters",
+                                           "zdr", "enforce_distillable_text",
+                                           "quantizations", "sort",
+                                           "preferred_min_throughput",
+                                           "preferred_max_latency", "max_price"]},
+      "upstream_headers": {"x-openrouter-metadata": "enabled"},
+      "refuse_own_key_replies": ["openrouter_metadata.is_byok", "usage.is_byok"],
+      "refuse_body_fields": ["preset", "models", "route"],
+      "refuse_model_substrings": ["@preset/"],
+      "reasoning": {
+        "reasoning.effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "reasoning.max_tokens": {"min": 1, "max": 128000},
+        "reasoning.exclude": [true, false],
+        "reasoning.enabled": [true, false]
+      }
+    },
+    {
+      "provider": "otherreseller",
+      "class": "reseller",
+      "host": "api.other-reseller.example",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
+    },
+    {
+      "provider": "examplereseller",
+      "class": "reseller",
+      "host": "api.reseller.example",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "force_body": {"zdr": true},
+      "reasoning": {
+        "reasoning_effort": ["low", "medium", "high"],
+        "reasoning.effort": ["low", "medium", "high"],
+        "reasoning.max_tokens": {"min": 1024, "max": 128000}
+      }
+    },
+    {
+      "provider": "saygm",
+      "class": "marketplace",
+      "host": "api.saygm.com",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
+    }
+  ]
+}

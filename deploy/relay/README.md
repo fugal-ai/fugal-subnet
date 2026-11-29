@@ -5,17 +5,23 @@ confidential VM that holds the miner's own model-provider API keys, takes
 requests only from the gateway, and forwards each to one host of a fixed list
 that ships inside the image. Code: `fugal_subnet/inference/relay/`.
 
-> **STATUS: NOT RELEASED. RUN ONCE ON REAL TDX, AS A TEST BUILD.** No release
-> relay image has been built or published. The digest in `docker-compose.yaml`
-> is a placeholder (all zeros). A test build of the relay was deployed on a
-> GCP TDX VM on 2026-11-27 and the gateway's real attestation verifier
-> accepted it and refused every tampered case; the list under "Not yet
-> confirmed on hardware" says what that test did and did not settle. The
-> release image will have its own digest and compose hash, so the release
-> still has to repeat the base-measurement check on its own TD. Everything
-> else below about dstack and GCP is carried over from the router miner's
-> deployment (`deploy/dstack/README.md`) or read from documentation. Apart from
-> that one test, the relay is tested in mock-attestation mode only.
+> **STATUS: FIRST RELEASE IMAGE, MEASURED ONCE ON REAL TDX (2026-11-29).**
+> Image `ghcr.io/fugal-ai/fugal-inference-relay@sha256:a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159`
+> (linux/amd64): the measured relay build, from commit `7be3d53` (the build
+> is not bit-reproducible, so the digest names those exact blobs).
+> Frozen compose: `app-compose.frozen-2026-11-29-finney.json`, compose hash
+> `f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`.
+> Approved entry, measured on one live GCP TD in `us-central1`:
+> `f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`,
+> published in the signed tag `inference-image-v2026.11.29`. Providers in the
+> image: `openai`, `anthropic`, `google` (Gemini API), `openrouter`, each of
+> which served a real request through that TD. "Not yet confirmed on
+> hardware" below says what is still unchecked.
+>
+> The comment block at the top of `docker-compose.yaml` still says "NOT
+> RELEASED" and calls the digest a placeholder. Those bytes are inside the
+> measured compose hash, so they stay as they are until the next image:
+> editing them would change the hash and the approved entry.
 
 This directory is `deploy/relay/`, never `deploy/dstack/`: every frozen compose
 under `deploy/dstack/` is a router miner's identity, and a relay is not one.
@@ -27,6 +33,7 @@ under `deploy/dstack/` is a router miner's identity, and a relay is not one.
 | `Dockerfile` | The image. Build context is the repository root. |
 | `requirements.txt` | The image's two libraries and their dependencies, hash-pinned. Written from `uv.lock` by `lock_requirements.py`; never edited by hand. |
 | `docker-compose.yaml` | The dstack application. Frozen into `app-compose.frozen-<tag>-<network>.json` at a release. |
+| `app-compose.frozen-2026-11-29-finney.json` | The first release's frozen compose (raw bytes from `dstack-cloud prepare`; its sha256 is the compose hash in the approved entry). |
 
 ## What is measured
 
@@ -146,17 +153,17 @@ python scripts/inference_provision.py --mock --registry http://127.0.0.1:<regist
 Mock mode proves nothing about the machine or the image and says so in every
 attestation it gives. Never push real keys to it.
 
-## Release (owner-run, not done)
+## Release (owner-run)
 
-Nothing in this repository builds or publishes the relay image today. A release
-has to do, in this order:
+There is no workflow that builds the relay image yet. A release does, in this
+order (the first one, `inference-image-v2026.11.29`, followed it by hand):
 
 1. Run `python deploy/relay/lock_requirements.py` (it must report no difference
    from `uv.lock`), and the relay's tests.
-2. Build from a tagged commit of a clean clone and push to the public registry
-   **by digest**, the way `.github/workflows/image.yml` does for the miner image:
-   `docker build -f deploy/relay/Dockerfile .`. A workflow for this does not
-   exist yet; adding one is part of the release, not of this change.
+2. Build from a clean `git archive` of the release commit and push to the
+   public registry **by digest**: `docker build -f deploy/relay/Dockerfile .`.
+   The build is not bit-reproducible (layer timestamps): pin the digest of the
+   blobs you actually pushed, never a rebuild's.
 3. Put the digest in `docker-compose.yaml`, run `dstack-cloud prepare`, and commit
    the resulting file as `deploy/relay/app-compose.frozen-<tag>-<network>.json`
    (raw bytes: the compose hash is their sha256, never re-serialise).
@@ -166,49 +173,59 @@ has to do, in this order:
    and that has to be seen, not assumed.
 5. Work through "Not yet confirmed on hardware" below on that instance.
 6. Publish the approved entry `<base>:<compose_hash>` for the relay through the
-   relay's own approved list, signed like the miner's.
+   relay's own approved list, signed like the miner's
+   (`scripts/publish_approved_entry.py --list inference`).
 
 ## Not yet confirmed on hardware
 
-A test build ran once on real TDX hardware on 2026-11-27 (GCP, one VM in
-`us-central1`). Established by that test: the base measurement of the relay TD
-equals the router miner image's, and the gateway's real verifier accepted the
-relay's attestation and refused every tampered case. **Not run in that test:**
-whether the relay sees each caller's real source address, a container-only
-crash (as opposed to a VM restart), and any region other than `us-central1`.
-Treat every item below as unconfirmed for the release image. Recommendation from that
-test: create the relay VM (and a router miner VM) with no service account.
+A test build ran on real TDX on 2026-11-27, and the release image on
+2026-11-29 (GCP, one VM each, `us-central1`). Seen on the release image's TD:
+attestation kind `tdx` with the event log replaying RTMR3; the base equal to
+the router miner's (`f4be9383…a427`); the compose hash above; a wrong approved
+entry refused before any key was pushed; one sealed push of four keys; the
+gateway's real verifier accepting the worker's attestation; and one real
+request per provider, each served and settled with the exact charge. **Not
+run on either:** whether the relay sees each caller's real source address, a
+container-only crash (as opposed to a VM restart), two quotes at once, any
+region other than `us-central1`, and the VM without a service account
+(`dstack-cloud` attaches the project's default one; it is outside the
+measurement). Recommendation: create the relay VM with no service account.
 
-Each of these is believed true and none has been checked for the release image:
+The list below was written before either run. Items the runs above settled
+are marked; the rest are still unconfirmed:
 
 - The guest agent's `POST /v1/Attest` accepts all 64 bytes of `report_data` as
   given. The router miner sends a 32-byte digest padded with zeros; the relay
   sends a full SHA-512 (attestation) or a nonce and a key hash (provisioning).
+  **Seen 2026-11-29** (both quotes verified).
 - The container's user (uid 10001) can use `/var/run/dstack.sock`, as the miner
-  image's does.
+  image's does. **Seen 2026-11-29.**
 - `memfd_create` and `/proc/self/fd` work inside the container, so the TLS key
   is loaded without touching a disk. If they do not, the relay refuses to
-  start; it never falls back to writing the key.
+  start; it never falls back to writing the key. **Seen 2026-11-29** (it started).
 - A dstack CVM on GCP publishes a second container port (8444) and passes raw
   TLS on 8443 through to the container untouched, so the certificate a caller
-  sees is the relay's own.
+  sees is the relay's own. **Seen 2026-11-29** (the gateway's checks passed over both).
 - The base image's trust store verifies the certificates of every host in
   `upstreams.json`, and the VM has outbound access to them on port 443.
+  **Seen 2026-11-29** for the four hosts the image lists.
 - A quote takes well under the relay's 45-second bound, and two quotes at once
   do not fail (the relay makes at most two at a time).
 - The base measurement of a relay TD equals the router miner's for the same
-  dstack OS image and GCP firmware.
+  dstack OS image and GCP firmware. **Seen 2026-11-27 and 2026-11-29.**
 - The TPM half of the attestation chains to Google's root for a relay TD
   exactly as it does for a miner TD (same verifier, `fugal_subnet/tee/verify.py`),
   with intermediates the VERIFIER builds: the relay carries none, because
   outside the one vendored region they have to be fetched from an address that
-  is not in `upstreams.json`.
+  is not in `upstreams.json`. **Seen 2026-11-29** (the gateway's verifier accepted it).
 - The relay sees each caller's real source address. The open paths are rate
   limited per address; behind an address-rewriting hop every caller would
   share one small bucket.
 - `restart: unless-stopped` after a crash leaves the relay unprovisioned and
   waiting, and a new push and a new registration bring it back.
-- The three `attested_host` entries in `upstreams.json` are examples. Their
-  host names resolved on 2026-11-26 and nothing more is claimed: no request
-  was sent to them, and whether each serves the listed path with bearer
-  authentication has to be checked before a release keeps it.
+- Every entry in `upstreams.json` answers on its listed path with its listed
+  auth style. **Seen 2026-11-29** for the four entries of the first image (one
+  real request each through the release image). A provider joins a later
+  image only after the same check with one owner-approved request
+  ([docs/INFERENCE_UPSTREAMS.md](../../docs/INFERENCE_UPSTREAMS.md), last
+  section).

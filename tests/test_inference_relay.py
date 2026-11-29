@@ -22,9 +22,17 @@ from aiohttp import web
 
 from fugal_subnet.inference.relay import contract, server, upstreams
 from tests import test_inference_relay_support as support
+from tests.inference_upstreams_reference import load_reference, reference_upstreams
 from tests.test_inference_relay_support import ALICE, ALICE_PUBKEY, NODE_SECRET, PROVIDER_KEYS
 
-SHIPPED_HOSTS = {u.host for u in upstreams.load().values()}
+# Every relay and every `upstreams.load()` here reads the reference list (all
+# the rows the code supports), not the release image's shorter one: see
+# tests/inference_upstreams_reference.py.
+pytestmark = pytest.mark.usefixtures(reference_upstreams.__name__)
+
+# The fixed hosts. The templated cloud entries (Azure, Foundry, Vertex) have
+# their own tests in tests/test_inference_relay_clouds.py.
+SHIPPED_HOSTS = {u.host for u in load_reference().values() if u.template is None}
 
 
 @pytest.fixture
@@ -348,7 +356,7 @@ def test_nothing_but_the_shipped_file_names_a_host(tmp_path, monkeypatch):
     directory changes the list: it is the file beside the code."""
     assert list(inspect.signature(upstreams.load).parameters) == []
     assert set(inspect.signature(server.Relay.__init__).parameters) == {
-        "self", "mock", "rate", "burst", "clock", "resolver", "upstream_ssl"}
+        "self", "mock", "rate", "burst", "clock", "resolver", "upstream_ssl", "clock_wall"}
     flags = {action.dest for action in server.build_parser()._actions}
     # --rehearsal-resolve names no host: it maps listed hosts to 127.0.0.1 for a
     # mock relay only (test_inference_relay_rehearsal.py holds that).
@@ -364,20 +372,162 @@ def test_nothing_but_the_shipped_file_names_a_host(tmp_path, monkeypatch):
                        "paths": ["/"], "auth": "bearer", "wire": "openai"}]}))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FUGAL_UPSTREAMS", str(tmp_path / "upstreams.json"))
-    assert {u.host for u in upstreams.load().values()} == SHIPPED_HOSTS
+    assert {u.host for u in upstreams.load().values() if u.host} == SHIPPED_HOSTS
     assert "evil" not in server.Relay(mock=True).upstreams
 
 
-def test_the_shipped_list_is_makers_and_fixed_attested_hosts_only():
+# The day-one list, pinned value for value: (class, host, paths, auth, wire,
+# forced body fields). Every row is what a miner's keys may reach and the
+# label buyers see on its routes, so each change here is made on purpose,
+# with docs/INFERENCE_UPSTREAMS.md (sources, status) changed with it.
+_OPENAI_CHAT = ("/v1/chat/completions",)
+SHIPPED_LIST = {
+    # makers, called directly
+    "anthropic": ("maker", "api.anthropic.com", ("/v1/messages",), "x-api-key", "anthropic", ()),
+    "openai": ("maker", "api.openai.com", _OPENAI_CHAT, "bearer", "openai",
+               (("store", "false"),)),
+    "google": ("maker", "generativelanguage.googleapis.com", ("/v1beta/models",),
+               "x-goog-api-key", "gemini", ()),
+    "deepseek": ("maker", "api.deepseek.com", ("/chat/completions",), "bearer", "openai", ()),
+    "mistral": ("maker", "api.mistral.ai", _OPENAI_CHAT, "bearer", "openai", ()),
+    "xai": ("maker", "api.x.ai", _OPENAI_CHAT, "bearer", "openai", ()),
+    "zai": ("maker", "api.z.ai", ("/api/paas/v4/chat/completions",), "bearer", "openai", ()),
+    "moonshot": ("maker", "api.moonshot.ai", _OPENAI_CHAT, "bearer", "openai", ()),
+    "minimax": ("maker", "api.minimax.io", _OPENAI_CHAT, "bearer", "openai", ()),
+    # a cloud platform's model service, one fixed region
+    "bedrock": ("cloud", "bedrock-mantle.us-east-1.api.aws", ("/anthropic/v1/messages",),
+                "x-api-key", "anthropic", ()),
+    # a host that runs models under its own name, without attestation:
+    # "DeepInfra runs on our own GPUs in secure US-based data centers"; its
+    # customers' own models are refused by model id (REFUSED_PREFIXES)
+    "deepinfra": ("host", "api.deepinfra.com", ("/v1/openai/chat/completions",),
+                  "bearer", "openai", ()),
+    # an attested host (untested; the relay does not check its attestation)
+    "tinfoil": ("attested_host", "inference.tinfoil.sh", _OPENAI_CHAT, "bearer", "openai", ()),
+    # aggregators: each request goes on to one of many upstreams. RedPill's
+    # TEE gateway forwards to upstream providers; NEAR AI's gateway reaches
+    # its own TEEs, third parties' TEEs and providers outside any TEE
+    "redpill": ("aggregator", "tee.redpill.ai", _OPENAI_CHAT, "bearer", "openai", ()),
+    "nearai": ("aggregator", "cloud-api.near.ai", _OPENAI_CHAT, "bearer", "openai", ()),
+
+    # sold on: labelled, and only for buyers who chose them
+    "otherreseller": ("reseller", "api.other-reseller.example", _OPENAI_CHAT, "bearer",
+                      "openai", ()),
+    "examplereseller": ("reseller", "api.reseller.example", _OPENAI_CHAT, "bearer",
+                        "openai", (("zdr", "true"),)),
+    # marketplaces: other people's keys, GPUs or endpoints behind one API
+    # (Chutes user chutes on independent GPU operators, Engy's open GPU
+    # network, SayGM miners' keys)
+    "engy": ("marketplace", "api.engy.ai", _OPENAI_CHAT, "bearer", "openai",
+             (("provider", '{"zdr":true}'),)),
+    "chutes": ("marketplace", "llm.chutes.ai", _OPENAI_CHAT, "bearer", "openai", ()),
+    # its operator is not named in its own documentation
+    "moonmath": ("marketplace", "zro.moonmath.ai", _OPENAI_CHAT, "bearer", "openai", ()),
+    # behind a miner: the miner's own keys and BYOK configuration behind one API
+    "openrouter": ("marketplace", "openrouter.ai", ("/api/v1/chat/completions",), "bearer",
+                   "openai", ()),
+    "saygm": ("marketplace", "api.saygm.com", _OPENAI_CHAT, "bearer", "openai", ()),
+}
+
+
+# The templated cloud entries, pinned the same way: (class, template kind,
+# suffix, regions, paths, auth, wire, token host, token scope, forced body
+# fields). Added in v0.10.0 (Azure and Foundry built, reviewed and taken
+# out); tests/test_inference_relay_clouds.py holds what a template can and
+# cannot make.
+_VERTEX_GEMINI_REGIONS = (
+    "global", "us", "eu", "us-central1", "us-east1", "us-east4", "us-east5", "us-south1",
+    "us-west1", "us-west4", "northamerica-northeast1", "southamerica-east1", "europe-central2",
+    "europe-north1", "europe-southwest1", "europe-west1", "europe-west2", "europe-west3",
+    "europe-west4", "europe-west6", "europe-west8", "europe-west9", "asia-east1", "asia-east2",
+    "asia-northeast1", "asia-northeast3", "asia-south1", "asia-southeast1",
+    "australia-southeast1", "me-central1", "me-central2", "me-west1")
+_READ_ONLY = "https://www.googleapis.com/auth/cloud-platform.read-only"
+CLOUD_LIST = {
+    "vertex": ("cloud", "vertex_region", "googleapis.com", _VERTEX_GEMINI_REGIONS,
+               ("/v1/projects/{project}/locations/{region}/publishers/google/models/",),
+               "google-service-account", "gemini", "oauth2.googleapis.com", _READ_ONLY, ()),
+    "vertex_anthropic": ("cloud", "vertex_region", "googleapis.com",
+                         ("global", "us", "eu", "us-east5", "europe-west1", "asia-southeast1"),
+                         ("/v1/projects/{project}/locations/{region}/publishers/anthropic/"
+                          "models/",),
+                         "google-service-account", "anthropic", "oauth2.googleapis.com",
+                         _READ_ONLY, (("anthropic_version", '"vertex-2023-10-16"'),)),
+}
+
+
+def test_the_shipped_list_is_the_reviewed_one():
     listed = upstreams.load()
-    assert {"anthropic", "openai", "google"} <= set(listed)
-    assert {u.cls for u in listed.values()} == {"maker", "attested_host"}
-    assert sum(u.cls == "attested_host" for u in listed.values()) in (2, 3)
+    assert {p: (u.cls, u.host, u.paths, u.auth, u.wire, u.force_body)
+            for p, u in listed.items() if u.template is None} == SHIPPED_LIST
+    assert {p: (u.cls, u.template.kind, u.template.suffix, u.template.regions, u.paths,
+                u.auth, u.wire, u.token_host, u.token_scope, u.force_body)
+            for p, u in listed.items() if u.template is not None} == CLOUD_LIST
+    assert all(u.host == "" for u in listed.values() if u.template is not None)
+
+
+def test_the_class_list_is_the_schemas_and_the_gateways():
+    """Seven classes, in the order the schema and the gateway use. The gateway
+    serves a "Direct only" buyer from the first five and a "Best price" buyer
+    from all seven, so a class is a label buyers act on."""
+    schema = contract.load_schema("upstreams")
+    enum = schema["properties"]["upstreams"]["items"]["properties"]["class"]["enum"]
+    assert tuple(enum) == upstreams.CLASSES == (
+        "maker", "cloud", "host", "attested_host", "aggregator", "reseller", "marketplace")
+    assert {u.cls for u in upstreams.load().values()} == set(upstreams.CLASSES)
+
+
+def test_every_shipped_host_is_one_fixed_name_of_its_own():
+    """No wildcard, no per-account or per-customer name, no host shared by two
+    providers: a key pushed for one provider can reach only that provider's
+    one host."""
+    listed = {p: u for p, u in upstreams.load().items() if u.template is None}
+    hosts = [u.host for u in listed.values()]
+    assert len(set(hosts)) == len(hosts)
     for u in listed.values():
-        # no per-account cloud endpoint: nothing with an account, region or
-        # deployment in its name
-        assert not any(part in u.host for part in ("amazonaws", "azure", "aiplatform",
-                                                   "cognitiveservices", "{")), u.host
+        assert "*" not in u.host and "{" not in u.host, u.host
+        # per-customer cloud endpoints (a resource, project or deployment in
+        # the host name) cannot be fixed entries: they are templated ones,
+        # tested in tests/test_inference_relay_clouds.py; the one fixed cloud
+        # entry is a fixed regional service name
+        assert not any(part in u.host for part in ("azure", "cognitiveservices", "aiplatform",
+                                                   "amazonaws")), u.host
+        assert upstreams._HOST.fullmatch(u.host)
+    assert [u.host for u in listed.values() if u.cls == "cloud"] == \
+        ["bedrock-mantle.us-east-1.api.aws"]
+
+
+def test_the_retention_flags_the_providers_document_are_forced():
+    """Engy restricts a request to zero-retention workers only with
+    provider.zdr; the example reseller (a fictitious reseller row of the reference list) retains content unless zdr is true. Both
+    are forced on every request through the relay."""
+    listed = upstreams.load()
+    assert listed["engy"].force_body == (("provider", '{"zdr":true}'),)
+    assert listed["examplereseller"].force_body == (("zdr", "true"),)
+    # Vertex's Anthropic entry forces the API version Vertex requires in the
+    # body (not a retention flag; tests/test_inference_relay_clouds.py).
+    assert [p for p, u in listed.items() if u.force_body] == [
+        "openai", "vertex_anthropic", "engy", "examplereseller"]
+    # documented per-request no-store / no-collection switches
+    assert listed["openai"].force_body == (("store", "false"),)
+    # one key inside OpenRouter's routing object, its documented siblings kept
+    assert [p for p, u in listed.items() if u.force_nested] == ["openrouter"]
+    assert listed["openrouter"].force_nested == (("provider", "data_collection", '"deny"'),)
+    # `only` and `ignore` are not allowed: with them the account could choose
+    # where a public model id runs
+    assert listed["openrouter"].force_siblings == (("provider", frozenset({
+        "order", "allow_fallbacks", "require_parameters", "zdr", "enforce_distillable_text",
+        "quantizations", "sort", "preferred_min_throughput", "preferred_max_latency",
+        "max_price"})),)
+
+
+def test_a_host_under_two_providers_does_not_load():
+    row = {"class": "maker", "host": "api.example.com", "paths": ["/v1/x"], "auth": "bearer",
+           "wire": "openai"}
+    doc = {"schema": "fugal.inference.upstreams/1",
+           "upstreams": [{**row, "provider": "a"}, {**row, "provider": "b"}]}
+    with pytest.raises(upstreams.UpstreamListError):
+        upstreams.parse(json.dumps(doc))
 
 
 @pytest.mark.parametrize("bad", [
@@ -386,6 +536,21 @@ def test_the_shipped_list_is_makers_and_fixed_attested_hosts_only():
     {"host": "API.example.com"}, {"host": "user@api.example.com"}, {"host": ""},
     {"paths": ["/v1/../x"]}, {"paths": ["/v1/%2e"]}, {"paths": ["v1"]},
     {"auth": "query"}, {"wire": "custom"}, {"extra": 1},
+    {"class": "miner"}, {"class": "Maker"}, {"class": "direct"},
+    {"force_body": {}}, {"force_body": [1]}, {"force_body": {"model": "other"}},
+    {"force_body": {"stream": True}}, {"force_body": {"Zdr": True}},
+    {"force_body": {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}},
+    {"force_body": {"zdr": "x" * 600}}, {"force_body": {"zdr": float("nan")}},
+    {"wire": "gemini", "force_body": {"zdr": True}},
+    {"force_body": {"a.b.c": 1}}, {"force_body": {"a.": 1}}, {"force_body": {".b": 1}},
+    {"force_body": {"Provider.x": 1}}, {"force_body": {"model.x": 1}},
+    {"force_body": {"provider": {}, "provider.x": 1}},
+    {"force_body_siblings": {"provider": ["order"]}},
+    {"force_body": {"provider.x": 1}, "force_body_siblings": {"other": ["order"]}},
+    {"force_body": {"provider.x": 1}, "force_body_siblings": {"provider": ["x"]}},
+    {"force_body": {"provider.x": 1}, "force_body_siblings": {"provider": []}},
+    {"force_body": {"provider.x": 1}, "force_body_siblings": {"provider": ["Order"]}},
+    {"force_body": {"provider.x": 1}, "force_body_siblings": {"provider": ["a", "a"]}},
 ])
 def test_a_malformed_list_does_not_load(bad):
     row = {"provider": "p", "class": "maker", "host": "api.example.com", "paths": ["/v1/x"],
@@ -651,7 +816,10 @@ def test_attestation_info_matches_the_schema_and_binds_hotkey_td_key_and_tls_key
     assert doc["attestation"] == {"kind": "mock"}
 
     # slots, never keys
-    assert doc["providers"] == world.record["providers"]
+    # each row also carries the relay's live provider-side logging state
+    assert [{k: v for k, v in r.items() if k != "logging"} for r in doc["providers"]] == \
+        world.record["providers"]
+    assert {r["logging"]["state"] for r in doc["providers"]} == {"not_verifiable"}
     assert {row["provider"] for row in doc["providers"]} == set(PROVIDER_KEYS)
     text = json.dumps(doc)
     for key in (k for ks in PROVIDER_KEYS.values() for k in ks):
@@ -795,7 +963,8 @@ def test_a_whole_json_reply_carries_a_receipt_signed_by_the_td_key(world):
     assert isinstance(ts, int) and ts > 1_700_000_000
     assert receipt == {"request_id": "01JTESTREQUESTID0000000000", "provider": "anthropic",
                        "upstream_host": "api.anthropic.com", "model_echo": "claude-test-1",
-                       "input_tokens": 11, "output_tokens": 7}
+                       "input_tokens": 11, "output_tokens": 7,
+                       "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
     assert payload == contract.canonical_json({**receipt, "ts": ts})
     # the body is the upstream's, untouched
     assert json.loads(body)["usage"] == {"input_tokens": 11, "output_tokens": 7}
@@ -832,13 +1001,29 @@ def test_a_reply_larger_than_the_receipt_bound_is_still_delivered_whole(world, m
 
 
 @pytest.mark.parametrize("wire,body,expected", [
-    ("openai", {"model": "m", "usage": {"prompt_tokens": 3, "completion_tokens": 4}}, ("m", 3, 4)),
-    ("openai", {"model": "m", "usage": {"input_tokens": 3, "output_tokens": 4}}, ("m", 3, 4)),
-    ("anthropic", {"model": "m", "usage": {"input_tokens": 5, "output_tokens": 6}}, ("m", 5, 6)),
+    ("openai", {"model": "m", "usage": {"prompt_tokens": 3, "completion_tokens": 4}}, ("m", 3, 4, 0, 0)),
+    ("openai", {"model": "m", "usage": {"input_tokens": 3, "output_tokens": 4}}, ("m", 3, 4, 0, 0)),
+    ("anthropic", {"model": "m", "usage": {"input_tokens": 5, "output_tokens": 6}}, ("m", 5, 6, 0, 0)),
     ("gemini", {"modelVersion": "g", "usageMetadata": {
-        "promptTokenCount": 7, "candidatesTokenCount": 8, "thoughtsTokenCount": 2}}, ("g", 7, 10)),
+        "promptTokenCount": 7, "candidatesTokenCount": 8, "thoughtsTokenCount": 2}}, ("g", 7, 10, 0, 0)),
     ("gemini", {"modelVersion": "g", "usageMetadata": {
-        "promptTokenCount": 7, "candidatesTokenCount": 8}}, ("g", 7, 8)),
+        "promptTokenCount": 7, "candidatesTokenCount": 8}}, ("g", 7, 8, 0, 0)),
+    # Anthropic reports cached input outside input_tokens: it is added, and
+    # each cache count is also reported on its own
+    ("anthropic", {"model": "m", "usage": {"input_tokens": 5, "output_tokens": 6,
+                                           "cache_creation_input_tokens": 100,
+                                           "cache_read_input_tokens": 1000}},
+     ("m", 1105, 6, 100, 1000)),
+    ("anthropic", {"model": "m", "usage": {"input_tokens": 5, "output_tokens": 6,
+                                           "cache_read_input_tokens": -1}}, None),
+    # Gemini's tool-use prompt tokens are billed input
+    ("gemini", {"modelVersion": "g", "usageMetadata": {
+        "promptTokenCount": 7, "candidatesTokenCount": 8, "toolUsePromptTokenCount": 30,
+        "cachedContentTokenCount": 5}}, ("g", 37, 8, 0, 0)),
+    # OpenAI's cached tokens are inside prompt_tokens: not added again
+    ("openai", {"model": "m", "usage": {"prompt_tokens": 3, "completion_tokens": 4,
+                                        "prompt_tokens_details": {"cached_tokens": 2}}},
+     ("m", 3, 4, 0, 0)),
     ("anthropic", {"model": "m", "usage": {"input_tokens": 5}}, None),
     ("anthropic", {"model": "m", "usage": {"input_tokens": -1, "output_tokens": 6}}, None),
     ("anthropic", {"model": "m", "usage": {"input_tokens": True, "output_tokens": 6}}, None),
@@ -918,3 +1103,874 @@ def test_the_relay_port_does_not_take_a_push(make_world):
     assert status == 503 and not w.relay.store.ready
     status, _h, body = w.call("/provision/attest", headers={}, body={"nonce": "00" * 32})
     assert status == 503 and b"attestation" not in body
+
+
+# --- every shipped upstream, end to end -------------------------------------------
+
+# One test key per shipped provider. None of them is anyone's key.
+ALL_KEYS = {p: [f"TESTKEY-{p}-0001"] for p in SHIPPED_LIST}
+
+
+def _all_world(make_world):
+    # a bucket large enough for every case below
+    w = make_world(rate=1000.0, burst=1000)
+    w.provision(w.payload(provider_keys={p: list(k) for p, k in ALL_KEYS.items()}))
+    return w
+
+
+# DeepInfra serves only ids under its public organisations.
+_TEST_MODEL = {"deepinfra": "Qwen/m-test"}
+
+
+def _headers_for(provider: str, model: str | None = None, key_of: str | None = None) -> dict:
+    model = model or _TEST_MODEL.get(provider, "m-test")
+    return {"x-fugal-node-key": NODE_SECRET, "x-fugal-provider": provider,
+            "x-fugal-slot": contract.slot_id(bytes.fromhex(NODE_SECRET),
+                                             ALL_KEYS[key_of or provider][0]),
+            "x-fugal-upstream-model": model, "x-fugal-request-id": "01JTESTREQUESTID0000000000",
+            "content-type": "application/json", "anthropic-version": "2023-06-01"}
+
+
+def _call_for(provider: str) -> tuple[str, dict]:
+    u = upstreams.load()[provider]
+    if u.wire == "gemini":
+        return "/v1beta/models/m-test:generateContent", {"contents": []}
+    return u.paths[0], {"model": _TEST_MODEL.get(provider, "m-test"), "max_tokens": 5,
+                        "messages": []}
+
+
+@pytest.mark.parametrize("provider", sorted(SHIPPED_LIST))
+def test_each_upstream_gets_its_own_key_at_its_own_host_and_nowhere_else(make_world, provider):
+    w = _all_world(make_world)
+    u = upstreams.load()[provider]
+    target, body = _call_for(provider)
+    status, _h, _b = w.call(target, headers=_headers_for(provider), body=body)
+    assert status == 200
+    assert w.resolver.asked == [u.host]
+    got = w.upstream.headers_of()
+    assert got["host"] == u.host
+    name, value = u.auth_header(ALL_KEYS[provider][0])
+    assert got[name] == value
+    for other in {"authorization", "x-api-key", "x-goog-api-key"} - {name}:
+        assert other not in got
+    assert not [k for k in got if k.startswith("x-fugal-")]
+    sent = json.loads(w.upstream.calls[-1]["body"])
+    for field, text in u.force_body:
+        assert json.dumps(sent[field], sort_keys=True, separators=(",", ":")) == text
+    # another provider's slot never unlocks this provider's host
+    other = "openai" if provider != "openai" else "anthropic"
+    status, _h, answer = w.call(target, headers=_headers_for(provider, key_of=other), body=body)
+    assert (status, _error(answer)) == (421, "unknown_slot")
+    assert len(w.upstream.calls) == 1
+
+
+def test_no_shipped_prefix_lets_a_path_step_outside_it(make_world):
+    w = _all_world(make_world)
+    for provider, u in upstreams.load().items():
+        if u.wire == "gemini" or u.template is not None:
+            continue    # their path rules have their own tests
+        prefix = u.paths[0]
+        parent = prefix.rsplit("/", 1)[0] or "/"
+        for target in (prefix + "x", parent, parent + "/other", "/v1/responses",
+                       prefix + "/../../admin", prefix + "/%2e%2e/admin",
+                       "//evil.example" + prefix, prefix + "?host=evil.example"):
+            status, _h, answer = w.call(target, headers=_headers_for(provider),
+                                        body={"model": "m-test", "messages": []})
+            assert status in (400, 403), (provider, target)
+            assert _error(answer) in ("path_not_allowed", "bad_path", "bad_query")
+    assert w.upstream.calls == []
+    assert set(w.resolver.asked) <= SHIPPED_HOSTS
+
+
+# --- forced body fields -----------------------------------------------------------
+
+
+def test_a_forced_field_is_added_and_the_rest_goes_on_byte_for_byte(make_world):
+    w = _all_world(make_world)
+    raw = b'  {"model" : "m-test",\n "messages":[{"role":"user","content":"caf\\u00e9"}]}'
+    assert w.call("/v1/chat/completions", headers=_headers_for("engy"), body=raw)[0] == 200
+    assert w.upstream.calls[-1]["body"] == \
+        b'  {"provider":{"zdr":true},"model" : "m-test",\n "messages":[{"role":"user",' \
+        b'"content":"caf\\u00e9"}]}'
+    raw = b'{"model":"m-test","messages":[]}'
+    assert w.call("/v1/chat/completions", headers=_headers_for("examplereseller"),
+                  body=raw)[0] == 200
+    assert w.upstream.calls[-1]["body"] == b'{"zdr":true,"model":"m-test","messages":[]}'
+    # a request that already carries the value goes on untouched
+    raw = b'{"model":"m-test","zdr": true,"messages":[]}'
+    assert w.call("/v1/chat/completions", headers=_headers_for("examplereseller"),
+                  body=raw)[0] == 200
+    assert w.upstream.calls[-1]["body"] == raw
+    raw = b'{"model":"m-test","provider":{ "zdr" : true }}'
+    assert w.call("/v1/chat/completions", headers=_headers_for("engy"), body=raw)[0] == 200
+    assert w.upstream.calls[-1]["body"] == raw
+    # an upstream with no forced field gets the body exactly as it arrived
+    raw = b'{"model":"m-test","zdr":false}'
+    assert w.call("/v1/chat/completions", headers=_headers_for("xai"), body=raw)[0] == 200
+    assert w.upstream.calls[-1]["body"] == raw
+
+
+def test_a_request_that_sets_a_forced_field_otherwise_is_refused(make_world):
+    w = _all_world(make_world)
+    before = len(w.upstream.calls)
+    for provider, raw in [
+        ("examplereseller", b'{"model":"m-test","zdr":false}'),
+        ("examplereseller", b'{"model":"m-test","zdr":1}'),
+        ("examplereseller", b'{"model":"m-test","zdr":"true"}'),
+        ("examplereseller", b'{"model":"m-test","zdr":null}'),
+        ("engy", b'{"model":"m-test","provider":{"zdr":false}}'),
+        ("engy", b'{"model":"m-test","provider":{"zdr":true,"order":["any"]}}'),
+        ("engy", b'{"model":"m-test","provider":{}}'),
+        ("engy", b'{"model":"m-test","provider":true}'),
+    ]:
+        status, _h, answer = w.call("/v1/chat/completions", headers=_headers_for(provider),
+                                    body=raw)
+        assert (status, _error(answer)) == (400, "forced_field"), raw
+    for provider, raw in [
+        ("engy", b'{"model":"m-test","provider":{"zdr":true},"provider":{"zdr":false}}'),
+        ("engy", '﻿{"model":"m-test"}'.encode("utf-8")),
+        ("engy", '{"model":"m-test"}'.encode("utf-16")),
+    ]:
+        status, _h, answer = w.call("/v1/chat/completions", headers=_headers_for(provider),
+                                    body=raw)
+        assert (status, _error(answer)) == (400, "bad_body"), raw
+    assert len(w.upstream.calls) == before
+
+
+def test_forcing_an_empty_object_and_reading_it_back():
+    engy = upstreams.load()["engy"]
+    assert upstreams.apply_forced_body(engy, b"{ }", {}) == b'{"provider":{"zdr":true} }'
+    plain = upstreams.load()["xai"]
+    assert upstreams.apply_forced_body(plain, b"{}", {}) == b"{}"
+
+
+# --- names under another case, and customers' own models ---------------------------
+
+
+def test_a_forced_field_under_another_case_is_refused(make_world):
+    """An upstream that reads field names without regard to case would take a
+    "ZDR": false sent next to the forced "zdr": true. Any top-level name that
+    is a forced one only when case (or width) is ignored is refused, and so
+    are two top-level names that differ only in case."""
+    w = _all_world(make_world)
+    before = len(w.upstream.calls)
+    for provider, raw, code in [
+        ("examplereseller", b'{"model":"m-test","ZDR":false}', "forced_field"),
+        ("examplereseller", b'{"model":"m-test","Zdr":true}', "forced_field"),
+        ("examplereseller", b'{"model":"m-test","zdr":true,"ZDR":false}', "bad_body"),
+        ("examplereseller", '{"model":"m-test","ｚｄｒ":false}'.encode(),
+         "forced_field"),
+        ("examplereseller", b'{"model":"m-test","\\u005aDR":false}', "forced_field"),
+        ("engy", b'{"model":"m-test","Provider":{"zdr":false}}', "forced_field"),
+        ("engy", b'{"model":"m-test","provider":{"zdr":true,"ZDR":false}}', "forced_field"),
+        ("openai", b'{"model":"m-test","STORE":true}', "forced_field"),
+        ("openai", b'{"model":"m-test","Model":"other"}', "bad_body"),
+        ("openrouter", b'{"model":"m-test","PROVIDER":{"data_collection":"allow"}}',
+         "forced_field"),
+    ]:
+        status, _h, answer = w.call(_call_for(provider)[0], headers=_headers_for(provider),
+                                    body=raw)
+        assert (status, _error(answer)) == (400, code), raw
+    assert len(w.upstream.calls) == before
+    # the reviewer's example, at the function: never spliced into a body
+    reseller = upstreams.load()["examplereseller"]
+    raw = b'{"model":"m","ZDR":false}'
+    with pytest.raises(upstreams.Refused) as e:
+        upstreams.apply_forced_body(reseller, raw, upstreams.check_model(
+            reseller, "/v1/chat/completions", raw, "m"))
+    assert e.value.code == "forced_field"
+
+
+def test_the_documented_no_store_switches_are_forced(make_world):
+    w = _all_world(make_world)
+    assert w.call("/v1/chat/completions", headers=_headers_for("openai"),
+                  body=b'{"model":"m-test"}')[0] == 200
+    assert w.upstream.calls[-1]["body"] == b'{"store":false,"model":"m-test"}'
+    status, _h, answer = w.call("/v1/chat/completions", headers=_headers_for("openai"),
+                                body=b'{"model":"m-test","store":true}')
+    assert (status, _error(answer)) == (400, "forced_field")
+    assert w.call("/api/v1/chat/completions", headers=_headers_for("openrouter"),
+                  body=b'{"model":"m-test"}')[0] == 200
+    assert w.upstream.calls[-1]["body"] == \
+        b'{"provider":{"data_collection":"deny"},"model":"m-test"}'
+
+
+REFUSED_PREFIXES = {
+    "openai": ("ft:",),           # fine-tuned models: ft:<base>:<org>::<id>
+    "mistral": ("ft:",),          # fine-tuned models: ft:<base>:...
+    "bedrock": ("arn:",),         # imported, custom, provisioned models, app profiles
+    # a customer's own deployment; Anthropic and Gemini models, which DeepInfra
+    # forwards to those companies' endpoints rather than running itself
+    "deepinfra": ("deploy_id:", "anthropic/", "google/gemini"),
+}
+
+
+def test_the_refused_model_shapes_are_the_reviewed_ones():
+    assert {p: u.refused_model_prefixes for p, u in upstreams.load().items()
+            if u.refused_model_prefixes} == REFUSED_PREFIXES
+
+
+@pytest.mark.parametrize("provider,model", [
+    ("openai", "ft:gpt-4.1-nano-2025-04-14:openai::BTz2REMH"),
+    ("openai", "FT:gpt-4o-mini:org::abc"),
+    ("mistral", "ft:open-mistral-7b:587a6b29:20240514:7e773925"),
+    ("bedrock", "arn:aws:bedrock:us-east-1:123456789012:imported-model/abc123"),
+    ("bedrock", "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/x"),
+    ("bedrock", "ARN:aws:bedrock:us-east-1:123456789012:provisioned-model/x"),
+    ("deepinfra", "deploy_id:abc123"),
+    ("deepinfra", "anthropic/claude-4-sonnet"),
+    ("deepinfra", "google/gemini-2.5-pro"),
+])
+def test_a_model_the_provider_documents_as_a_customers_own_is_refused(make_world, provider,
+                                                                     model):
+    w = _all_world(make_world)
+    target, body = _call_for(provider)
+    status, _h, answer = w.call(target, headers=_headers_for(provider, model=model),
+                                body={**body, "model": model})
+    assert (status, _error(answer)) == (400, "model_not_public")
+    assert w.upstream.calls == []
+
+
+@pytest.mark.parametrize("provider,model", [
+    ("openai", "gpt-4o-2024-08-06"), ("bedrock", "us.anthropic.claude-sonnet-4-5"),
+    ("deepinfra", "meta-llama/Llama-3.3-70B-Instruct"), ("mistral", "mistral-large-latest"),
+    ("deepinfra", "google/gemma-3-27b-it"),
+])
+def test_public_model_ids_still_pass(make_world, provider, model):
+    w = _all_world(make_world)
+    target, body = _call_for(provider)
+    status, _h, _a = w.call(target, headers=_headers_for(provider, model=model),
+                            body={**body, "model": model})
+    assert status == 200
+
+
+# --- a forced key inside an object (OpenRouter's provider.data_collection) ---------
+
+
+def _openrouter(w, raw: bytes):
+    return w.call("/api/v1/chat/completions", headers=_headers_for("openrouter"), body=raw)
+
+
+def test_a_nested_forced_key_is_added_when_absent_and_siblings_are_kept(make_world):
+    w = _all_world(make_world)
+    for raw, sent in [
+        # no provider object: one is added with the forced key
+        (b'{"model":"m-test"}', b'{"provider":{"data_collection":"deny"},"model":"m-test"}'),
+        # a provider object without it: the key is added first, siblings untouched
+        (b'{"model":"m-test","provider":{"order":["deepinfra","together"],'
+         b'"allow_fallbacks":false}}',
+         b'{"model":"m-test","provider":{"data_collection":"deny","order":["deepinfra",'
+         b'"together"],"allow_fallbacks":false}}'),
+        (b'{"provider" : { } , "model":"m-test"}',
+         b'{"provider" : {"data_collection":"deny" } , "model":"m-test"}'),
+        (b'{"model":"m-test","provider":{"sort":{"by":"price","partition":"x}"},'
+         b'"max_price":{"prompt":1.5e-6}}}',
+         b'{"model":"m-test","provider":{"data_collection":"deny","sort":{"by":"price",'
+         b'"partition":"x}"},"max_price":{"prompt":1.5e-6}}}'),
+        (b'{"pro\\u0076ider":{"order":["a"]},"model":"m-test"}',
+         b'{"pro\\u0076ider":{"data_collection":"deny","order":["a"]},"model":"m-test"}'),
+    ]:
+        status, _h, _b = _openrouter(w, raw)
+        assert status == 200, raw
+        assert w.upstream.calls[-1]["body"] == sent
+    # already there with the forced value: sent exactly as it arrived
+    raw = b'{"model":"m-test","provider":{"order":["a"],"data_collection": "deny"}}'
+    assert _openrouter(w, raw)[0] == 200 and w.upstream.calls[-1]["body"] == raw
+
+
+@pytest.mark.parametrize("raw,code", [
+    (b'{"model":"m-test","provider":{"data_collection":"allow"}}', "forced_field"),
+    (b'{"model":"m-test","provider":{"data_collection":null}}', "forced_field"),
+    (b'{"model":"m-test","provider":{"data_collection":["deny"]}}', "forced_field"),
+    (b'{"model":"m-test","provider":"deny"}', "forced_field"),
+    (b'{"model":"m-test","provider":null}', "forced_field"),
+    # another case, at either level
+    (b'{"model":"m-test","Provider":{"order":["a"]}}', "forced_field"),
+    (b'{"model":"m-test","provider":{"Data_Collection":"allow"}}', "forced_field"),
+    (b'{"model":"m-test","provider":{"DATA_COLLECTION":"deny"}}', "forced_field"),
+    ('{"model":"m-test","provider":{"ｄata_collection":"allow"}}'.encode(), "forced_field"),
+    # duplicates, exact or by case, at either level
+    (b'{"model":"m-test","provider":{},"PROVIDER":{}}', "bad_body"),
+    (b'{"model":"m-test","provider":{},"provider":{}}', "bad_body"),
+    (b'{"model":"m-test","provider":{"data_collection":"deny","data_collection":"allow"}}',
+     "bad_body"),
+    (b'{"model":"m-test","provider":{"order":["a"],"Order":["b"]}}', "bad_body"),
+    # a sibling the list does not name
+    (b'{"model":"m-test","provider":{"collect_everything":true}}', "forced_field"),
+])
+def test_a_nested_forced_key_set_otherwise_or_under_another_case_is_refused(make_world, raw,
+                                                                           code):
+    w = _all_world(make_world)
+    status, _h, answer = _openrouter(w, raw)
+    assert (status, _error(answer)) == (400, code)
+    assert w.upstream.calls == []
+
+
+def test_the_member_walker_finds_every_value_where_json_does():
+    import random
+
+    rng = random.Random(11)
+
+    def value(depth):
+        kind = rng.choice(["s", "n", "b", "o", "a"] if depth < 3 else ["s", "n", "b"])
+        if kind == "s":
+            return rng.choice(["", "x", "}", "{", "\\", '"', "a,b", "café", "]"])
+        if kind == "n":
+            return rng.choice([0, -1, 2.5, 1e-9, 10**12])
+        if kind == "b":
+            return rng.choice([True, False, None])
+        if kind == "o":
+            return {f"k{i}": value(depth + 1) for i in range(rng.randint(0, 3))}
+        return [value(depth + 1) for _ in range(rng.randint(0, 3))]
+
+    for _ in range(300):
+        doc = {f"m{i}": value(0) for i in range(rng.randint(1, 5))}
+        sep = rng.choice([(",", ":"), (", ", " : "), (" ,\n", ":\t")])
+        text = json.dumps(doc, separators=sep, ensure_ascii=rng.choice([True, False]))
+        raw = (" " * rng.randint(0, 2) + text).encode()
+        offsets = upstreams._member_offsets(raw, raw.index(b"{"))
+        assert set(offsets) == set(doc)
+        for name, at in offsets.items():
+            parsed, _end = json.JSONDecoder().raw_decode(raw.decode(), len(raw[:at].decode()))
+            assert parsed == doc[name]
+
+
+# --- reasoning settings -------------------------------------------------------------
+
+_EFFORT7 = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+# Each entry's documented reasoning fields (docs/INFERENCE_UPSTREAMS.md,
+# "Reasoning settings"). An entry absent here cannot carry a reasoning setting.
+REASONING = {
+    "anthropic": {"thinking.type", "thinking.budget_tokens", "output_config.effort"},
+    "bedrock": {"thinking.type", "thinking.budget_tokens", "output_config.effort"},
+    "vertex_anthropic": {"thinking.type", "thinking.budget_tokens"},
+    "openai": {"reasoning_effort"},
+    "google": {"generationConfig.thinkingConfig.thinkingLevel",
+               "generationConfig.thinkingConfig.thinkingBudget",
+               "generationConfig.thinkingConfig.includeThoughts"},
+    "vertex": {"generationConfig.thinkingConfig.thinkingLevel",
+               "generationConfig.thinkingConfig.thinkingBudget",
+               "generationConfig.thinkingConfig.includeThoughts"},
+    "deepseek": {"thinking.type", "reasoning_effort"},
+    "mistral": {"reasoning_effort"}, "xai": {"reasoning_effort"},
+    "zai": {"thinking.type", "thinking.clear_thinking"},
+    "moonshot": {"reasoning_effort"}, "minimax": {"reasoning_effort"},
+    "deepinfra": {"reasoning_effort", "reasoning.effort", "reasoning.enabled"},
+    "engy": {"reasoning_effort", "reasoning.effort"},
+    "redpill": {"reasoning_effort", "reasoning.effort", "reasoning.max_tokens",
+                "reasoning.exclude"},
+    "tinfoil": {"reasoning_effort"},
+    "openrouter": {"reasoning.effort", "reasoning.max_tokens", "reasoning.exclude",
+                   "reasoning.enabled"},
+    "examplereseller": {"reasoning_effort", "reasoning.effort", "reasoning.max_tokens"},
+}
+CANNOT_CARRY_REASONING = {"chutes", "moonmath", "nearai", "otherreseller", "saygm"}
+
+
+def test_the_reasoning_allowlists_are_the_reviewed_ones():
+    listed = upstreams.load()
+    assert {p: {".".join(path) for path, _ in u.reasoning} for p, u in listed.items()
+            if u.reasoning} == REASONING
+    assert {p for p, u in listed.items() if not u.reasoning} == CANNOT_CARRY_REASONING
+    allowed = {p: dict(u.reasoning) for p, u in listed.items()}
+    assert allowed["openai"][("reasoning_effort",)] == frozenset(json.dumps(v) for v in _EFFORT7)
+    assert allowed["anthropic"][("thinking", "budget_tokens")] == (1024, 128000)
+    # each maker's documented set (read 2026-11-29): OpenAI's reference lists
+    # all seven ("Not all reasoning models support every value"); Mistral's
+    # union over its models; MiniMax low to max
+    values = {p: {json.loads(v) for v in dict(u.reasoning).get(("reasoning_effort",), ())}
+              for p, u in listed.items()}
+    assert values["mistral"] == {"none", "low", "medium", "high", "max"}
+    assert values["minimax"] == {"low", "medium", "high", "xhigh", "max"}
+    assert values["xai"] == {"none", "low", "medium", "high", "xhigh"}
+    assert values["deepseek"] == {"none", "low", "high", "max"}
+    assert values["moonshot"] == {"low", "high", "max"}
+    assert allowed["openrouter"][("reasoning", "effort")] == \
+        frozenset(json.dumps(v) for v in _EFFORT7)
+
+
+def _gemini_call(body: bytes):
+    return "/v1beta/models/m-test:generateContent", body
+
+
+@pytest.mark.parametrize("provider,raw", [
+    ("openai", b'{"model":"m-test","store":false,"reasoning_effort":"high",'
+               b'"max_completion_tokens":100}'),
+    ("openai", b'{"store":false,"model":"m-test","reasoning_effort": "none"}'),
+    ("anthropic", b'{"model":"m-test","max_tokens":4096,'
+                  b'"thinking":{"type":"enabled","budget_tokens":2048}}'),
+    ("anthropic", b'{"model":"m-test","max_tokens":4096,"thinking":{"type":"adaptive"},'
+                  b'"output_config":{"effort":"max","format":{"type":"json_schema"}}}'),
+    ("bedrock", b'{"model":"m-test","max_tokens":4096,"output_config":{"effort":"low"}}'),
+    ("google", b'{"contents":[],"generationConfig":{"maxOutputTokens":512,'
+               b'"thinkingConfig":{"thinkingLevel":"HIGH","includeThoughts":false}}}'),
+    ("google", b'{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingBudget":-1}}}'),
+    ("deepseek", b'{"model":"m-test","thinking":{"type":"disabled"}}'),
+    ("zai", b'{"model":"m-test","thinking":{"type":"enabled","clear_thinking":false}}'),
+    ("xai", b'{"model":"m-test","reasoning_effort":"xhigh"}'),
+    ("moonshot", b'{"model":"m-test","reasoning_effort":"max"}'),
+    ("redpill", b'{"model":"m-test","reasoning":{"max_tokens":8192,"exclude":true}}'),
+    ("deepinfra", b'{"model":"Qwen/m-test","reasoning":{"enabled":true}}'),
+])
+def test_an_allowlisted_reasoning_field_goes_on_byte_for_byte(make_world, provider, raw):
+    w = _all_world(make_world)
+    target = "/v1beta/models/m-test:generateContent" if provider == "google" else \
+        _call_for(provider)[0]
+    status, _h, answer = w.call(target, headers=_headers_for(provider), body=raw)
+    assert status == 200, answer
+    assert w.upstream.calls[-1]["body"] == raw
+
+
+def test_reasoning_and_forced_fields_go_together(make_world):
+    w = _all_world(make_world)
+    raw = b'{"model":"m-test","reasoning_effort":"high"}'
+    assert w.call("/v1/chat/completions", headers=_headers_for("engy"), body=raw)[0] == 200
+    assert w.upstream.calls[-1]["body"] == \
+        b'{"provider":{"zdr":true},"model":"m-test","reasoning_effort":"high"}'
+    # a router pick through OpenRouter: its effort, its provider pin and its
+    # budget go on as sent; only the forced key is added inside `provider`
+    raw = (b'{"model":"m-test","max_tokens":128000,"reasoning":{"effort":"xhigh"},'
+           b'"provider":{"order":["openai"],"allow_fallbacks":false}}')
+    assert w.call("/api/v1/chat/completions", headers=_headers_for("openrouter"),
+                  body=raw)[0] == 200
+    assert w.upstream.calls[-1]["body"] == (
+        b'{"model":"m-test","max_tokens":128000,"reasoning":{"effort":"xhigh"},'
+        b'"provider":{"data_collection":"deny","order":["openai"],"allow_fallbacks":false}}')
+    raw = b'{"model":"m-test","store":false,"reasoning_effort":"low"}'
+    assert w.call("/v1/chat/completions", headers=_headers_for("openai"), body=raw)[0] == 200
+    assert w.upstream.calls[-1]["body"] == raw
+
+
+@pytest.mark.parametrize("provider,raw,code", [
+    # values outside the documented set or range
+    ("openai", b'{"model":"m-test","reasoning_effort":"ultra"}', "reasoning_not_allowed"),
+    ("openai", b'{"model":"m-test","reasoning_effort":"HIGH"}', "reasoning_not_allowed"),
+    ("openai", b'{"model":"m-test","reasoning_effort":3}', "reasoning_not_allowed"),
+    ("openai", b'{"model":"m-test","reasoning_effort":null}', "reasoning_not_allowed"),
+    ("openai", b'{"model":"m-test","reasoning_effort":["high"]}', "reasoning_not_allowed"),
+    ("xai", b'{"model":"m-test","reasoning_effort":"max"}', "reasoning_not_allowed"),
+    ("anthropic", b'{"model":"m-test","thinking":{"type":"enabled","budget_tokens":512}}',
+     "reasoning_not_allowed"),
+    ("anthropic", b'{"model":"m-test","thinking":{"type":"enabled","budget_tokens":true}}',
+     "reasoning_not_allowed"),
+    ("anthropic", b'{"model":"m-test","thinking":{"type":"enabled",'
+                  b'"budget_tokens":1000000000}}', "reasoning_not_allowed"),
+    ("anthropic", b'{"model":"m-test","thinking":{"type":"on"}}', "reasoning_not_allowed"),
+    ("openrouter", b'{"model":"m-test","reasoning":{"max_tokens":0}}', "reasoning_not_allowed"),
+    # reasoning fields an entry does not document
+    ("openai", b'{"model":"m-test","reasoning":{"effort":"high"}}', "reasoning_not_allowed"),
+    ("openai", b'{"model":"m-test","thinking":{"type":"enabled"}}', "reasoning_not_allowed"),
+    ("anthropic", b'{"model":"m-test","thinking":{"type":"enabled","display":"full"}}',
+     "reasoning_not_allowed"),
+    ("openrouter", b'{"model":"m-test","reasoning":{"effort":"high","summary":"auto"}}',
+     "reasoning_not_allowed"),
+    ("openrouter", b'{"model":"m-test","reasoning_effort":"high"}', "reasoning_not_allowed"),
+    ("chutes", b'{"model":"m-test","reasoning_effort":"high"}', "reasoning_not_allowed"),
+    ("saygm", b'{"model":"m-test","reasoning":{"effort":"high"}}', "reasoning_not_allowed"),
+    ("nearai", b'{"model":"m-test","chat_template_kwargs":{"enable_thinking":true}}',
+     "reasoning_not_allowed"),
+    ("otherreseller", b'{"model":"m-test","include_reasoning":true}', "reasoning_not_allowed"),
+    ("moonmath", b'{"model":"m-test","thinking":{"type":"enabled"}}', "reasoning_not_allowed"),
+    # an empty reasoning object is a setting too (the provider's default)
+    ("openrouter", b'{"model":"m-test","reasoning":{}}', "reasoning_not_allowed"),
+    ("anthropic", b'{"model":"m-test","thinking":{}}', "reasoning_not_allowed"),
+    # UTF-8 only: another encoding is not second-guessed
+    ("openrouter", '{"model":"m-test","provider":{"data_collection":"deny"}}'.encode("utf-16"),
+     "bad_body"),
+    ("openai", b'\xef\xbb\xbf{"model":"m-test"}', "bad_body"),
+    # another case, at any level of a reasoning name
+    ("openai", b'{"model":"m-test","Reasoning_Effort":"high"}', "reasoning_not_allowed"),
+    ("openrouter", b'{"model":"m-test","reasoning":{"Effort":"high"}}',
+     "reasoning_not_allowed"),
+    ("anthropic", b'{"model":"m-test","Thinking":{"type":"enabled","budget_tokens":2048}}',
+     "reasoning_not_allowed"),
+    ("anthropic", b'{"model":"m-test","output_config":{"Effort":"max"}}',
+     "reasoning_not_allowed"),
+    ("anthropic", b'{"model":"m-test","Output_Config":{"effort":"max"}}',
+     "reasoning_not_allowed"),
+    # duplicates, exact or by case
+    ("openrouter", b'{"model":"m-test","reasoning":{"effort":"high","EFFORT":"low"}}',
+     "bad_body"),
+    ("openrouter", b'{"model":"m-test","reasoning":{"effort":"high","effort":"low"}}',
+     "bad_body"),
+    ("openai", b'{"model":"m-test","reasoning_effort":"high","reasoning_effort":"low"}',
+     "bad_body"),
+])
+def test_a_reasoning_field_outside_the_allowlist_is_refused(make_world, provider, raw, code):
+    w = _all_world(make_world)
+    status, _h, answer = w.call(_call_for(provider)[0], headers=_headers_for(provider), body=raw)
+    assert (status, _error(answer)) == (400, code), raw
+    assert w.upstream.calls == []
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingLevel":"ULTRA"}}}',
+    b'{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingBudget":99999}}}',
+    b'{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingBudget":true}}}',
+    b'{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingLevel":"high"}}}',
+])
+def test_a_gemini_reasoning_field_outside_the_allowlist_is_refused(make_world, raw):
+    w = _all_world(make_world)
+    status, _h, answer = w.call("/v1beta/models/m-test:generateContent",
+                                headers=_headers_for("google"), body=raw)
+    assert (status, _error(answer)) == (400, "reasoning_not_allowed"), raw
+    assert w.upstream.calls == []
+
+
+@pytest.mark.parametrize("raw", [
+    # the reviewer's example: the same object under both spellings, two caps
+    b'{"contents":[],"generationConfig":{"maxOutputTokens":64},'
+    b'"generation_config":{"max_output_tokens":100000}}',
+    b'{"contents":[],"generationConfig":{"maxOutputTokens":64,"max_output_tokens":100000}}',
+    b'{"contents":[],"safetySettings":[{"category":"x","threshold":"y","Threshold":"z"}]}',
+    b'{"contents":[],"toolConfig":{"functionCallingConfig":{"mode":"ANY","Mode":"NONE"}}}',
+    b'{"contents":[],"tool_config":{},"toolConfig":{}}',
+    # relied-on fields only under their documented camelCase names
+    b'{"contents":[],"generation_config":{"maxOutputTokens":64}}',
+    b'{"contents":[],"GenerationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}',
+    b'{"contents":[],"generationConfig":{"max_output_tokens":64}}',
+    b'{"contents":[],"generationConfig":{"MaxOutputTokens":64}}',
+    b'{"contents":[],"generationConfig":{"thinking_config":{"thinkingLevel":"HIGH"}}}',
+    b'{"contents":[],"generationConfig":{"thinkingConfig":{"thinking_level":"HIGH"}}}',
+])
+def test_a_gemini_body_with_two_spellings_of_one_field_is_refused(make_world, raw):
+    w = _all_world(make_world)
+    status, _h, answer = w.call("/v1beta/models/m-test:generateContent",
+                                headers=_headers_for("google"), body=raw)
+    assert (status, _error(answer)) == (400, "bad_body"), raw
+    assert w.upstream.calls == []
+
+
+@pytest.mark.parametrize("wire,reply,expected", [
+    # OpenAI: reasoning tokens are part of completion_tokens (billed as output)
+    ("openai", {"model": "o-x", "usage": {"prompt_tokens": 10, "completion_tokens": 500,
+                                          "completion_tokens_details": {"reasoning_tokens": 448}}},
+     ("o-x", 10, 500, 0, 0)),
+    # Anthropic: output_tokens is the inclusive total; thinking_tokens a subset
+    ("anthropic", {"model": "claude-x", "usage": {"input_tokens": 12, "output_tokens": 900,
+                                                  "output_tokens_details":
+                                                      {"thinking_tokens": 850}}},
+     ("claude-x", 12, 900, 0, 0)),
+    # Gemini: thoughtsTokenCount is separate from candidatesTokenCount and billed
+    # as output, so it is added
+    ("gemini", {"modelVersion": "gemini-x", "usageMetadata": {
+        "promptTokenCount": 7, "candidatesTokenCount": 30, "thoughtsTokenCount": 970,
+        "totalTokenCount": 1007}}, ("gemini-x", 7, 1000, 0, 0)),
+])
+def test_reasoning_tokens_are_counted_once_where_the_provider_bills_them(wire, reply, expected):
+    from fugal_subnet.inference.relay import receipt
+
+    assert receipt.read_usage(wire, json.dumps(reply).encode()) == expected
+
+
+@pytest.mark.parametrize("bad", [
+    {"reasoning": {"temperature": [1]}},
+    {"reasoning": {"reasoning_effort": []}},
+    {"reasoning": {"reasoning_effort": [1]}},
+    {"reasoning": {"reasoning_effort": ["a", "a"]}},
+    {"reasoning": {"reasoning.max_tokens": {"min": 5, "max": 1}}},
+    {"reasoning": {"reasoning.max_tokens": {"min": True, "max": 2}}},
+    {"reasoning": {"reasoning.max_tokens": {"min": 1}}},
+    {"reasoning": {"output_config.effort": ["high"]}},          # not an openai-wire name
+    {"reasoning": {}},
+    {"reasoning": {"reasoning..effort": ["high"]}},
+])
+def test_a_malformed_reasoning_allowlist_does_not_load(bad):
+    row = {"provider": "p", "class": "maker", "host": "api.example.com", "paths": ["/v1/x"],
+           "auth": "bearer", "wire": "openai", **bad}
+    with pytest.raises(upstreams.UpstreamListError):
+        upstreams.parse(json.dumps({"schema": "fugal.inference.upstreams/1", "upstreams": [row]}))
+
+
+# --- OpenRouter: replies served with the account's own key (BYOK) ------------------
+
+
+def _openrouter_reply(**extra):
+    async def reply(request, body):
+        doc = {"id": "gen-1", "model": json.loads(body)["model"],
+               "choices": [{"message": {"role": "assistant", "content": "hello"}}],
+               "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}}
+        doc.update(extra)
+        return web.json_response(doc)
+    return reply
+
+
+@pytest.mark.parametrize("extra,expected", [
+    ({"openrouter_metadata": {"is_byok": False}}, (200, None)),
+    ({"usage": {"prompt_tokens": 5, "completion_tokens": 2, "is_byok": False}}, (200, None)),
+    ({"openrouter_metadata": {"is_byok": True}}, (502, "own_key_reply_refused")),
+    ({"usage": {"prompt_tokens": 5, "completion_tokens": 2, "is_byok": True}},
+     (502, "own_key_reply_refused")),
+    ({"openrouter_metadata": {"is_byok": False},
+      "usage": {"prompt_tokens": 5, "completion_tokens": 2, "is_byok": True}},
+     (502, "own_key_reply_refused")),
+    ({}, (502, "own_key_unverified")),
+    ({"openrouter_metadata": {"is_byok": "no"}}, (502, "own_key_unverified")),
+])
+def test_an_openrouter_reply_served_with_the_accounts_own_key_is_refused(make_world, extra,
+                                                                         expected):
+    w = _all_world(make_world)
+    w.upstream.respond = _openrouter_reply(**extra)
+    headers = {k: v for k, v in _headers_for("openrouter", model="openai/gpt-5").items()
+               if k != "x-fugal-request-id"}
+    status, _h, answer = w.call("/api/v1/chat/completions", headers=headers,
+                                body=b'{"model":"openai/gpt-5"}')
+    assert status == expected[0]
+    if expected[1]:
+        assert _error(answer) == expected[1] and b"hello" not in answer
+    # the relay always asks OpenRouter to say how the request was served
+    assert w.upstream.headers_of()["x-openrouter-metadata"] == "enabled"
+
+
+def test_a_caller_cannot_turn_off_the_metadata_header(make_world):
+    w = _all_world(make_world)
+    headers = {**_headers_for("openrouter", model="openai/gpt-5"),
+               "x-openrouter-metadata": "disabled"}
+    assert w.call("/api/v1/chat/completions", headers=headers,
+                  body=b'{"model":"openai/gpt-5"}')[0] == 200
+    assert w.upstream.headers_of()["x-openrouter-metadata"] == "enabled"
+
+
+def _openrouter_stream(*frames: bytes):
+    """A stand-in stream that writes exactly these frames, in order."""
+    async def stream(request, body):
+        resp = web.StreamResponse(headers={"content-type": "text/event-stream"})
+        await resp.prepare(request)
+        for frame in frames:
+            await resp.write(frame)
+            await asyncio.sleep(0.01)
+        await resp.write_eof()
+        return resp
+    return stream
+
+
+def _read_stream(w):
+    conn, resp = _open(w, "/api/v1/chat/completions",
+                       headers=_headers_for("openrouter", model="openai/gpt-5"),
+                       body={"model": "openai/gpt-5", "stream": True})
+    try:
+        assert resp.status == 200
+        assert resp.getheader("x-fugal-receipt") is None
+        try:
+            return resp.read(), True
+        except (http.client.IncompleteRead, ConnectionError, OSError) as e:
+            return getattr(e, "partial", b""), False
+    finally:
+        conn.close()
+
+
+_TEXT1 = b'data: {"choices":[{"delta":{"content":"hel"}}]}\n\n'
+_TEXT2 = b'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n'
+_FINISH = b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+_USAGE = b'data: {"choices":[{"delta":{}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n'
+_NOT_BYOK = b'data: {"choices":[{"delta":{}}],"openrouter_metadata":{"is_byok":false}}\n\n'
+_BYOK = b'data: {"choices":[{"delta":{}}],"openrouter_metadata":{"is_byok":true}}\n\n'
+_DONE = b"data: [DONE]\n\n"
+
+
+@pytest.mark.parametrize("frames", [
+    (_TEXT1, _TEXT2, _FINISH, _USAGE, _NOT_BYOK, _DONE),           # one event per frame
+    (_TEXT1 + _TEXT2, _FINISH + _USAGE + _NOT_BYOK + _DONE),       # coalesced
+    (_TEXT1[:7], _TEXT1[7:] + _TEXT2[:30], _TEXT2[30:] + _FINISH[:12],
+     _FINISH[12:] + _USAGE + _NOT_BYOK[:20], _NOT_BYOK[20:] + _DONE),  # split mid-line
+])
+def test_an_openrouter_stream_that_says_it_was_not_byok_arrives_byte_for_byte(make_world,
+                                                                              frames):
+    w = _all_world(make_world)
+    w.upstream.respond = _openrouter_stream(*frames)
+    data, whole = _read_stream(w)
+    assert whole and data == b"".join(frames)
+
+
+@pytest.mark.parametrize("frames", [
+    # usage, or a finish reason, before the marker: never delivered when the
+    # marker says BYOK
+    (_TEXT1, _USAGE, _TEXT2, _BYOK, _DONE),
+    (_TEXT1, _FINISH, _BYOK, _DONE),
+    (_TEXT1 + _FINISH + _USAGE + _BYOK + _DONE,),
+    (_TEXT1, _FINISH[:10], _FINISH[10:], _USAGE, _BYOK[:15], _BYOK[15:], _DONE),
+    # the marker never comes
+    (_TEXT1, _FINISH, _USAGE, _DONE),
+    (_TEXT1, _TEXT2, _DONE),
+    (b'data: {"choices":[{"delta":{}}],"usage":{"prompt_tokens":5,"is_byok":true}}\n\n',
+     _DONE),
+])
+def test_an_openrouter_stream_that_is_byok_or_never_says_shows_no_end(make_world, frames):
+    w = _all_world(make_world)
+    w.upstream.respond = _openrouter_stream(*frames)
+    data, whole = _read_stream(w)
+    # a cut stream: no finish reason, no usage, no metadata, no [DONE]; the
+    # relay's own cut event last, then the connection closes
+    assert not whole
+    reason = b"own_key_reply_refused" if any(b"true" in f for f in frames) \
+        else b"own_key_unverified"
+    event = b'event: fugal_relay_cut\ndata: {"reason": "' + reason + b'"}\n\n'
+    assert data.endswith(event) and data.count(b"fugal_relay_cut") == 1
+    text = data[:-len(event)]
+    for withheld in (b"finish_reason", b"usage", b"is_byok", b"[DONE]"):
+        assert withheld not in text
+    # what went out before it is the text from before the first ending line
+    assert text in (b"", _TEXT1, _TEXT1 + _TEXT2)
+
+
+@pytest.mark.parametrize("frames,reason", [
+    ((_TEXT1, _FINISH, _USAGE, _BYOK, _DONE), "own_key_reply_refused"),
+    ((_TEXT1, _FINISH, _USAGE, _DONE), "own_key_unverified"),
+])
+def test_the_relays_cut_event_has_exactly_these_bytes(make_world, frames, reason):
+    w = _all_world(make_world)
+    w.upstream.respond = _openrouter_stream(*frames)
+    data, whole = _read_stream(w)
+    assert not whole
+    assert data == _TEXT1 + (b'event: fugal_relay_cut\ndata: {"reason": "'
+                             + reason.encode() + b'"}\n\n')
+
+
+def test_a_cut_event_closes_an_unfinished_event_first(make_world):
+    w = _all_world(make_world)
+    w.upstream.respond = _openrouter_stream(b'data: {"choices":[{"delta":{"content":"x"}}]}\n',
+                                            _BYOK)
+    data, whole = _read_stream(w)
+    assert data == (b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
+                    b'event: fugal_relay_cut\ndata: {"reason": "own_key_reply_refused"}\n\n')
+
+
+def test_no_cut_event_on_a_completed_stream_or_another_route(make_world):
+    w = _all_world(make_world)
+    w.upstream.respond = _openrouter_stream(_TEXT1, _FINISH, _NOT_BYOK, _DONE)
+    data, whole = _read_stream(w)
+    assert whole and b"fugal_relay_cut" not in data
+
+
+@pytest.mark.parametrize("raw,code", [
+    (b'{"model":"openai/gpt-5","preset":"@preset/mine"}', "field_not_allowed"),
+    (b'{"model":"openai/gpt-5","models":["openai/gpt-5","x/cheap"]}', "field_not_allowed"),
+    (b'{"model":"openai/gpt-5","route":"fallback"}', "field_not_allowed"),
+    (b'{"model":"openai/gpt-5","Models":["x/cheap"]}', "field_not_allowed"),
+    (b'{"model":"openai/gpt-5","provider":{"only":["azure"]}}', "forced_field"),
+    (b'{"model":"openai/gpt-5","provider":{"ignore":["openai"]}}', "forced_field"),
+])
+def test_openrouter_fields_that_let_the_account_pick_the_model_are_refused(make_world, raw,
+                                                                           code):
+    w = _all_world(make_world)
+    status, _h, answer = w.call("/api/v1/chat/completions",
+                                headers=_headers_for("openrouter", model="openai/gpt-5"),
+                                body=raw)
+    assert (status, _error(answer)) == (400, code), raw
+    assert w.upstream.calls == []
+
+
+def test_an_openrouter_preset_model_id_is_refused(make_world):
+    w = _all_world(make_world)
+    for model, code in (("openai/gpt-4@preset/mine", "model_not_public"),
+                        ("@preset/mine", "bad_model")):
+        status, _h, answer = w.call("/api/v1/chat/completions",
+                                    headers=_headers_for("openrouter", model=model),
+                                    body={"model": model})
+        assert (status, _error(answer)) == (400, code), model
+    assert w.upstream.calls == []
+
+
+@pytest.mark.parametrize("model,ok", [
+    ("Qwen/Qwen3-235B-A22B-Instruct-2507", True), ("meta-llama/Llama-3.3-70B-Instruct", True),
+    ("deepseek-ai/DeepSeek-V3.2", True), ("google/gemma-3-27b-it", True),
+    ("someuser/my-private-model", False), ("qwen/Qwen3-235B", False),
+    ("meta-llama/x/y", False), ("Llama-3.3-70B", False), ("meta-llama/", False),
+])
+def test_deepinfra_serves_only_ids_under_its_public_organisations(make_world, model, ok):
+    w = _all_world(make_world)
+    status, _h, answer = w.call("/v1/openai/chat/completions",
+                                headers=_headers_for("deepinfra", model=model),
+                                body={"model": model})
+    if ok:
+        assert status == 200
+    else:
+        assert (status, _error(answer)) == (400, "model_not_public")
+
+
+@pytest.mark.parametrize("raw", [
+    # the reviewer's examples: names the caller chooses, inside user content
+    b'{"contents":[],"tools":[{"functionDeclarations":[{"name":"f","parameters":'
+    b'{"type":"OBJECT","properties":{"userId":{"type":"STRING"},'
+    b'"user_id":{"type":"STRING"}}}}]}]}',
+    b'{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"f",'
+    b'"response":{"Name":"a","name":"b"}}}]}]}',
+    b'{"contents":[{"role":"model","parts":[{"functionCall":{"name":"f",'
+    b'"args":{"fooBar":1,"foo_bar":2}}}]}]}',
+    b'{"contents":[],"generationConfig":{"responseMimeType":"application/json",'
+    b'"responseSchema":{"type":"OBJECT","properties":{"aB":{"type":"STRING"},'
+    b'"a_b":{"type":"STRING"}}}}}',
+])
+def test_user_defined_names_in_a_gemini_body_are_not_spelling_checked(make_world, raw):
+    w = _all_world(make_world)
+    status, _h, answer = w.call("/v1beta/models/m-test:generateContent",
+                                headers=_headers_for("google"), body=raw)
+    assert status == 200, answer
+    assert w.upstream.calls[-1]["body"] == raw
+
+
+# --- the relay's cut event name is reserved ---------------------------------------
+
+_FAKE_CUTS = [
+    b'event: fugal_relay_cut\ndata: {"reason": "own_key_unverified"}\n\n',
+    b'event:fugal_relay_cut\ndata: {"reason": "own_key_reply_refused"}\n\n',
+    b'data: {"reason": "x"}\nevent: fugal_relay_cut\n\n',
+    b'event: fugal_relay_cut\r\ndata: {"reason": "x"}\r\n\r\n',
+    b'event: fugal_relay_cut\rdata: {"reason": "x"}\r\r',
+]
+# not the reserved name after SSE parsing: passed on unchanged
+_NOT_CUTS = [
+    b'event:  fugal_relay_cut\ndata: {}\n\n',          # two spaces: value " fugal_..."
+    b'event: fugal_relay_cut2\ndata: {}\n\n',
+    b'Event: fugal_relay_cut\ndata: {}\n\n',           # field names are case-sensitive
+    b'data: event: fugal_relay_cut\n\n',
+]
+
+
+@pytest.mark.parametrize("fake", _FAKE_CUTS)
+def test_an_upstreams_own_cut_event_is_dropped_on_an_ordinary_route(world, fake):
+    honest = [b'event: message_start\ndata: {"a":1}\n\n', b'data: {"b":2}\n\n',
+              *_NOT_CUTS, b'event: message_stop\ndata: {}\n\n']
+    frames = [honest[0], fake[:9], fake[9:] + honest[1]] + honest[2:]
+
+    async def stream(request, body):
+        resp = web.StreamResponse(headers={"content-type": "text/event-stream"})
+        await resp.prepare(request)
+        for frame in frames:
+            await resp.write(frame)
+            await asyncio.sleep(0.005)
+        await resp.write_eof()
+        return resp
+
+    world.upstream.respond = stream
+    conn, resp = _open(world)
+    try:
+        assert resp.status == 200 and resp.read() == b"".join(honest)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("fake", _FAKE_CUTS[:3])
+def test_an_upstreams_own_cut_event_is_dropped_on_the_verdict_route(make_world, fake):
+    w = _all_world(make_world)
+    # an honest stream with a forged cut inside: arrives whole without it
+    w.upstream.respond = _openrouter_stream(_TEXT1, fake, _FINISH, _NOT_BYOK, _DONE)
+    data, whole = _read_stream(w)
+    assert whole and data == _TEXT1 + _FINISH + _NOT_BYOK + _DONE
+    # a BYOK stream with a forged cut: only the relay's own cut event
+    w.upstream.respond = _openrouter_stream(_TEXT1, fake, _BYOK, _DONE)
+    data, whole = _read_stream(w)
+    assert not whole and data == _TEXT1 + (
+        b'event: fugal_relay_cut\ndata: {"reason": "own_key_reply_refused"}\n\n')
+
+
+def test_the_reserved_event_filter_keeps_every_other_byte():
+    from fugal_subnet.inference.relay.server import ReservedEventFilter
+
+    stream = (b'data: one\r\n\r\nevent: fugal_relay_cut\rdata: x\r\rdata: two\n\n'
+              b': comment\n\ndata: three')
+    expected = b'data: one\r\n\r\ndata: two\n\n: comment\n\ndata: three'
+    for size in (1, 2, 3, 7, len(stream)):
+        f = ReservedEventFilter()
+        out = b"".join(f.feed(stream[i:i + size]) for i in range(0, len(stream), size))
+        assert out + f.flush() == expected, size

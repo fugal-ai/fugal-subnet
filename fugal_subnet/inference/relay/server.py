@@ -12,13 +12,21 @@
 
 A forwarded request, in order: the node key (401), the rate limit (429), the
 provider (501), the slot (421), the method (405), the model header and the
-path and query (400, 403), the body size (413), the model named in the body
-(400). Then the body goes to `https://<listed host><path>` exactly as it
-arrived, with the caller's headers replaced by a short fixed set plus the
-miner's key, redirects never followed, and the reply is streamed back as it
-arrives with a short fixed set of its headers. The gateway reads four of those
-statuses: 401 wrong node key, 421 unknown slot, 501 missing or unknown
-provider, 429 saturated.
+path and query (400, 403), a model name the list marks as a customer's own
+resource (400), a reasoning field or value the entry does not document (400), the body size (413), the model named in the body
+(400), any field the list forces for that upstream (400 when the body sets
+it otherwise). For a service-account upstream (Vertex AI) an access token is
+then made or reused (google_auth.py; 401, 429 or 502 when the token service
+refuses or fails). Then the body goes to `https://<host><path>` exactly as it
+arrived (plus a forced field it left out, added at the front), with the
+caller's headers replaced by a short fixed set plus the miner's key, redirects
+never followed, and the reply is streamed back as it arrives with a short
+fixed set of its headers. The host is the listed one, or for a templated
+entry the one host bound at the push (upstreams.bind). The gateway reads four
+of those statuses: 401 wrong node key, 421 unknown slot, 501 missing or
+unknown provider, 429 saturated.
+
+The model echo of a reply is the gateway's to check.
 
 A POST carries a model call. The one GET that is forwarded is an upstream's
 model list, when the image's list names that path: it costs nothing, and it
@@ -48,7 +56,7 @@ import aiohttp
 from aiohttp import web
 from yarl import URL
 
-from fugal_subnet.inference.relay import RELAY_VERSION, receipt
+from fugal_subnet.inference.relay import RELAY_VERSION, google_auth, logging_check, receipt
 from fugal_subnet.inference.relay import upstreams as upstream_list
 from fugal_subnet.inference.relay.contract import (
     ATTESTATION_PATH,
@@ -87,6 +95,19 @@ OPEN_PEERS_REMEMBERED = 1024
 ATTEST_IN_FLIGHT = 2
 
 MAX_BODY_BYTES = 8 * 1024 * 1024
+# Upstream statuses after which a model's provider-side logging switch is read
+# again before the model is served again: refusals that a configuration
+# change (a role, an API, a model's settings) could explain.
+RECHECK_LOGGING_ON = frozenset({400, 401, 403, 404, 412})
+# The one SSE event the relay writes before it cuts a stream on its verdict
+# (an upstream with own-key markers): the gateway consumes it and never
+# forwards it. %s is the reason, own_key_reply_refused or own_key_unverified.
+CUT_EVENT = b'event: fugal_relay_cut\ndata: {"reason": "%s"}\n\n'
+# The event name is reserved: an upstream's own event of that name is dropped
+# on every route (ReservedEventFilter), and an SSE event held for that check
+# may be at most this long.
+CUT_EVENT_NAME = b"fugal_relay_cut"
+MAX_SSE_EVENT_BYTES = 4 * 1024 * 1024
 MAX_PROVISION_BODY_BYTES = 256 * 1024
 BODY_READ_TIMEOUT_S = 60.0
 # How long a connection is read after a request was refused before its body
@@ -215,6 +236,93 @@ def _one(headers, name: str) -> str | None:
     return values[0]
 
 
+class ReservedEventFilter:
+    """Drops, from an upstream's SSE stream, any event whose `event` field is
+    the relay's reserved name (CUT_EVENT_NAME), with all that event's lines,
+    so the only such event a caller can see is one the relay wrote. Every
+    other byte goes on unchanged and in order.
+
+    Lines end with CR, LF or CRLF (the SSE rule); an event ends at an empty
+    line. An event is held until its empty line, since its `event` field may
+    follow its data lines. The field is matched after the SSE parsing: the
+    name `event` exactly, an optional single space after the colon, the
+    value exactly the reserved name."""
+
+    def __init__(self) -> None:
+        self._pending = b""          # bytes not yet split into whole lines
+        self._event: list[bytes] = []
+        self._reserved = False
+        self._size = 0
+
+    def _lines(self, data: bytes, final: bool):
+        buf = self._pending + data
+        out, start, i, n = [], 0, 0, len(buf)
+        while i < n:
+            c = buf[i]
+            if c == 0x0A:                                    # LF
+                out.append(buf[start:i + 1])
+                start = i = i + 1
+            elif c == 0x0D:                                  # CR or CRLF
+                if i + 1 < n:
+                    end = i + 2 if buf[i + 1] == 0x0A else i + 1
+                    out.append(buf[start:end])
+                    start = i = end
+                elif final:
+                    out.append(buf[start:i + 1])
+                    start = i = i + 1
+                else:
+                    break                                    # wait: CR may be CRLF
+            else:
+                i += 1
+        self._pending = buf[start:]
+        if final and self._pending:
+            out.append(self._pending)
+            self._pending = b""
+        return out
+
+    def _take(self, line: bytes) -> bytes:
+        bare = line.rstrip(b"\r\n")
+        if not bare:                                         # the event ends here
+            event, reserved = b"".join(self._event) + line, self._reserved
+            self._event, self._reserved, self._size = [], False, 0
+            return b"" if reserved else event
+        name, colon, value = bare.partition(b":")
+        if colon and name == b"event":
+            if value.startswith(b" "):
+                value = value[1:]
+            if value == CUT_EVENT_NAME:
+                self._reserved = True
+        self._event.append(line)
+        self._size += len(line)
+        if self._size > MAX_SSE_EVENT_BYTES:
+            raise ValueError("an SSE event longer than the relay holds")
+        return b""
+
+    def feed(self, data: bytes) -> bytes:
+        return b"".join(self._take(line) for line in self._lines(data, False))
+
+    def flush(self) -> bytes:
+        """At the end of the stream: what is left, unless it is reserved."""
+        out = b"".join(self._take(line) for line in self._lines(b"", True))
+        rest = b"" if self._reserved else b"".join(self._event)
+        self._event, self._reserved, self._size = [], False, 0
+        return out + rest
+
+
+def _ends_answer(doc) -> bool:
+    """Does a stream chunk end the answer: a finish reason in any choice, a
+    usage object, or the provider's request metadata?"""
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("usage") is not None or doc.get("openrouter_metadata") is not None:
+        return True
+    choices = doc.get("choices")
+    return isinstance(choices, list) and any(
+        isinstance(c, dict) and (c.get("finish_reason") is not None
+                                 or c.get("native_finish_reason") is not None)
+        for c in choices)
+
+
 def _error(status: int, code: str, headers: dict | None = None) -> web.Response:
     return web.json_response({"error": code}, status=status, headers=headers)
 
@@ -236,7 +344,7 @@ class Relay:
 
     def __init__(self, *, mock: bool = False, rate: float = RATE_PER_S,
                  burst: int = RATE_BURST, clock=time.monotonic,
-                 resolver=None, upstream_ssl=None) -> None:
+                 resolver=None, upstream_ssl=None, clock_wall=time.time) -> None:
         self.upstreams = upstream_list.load()
         self.identity = Identity(mock=mock)
         self.store = KeyStore(self.upstreams)
@@ -246,6 +354,19 @@ class Relay:
         self._resolver = resolver
         self._upstream_ssl = upstream_ssl
         self._session: aiohttp.ClientSession | None = None
+        # One token cache per token service and scope the list names
+        # (google_auth.py); both come from the measured list.
+        self._tokens = {pair: google_auth.TokenCache(pair[0], pair[1], self._fetch_token)
+                        for pair in sorted({(u.token_host, scope)
+                                            for u in self.upstreams.values() if u.token_host
+                                            for scope in (u.token_scope, u.logging_scope)
+                                            if scope})}
+        # Provider-side content logging, per (provider, model) the miner pushed
+        # (logging_check.py). The first round runs right after the push, and
+        # /healthz says "checking" until it is done.
+        self.logging = logging_check.LoggingMonitor(self._read_logging, clock=clock_wall)
+        self._logging_ready = False
+        self._logging_task: asyncio.Task | None = None
         self._attesting: asyncio.Semaphore | None = None
         self._pending: dict[str, None] = {}
         self._runners: list[web.AppRunner] = []
@@ -296,6 +417,13 @@ class Relay:
                            "or image. For tests and rehearsals only.")
 
     async def stop(self) -> None:
+        if self._logging_task is not None:
+            self._logging_task.cancel()
+            try:
+                await self._logging_task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+            self._logging_task = None
         for runner in self._runners:
             await runner.cleanup()
         self._runners = []
@@ -356,6 +484,7 @@ class Relay:
         except ProvisionError as e:
             # The message names fields and rules, never values.
             return web.json_response({"error": "refused", "detail": str(e)}, status=400)
+        self._start_logging_checks()
         return web.json_response({"provisioned": True})
 
     async def _quote(self, data: bytes) -> bytes:
@@ -405,11 +534,14 @@ class Relay:
             if not self.store.node_key_matches(_one(request.headers, H_NODE_KEY)) \
                     and not self._open.take(_peer(request)):
                 raise _Stop(429, "rate_limited", {"retry-after": "1"})
-            # A relay without its keys cannot serve: 503 until the push.
+            # A relay without its keys cannot serve: 503 until the push, and
+            # until the first provider-side logging round is done.
             ready = self.store.ready
+            status = "ok" if ready and self._logging_ready else \
+                "checking_provider_logging" if ready else "not_provisioned"
             return web.json_response(
-                {"status": "ok" if ready else "not_provisioned", "provisioned": ready,
-                 "relay_version": RELAY_VERSION}, status=200 if ready else 503)
+                {"status": status, "provisioned": ready, "relay_version": RELAY_VERSION},
+                status=200 if status == "ok" else 503)
         if bare == ATTESTATION_PATH:
             seen.outcome = "attestation"
             return await self._attestation(request)
@@ -434,7 +566,7 @@ class Relay:
                 doc = await asyncio.wait_for(
                     asyncio.get_running_loop().run_in_executor(
                         None, identity.attestation_info, store.hotkey, store.hotkey_pubkey,
-                        nonce, store.provider_slots()),
+                        nonce, self.provider_report()),
                     ATTEST_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001
             logger.error("attestation failed: %s", type(e).__name__)
@@ -452,6 +584,8 @@ class Relay:
         # receipt and a stream is relayed byte for byte.
         headers["accept-encoding"] = "identity"
         headers["user-agent"] = f"fugal-inference-relay/{RELAY_VERSION}"
+        for name, value in upstream.upstream_headers:
+            headers[name] = value
         name, value = upstream.auth_header(api_key)
         headers[name] = value
         return headers
@@ -467,19 +601,22 @@ class Relay:
             seen.rid = rid
         if not self._bucket.take():
             raise _Stop(429, "rate_limited", {"retry-after": "1"})
-        upstream = self.upstreams.get(_one(request.headers, H_PROVIDER) or "")
-        if upstream is None:
+        listed = self.upstreams.get(_one(request.headers, H_PROVIDER) or "")
+        if listed is None:
             raise _Stop(501, "unknown_provider")
-        seen.provider = upstream.provider
+        seen.provider = listed.provider
         slot = _one(request.headers, H_SLOT)
-        api_key = store.key_for(upstream.provider, slot)
-        if api_key is None:
+        api_key = store.key_for(listed.provider, slot)
+        # The entry as pushed: a templated one bound to the miner's host.
+        upstream = store.upstream_for(listed.provider)
+        if api_key is None or upstream is None or not upstream.bound:
             raise _Stop(421, "unknown_slot")
         seen.slot = slot
         method = request.method
         if method not in ("POST", "GET"):
             raise _Stop(405, "method_not_allowed")
-        path, query = upstream_list.split_target(request.raw_path)
+        path, query = upstream_list.split_target(request.raw_path, upstream)
+        model = ""
         if method == "GET":
             # Only an upstream's model list is read. It names no model, so
             # the model header has nothing to be checked against.
@@ -503,7 +640,19 @@ class Relay:
             if body:
                 raise upstream_list.Refused("bad_body", "a model list request has no body")
         else:
-            upstream_list.check_model(upstream, path, body, model)
+            doc = upstream_list.check_model(upstream, path, body, model)
+            body = upstream_list.apply_forced_body(upstream, body, doc)
+        if upstream.logging_path and method == "POST":
+            # The model is served only while its provider-side logging reads off.
+            state = await self.logging.ensure(upstream.provider, model)
+            if state == logging_check.ENABLED:
+                raise _Stop(403, "provider_logging_enabled")
+            if state != logging_check.VERIFIED_OFF:
+                raise _Stop(503, "provider_logging_unknown", {"retry-after": "30"})
+        credential = api_key
+        if upstream.auth == "google-service-account":
+            # After every check above: a refused request never makes a token.
+            credential = await self._token(upstream, slot, api_key)
 
         url = URL.build(scheme="https", host=upstream.host, path=path, query_string=query,
                         encoded=True)
@@ -513,19 +662,119 @@ class Relay:
         try:
             reply = await self._session.request(
                 method, url, data=body or None,
-                headers=self._upstream_headers(request, upstream, api_key),
+                headers=self._upstream_headers(request, upstream, credential),
                 allow_redirects=False, timeout=timeout)
         except asyncio.TimeoutError:
             raise _Stop(504, "upstream_timeout") from None
         except (aiohttp.ClientError, OSError):
             # Unreachable, or a certificate that does not verify for the host.
             raise _Stop(502, "upstream_unreachable") from None
+        if upstream.logging_path and method == "POST" and reply.status in RECHECK_LOGGING_ON:
+            # An error that could follow a configuration change: read the
+            # switch again before this model is served again.
+            self.logging.invalidate(upstream.provider, model)
         try:
             return await self._relay_reply(request, reply, upstream, seen)
         finally:
             # Returns the connection when the reply was read to its end and
             # closes it otherwise.
             reply.release()
+
+    # --- provider-side content logging (logging_check.py) -------------------
+
+    def provider_report(self) -> list[dict]:
+        """The attestation document's provider rows: slots, bound targets,
+        and each provider's logging state. Never a key or a token."""
+        rows = self.store.provider_slots()
+        for row in rows:
+            upstream = self.store.upstream_for(row["provider"])
+            if upstream is not None and upstream.logging_path:
+                row["logging"] = self.logging.report(row["provider"])
+            else:
+                row["logging"] = {"state": logging_check.NOT_VERIFIABLE, "checked_at": None}
+        return rows
+
+    def _start_logging_checks(self) -> None:
+        for provider in sorted(self.upstreams):
+            upstream = self.store.upstream_for(provider)
+            if upstream is not None and upstream.logging_path:
+                self.logging.watch(provider, upstream.models, upstream.logging_interval_s)
+        if not self.logging.watched():
+            self._logging_ready = True
+            return
+        self._logging_task = asyncio.get_running_loop().create_task(self._logging_loop())
+
+    async def _logging_loop(self) -> None:
+        interval = min(u.logging_interval_s for u in self.upstreams.values()
+                       if u.logging_interval_s)
+        while True:
+            await self.logging.refresh_all()
+            self._logging_ready = True
+            await asyncio.sleep(interval)
+
+    async def _read_logging(self, provider: str, model: str) -> str:
+        """One read of a model's provider-side logging switch: Vertex AI's
+        fetchPublisherModelConfig on the bound host, with a token of the
+        list's logging scope made from the provider's first key. Same session,
+        same certificate checks, no redirects; the reply is read up to a
+        bound, judged, and dropped."""
+        upstream = self.store.upstream_for(provider)
+        first = self.store.first_slot(provider)
+        if upstream is None or first is None:
+            return logging_check.UNKNOWN
+        slot, account = first
+        try:
+            token = await self._tokens[(upstream.token_host, upstream.logging_scope)].get(
+                slot, account)
+        except (google_auth.TokenError, asyncio.TimeoutError, aiohttp.ClientError, OSError):
+            return logging_check.UNKNOWN
+        url = URL.build(scheme="https", host=upstream.host,
+                        path=upstream_list.logging_path_for(upstream, model), encoded=True)
+        timeout = aiohttp.ClientTimeout(total=UPSTREAM_CONNECT_TIMEOUT_S * 2,
+                                        connect=UPSTREAM_CONNECT_TIMEOUT_S)
+        headers = {"authorization": f"Bearer {token}", "accept": "application/json",
+                   "accept-encoding": "identity",
+                   "user-agent": f"fugal-inference-relay/{RELAY_VERSION}"}
+        try:
+            async with self._session.get(url, headers=headers, allow_redirects=False,
+                                         timeout=timeout) as reply:
+                held, whole = await self._read_bounded(reply, logging_check.MAX_REPLY_BYTES)
+                status = reply.status
+        except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
+            return logging_check.UNKNOWN
+        if not whole:
+            return logging_check.UNKNOWN
+        return logging_check.read_vertex_config(status, held)
+
+    async def _token(self, upstream, slot: str, account) -> str:
+        """An access token for a service-account slot. The token service's
+        refusals become the relay's own fixed answers; the token never leaves
+        this process except as the one upstream's credential header."""
+        try:
+            return await self._tokens[(upstream.token_host, upstream.token_scope)].get(
+                slot, account)
+        except google_auth.TokenError as e:
+            raise _Stop(e.status, e.code,
+                        {"retry-after": "1"} if e.status == 429 else None) from None
+        except asyncio.TimeoutError:
+            raise _Stop(504, "upstream_timeout") from None
+        except (aiohttp.ClientError, OSError):
+            raise _Stop(502, "upstream_unreachable") from None
+
+    async def _fetch_token(self, url: str, body: bytes) -> tuple[int, bytes]:
+        """POST one token request to the baked token service (the URL comes
+        from google_auth.token_url of the list's token_host). Same session,
+        same certificate checks, no redirects; the reply is read up to a
+        bound and never passed on."""
+        timeout = aiohttp.ClientTimeout(total=UPSTREAM_CONNECT_TIMEOUT_S * 2,
+                                        connect=UPSTREAM_CONNECT_TIMEOUT_S)
+        headers = {"content-type": "application/x-www-form-urlencoded",
+                   "accept": "application/json", "accept-encoding": "identity",
+                   "user-agent": f"fugal-inference-relay/{RELAY_VERSION}"}
+        async with self._session.post(URL(url, encoded=True), data=body, headers=headers,
+                                      allow_redirects=False, timeout=timeout) as reply:
+            held, whole = await self._read_bounded(reply, google_auth.MAX_TOKEN_REPLY_BYTES)
+            return reply.status, held if whole else b""
 
     async def _relay_reply(self, request: web.Request, reply: aiohttp.ClientResponse,
                            upstream, seen: _Seen) -> web.StreamResponse:
@@ -538,7 +787,9 @@ class Relay:
 
         held = b""
         media = reply.headers.get("content-type", "").partition(";")[0].strip().lower()
-        if (reply.status == 200 and media == "application/json" and seen.rid != "-"
+        own_key = bool(upstream.own_key_markers) and reply.status == 200
+        if (reply.status == 200 and media == "application/json"
+                and (seen.rid != "-" or own_key)
                 and "content-encoding" not in reply.headers):
             # A whole JSON reply: hold it (up to a bound) so its receipt can
             # go out as a header. Nothing has been sent yet, so an upstream
@@ -547,20 +798,40 @@ class Relay:
                 held, whole = await self._read_bounded(reply, receipt.RECEIPT_MAX_BYTES)
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
                 raise _Stop(502, "upstream_failed") from None
+            if own_key:
+                # A reply served with the account owner's own upstream key is
+                # not supply through the provider: never delivered, and one
+                # that does not say is not delivered either.
+                try:
+                    state = upstream_list.own_key_state(upstream, json.loads(held)) \
+                        if whole else None
+                except (ValueError, RecursionError):
+                    state = None
+                if state == "own_key":
+                    raise _Stop(502, "own_key_reply_refused")
+                if state != "provider_key":
+                    raise _Stop(502, "own_key_unverified")
             if whole:
                 usage = receipt.read_usage(upstream.wire, held)
-                if usage is not None:
+                if usage is not None and seen.rid != "-":
                     payload = receipt.build(
                         request_id=seen.rid, provider=upstream.provider,
                         upstream_host=upstream.host, model_echo=usage[0],
-                        input_tokens=usage[1], output_tokens=usage[2])
+                        input_tokens=usage[1], output_tokens=usage[2],
+                        cache_creation_input_tokens=usage[3], cache_read_input_tokens=usage[4])
                     headers[H_RECEIPT], headers[H_RECEIPT_PAYLOAD] = receipt.headers(
                         payload, self.identity.sign(payload))
                 seen.sent = len(held)
                 return web.Response(status=200, body=held, headers=headers)
 
+        if own_key and media != "text/event-stream":
+            # Neither a whole JSON reply nor a stream the relay can read.
+            raise _Stop(502, "own_key_unverified")
         response = web.StreamResponse(status=reply.status, headers=headers)
         seen.started = response
+        if own_key:
+            return await self._relay_checked_stream(request, reply, upstream, seen, response)
+        sse = ReservedEventFilter() if media == "text/event-stream" else None
         try:
             await response.prepare(request)
             if held:
@@ -571,7 +842,13 @@ class Relay:
             return response
         while True:
             try:
-                chunk = await reply.content.readany()
+                raw = await reply.content.readany()
+                chunk = raw if sse is None else sse.feed(raw) if raw else sse.flush()
+            except ValueError:
+                seen.outcome = "sse_event_too_large"
+                if request.transport is not None:
+                    request.transport.close()
+                return response
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
                 # The status has gone out, so it cannot be changed. The one
                 # honest signal left is a reply that does not end properly:
@@ -581,19 +858,133 @@ class Relay:
                 if request.transport is not None:
                     request.transport.close()
                 return response
-            if not chunk:
+            if chunk:
+                try:
+                    await response.write(chunk)
+                except (ConnectionError, OSError):
+                    seen.outcome = "caller_gone"
+                    return response
+                seen.sent += len(chunk)
+            if not raw:
                 break
-            try:
-                await response.write(chunk)
-            except (ConnectionError, OSError):
-                seen.outcome = "caller_gone"
-                return response
-            seen.sent += len(chunk)
         try:
             await response.write_eof()
         except (ConnectionError, OSError):
             seen.outcome = "caller_gone"
         return response
+
+    async def _relay_checked_stream(self, request, reply, upstream, seen: _Seen,
+                                    response: web.StreamResponse) -> web.StreamResponse:
+        """A stream from an upstream with own-key markers, passed on line by
+        line. The status has gone out, so what the relay controls is which
+        lines go out and how the stream ends.
+
+        From the first line that ends the answer (a chunk with a
+        `finish_reason` in any choice, a `usage` object or the provider's
+        metadata, or `data: [DONE]`), every line is held back, in order,
+        until a chunk says how the reply was served. Served with the
+        provider's key: the held lines go out byte for byte and the stream
+        goes on to its end. Served with the account owner's own key, or a
+        stream that never says: the held lines never go out, and the stream
+        is cut, so the caller sees no finish reason, no usage and no end.
+        Text that went out before the first ending line cannot be called
+        back; a cut stream has no receipt, and the gateway pays nothing for
+        a stream without its end.
+
+        A cut the relay makes on its verdict is explicit: immediately before
+        closing it writes exactly one SSE event, `event: fugal_relay_cut`
+        with `data: {"reason": "<own_key_reply_refused|own_key_unverified>"}`
+        (CUT_EVENT), so the gateway can tell it from a network break. It is
+        preceded by a lone newline only when the text before it ended inside
+        an event. An upstream that fails mid-stream, or a caller that goes,
+        gets no such event."""
+        tail = b"\n\n"
+
+        async def cut(outcome: str) -> web.StreamResponse:
+            seen.outcome = outcome
+            if outcome in ("own_key_reply_refused", "own_key_unverified"):
+                event = CUT_EVENT % outcome.encode()
+                if not tail.endswith(b"\n\n"):
+                    event = b"\n" + event
+                try:
+                    await response.write(event)
+                except (ConnectionError, OSError):
+                    pass
+            if request.transport is not None:
+                request.transport.close()
+            return response
+
+        try:
+            await response.prepare(request)
+        except (ConnectionError, OSError):
+            seen.outcome = "caller_gone"
+            return response
+        pending, held, verdict = b"", [], None
+        sse = ReservedEventFilter()
+        while True:
+            try:
+                raw = await reply.content.readany()
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                return await cut("upstream_failed_midstream")
+            try:
+                chunk = sse.feed(raw) if raw else sse.flush()
+            except ValueError:
+                return await cut("own_key_unverified")
+            last = not raw
+            pending += chunk
+            lines = pending.split(b"\n")
+            pending = b"" if last else lines.pop()
+            if len(pending) > receipt.RECEIPT_MAX_BYTES or \
+                    sum(len(x) for x in held) > receipt.RECEIPT_MAX_BYTES:
+                return await cut("own_key_unverified")
+            out = []
+            for n, line in enumerate(lines):
+                if last and n == len(lines) - 1 and not line:
+                    continue
+                data = line.rstrip(b"\r")
+                state, ending = None, False
+                if data.startswith(b"data:"):
+                    payload = data[5:].strip()
+                    if payload == b"[DONE]":
+                        ending = True
+                    else:
+                        try:
+                            doc = json.loads(payload)
+                        except (ValueError, RecursionError):
+                            doc = None
+                        state = upstream_list.own_key_state(upstream, doc)
+                        ending = _ends_answer(doc)
+                if state == "own_key":
+                    # Only text from before the first ending line can be in
+                    # `out` while no verdict has been reached.
+                    if out and verdict is None:
+                        body = b"".join(out)
+                        await response.write(body)
+                        seen.sent += len(body)
+                        tail = (tail + body)[-2:]
+                    return await cut("own_key_reply_refused")
+                if verdict is None and (held or ending or state == "provider_key"):
+                    held.append(line + b"\n")
+                    if state == "provider_key":
+                        verdict = state
+                        out.extend(held)
+                        held = []
+                    continue
+                out.append(line + b"\n")
+            try:
+                if out:
+                    body = b"".join(out)
+                    await response.write(body)
+                    seen.sent += len(body)
+                    tail = (tail + body)[-2:]
+                if last:
+                    if verdict != "provider_key":
+                        return await cut("own_key_unverified")
+                    await response.write_eof()
+                    return response
+            except (ConnectionError, OSError):
+                seen.outcome = "caller_gone"
+                return response
 
     @staticmethod
     async def _read_bounded(reply: aiohttp.ClientResponse, limit: int) -> tuple[bytes, bool]:
@@ -639,7 +1030,8 @@ def _relay_from_args(args) -> Relay:
     from fugal_subnet.inference.relay import rehearsal
 
     plan = rehearsal.load(args.rehearsal_resolve, mock=args.mock_attestation,
-                          listed_hosts=[u.host for u in upstream_list.load().values()])
+                          listed_hosts=[u.host for u in upstream_list.load().values()
+                                        if u.host])
     logger.warning("REHEARSAL RESOLUTION: %s resolve to 127.0.0.1 and only the rehearsal "
                    "authority is trusted. Never on a real relay.", ", ".join(sorted(plan.ports)))
     return Relay(mock=args.mock_attestation, rate=args.rate, burst=args.burst,

@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fugal-gateway/epoch_summary.schema.json",
+  "title": "epoch_summary.json: the pool inputs, read at one pinned block, and the totals",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "netuid",
+    "mechid",
+    "epoch_id",
+    "epoch_index",
+    "pinned_block",
+    "pinned_block_hash",
+    "emission_alpha_rao",
+    "miner_share_ppb",
+    "mech_split_u16",
+    "pool_alpha_rao",
+    "alpha_price_tao_ppb",
+    "tao_usd_micro",
+    "pool_ndollars",
+    "total_earnings_ndollars",
+    "rows",
+    "carried_from",
+    "sources",
+    "finalizer_version"
+  ],
+  "properties": {
+    "schema": {
+      "const": "fugal.inference.summary/1"
+    },
+    "netuid": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mechid": {
+      "const": 1
+    },
+    "epoch_id": {
+      "type": "string"
+    },
+    "epoch_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pinned_block": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pinned_block_hash": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "emission_alpha_rao": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "miner_share_ppb": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000
+    },
+    "mech_split_u16": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "pool_alpha_rao": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "alpha_price_tao_ppb": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tao_usd_micro": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pool_ndollars": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "total_earnings_ndollars": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rows": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "carried_from": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 3
+    },
+    "sources": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "finalizer_version": {
+      "type": "string"
+    }
+  }
+}

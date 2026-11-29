@@ -1881,9 +1881,13 @@ def check_every_env_constant_classified(errors: list[str]) -> None:
         # v5's names live in their own lists (kept out of the v4 digest); a
         # name is classified by the union, so it is in exactly one class.
         "CONSENSUS_ENV_INPUTS": set(config.CONSENSUS_ENV_INPUTS)
-        | set(getattr(config, "CONSENSUS_ENV_INPUTS_V5", ())),
+        | set(getattr(config, "CONSENSUS_ENV_INPUTS_V5", ()))
+        # Mechanism 1's are in a list of their own, in no digest of mechanism 0's.
+        | set(getattr(config, "CONSENSUS_ENV_INPUTS_MECH1", ())),
         "OPERATIONAL_ENV_VARS": set(config.OPERATIONAL_ENV_VARS)
-        | set(getattr(config, "OPERATIONAL_ENV_VARS_V5", ())),
+        | set(getattr(config, "OPERATIONAL_ENV_VARS_V5", ()))
+        # and so are its operational ones.
+        | set(getattr(config, "OPERATIONAL_ENV_VARS_MECH1", ())),
     }
     for name in sorted(read):
         where = [k for k, v in lists.items() if name in v]
@@ -1928,6 +1932,377 @@ def check_every_env_constant_classified(errors: list[str]) -> None:
                 f"fugal_subnet/config.py: {attr_name} ({env_name}) is a consensus "
                 "constant but is not in fingerprint.environment_fingerprint (I1)"
             )
+
+
+MECH1_PACKAGE = "fugal_subnet.inference"
+# What the mechanism-1 package may import of the rest of the repository: its
+# own modules, its switch, and where the epoch log is written; and, for the
+# ledger scorer, the pinned chain reads and the one source of an epoch id
+# (neither is a score, a proof or a reveal of the router's).
+MECH1_MAY_IMPORT = frozenset({
+    "fugal_subnet.inference.mech1", "fugal_subnet.inference.scoring",
+    "fugal_subnet.config", "fugal_subnet.epoch_logger",
+    # inference/approved.py parses relay entries with the router's parse_approved
+    # (one entry format, one parser); it reads the module and changes nothing in it.
+    "fugal_subnet.tee.verify",
+    "fugal_subnet.inference.artifact", "fugal_subnet.inference.pool",
+    "fugal_subnet.inference.ledger_scorer", "fugal_subnet.inference",
+    "fugal_subnet.inference.activation",
+    "fugal_subnet.chain_reads", "fugal_subnet.benchmarks", "fugal_subnet.benchmarks.slicer",
+})
+# The relay (fugal_subnet/inference/relay) is a separate program: what a
+# mechanism-1 miner runs in its own TDX VM. It never runs inside a validator
+# or a router miner, so it has a list of its own rather than a wider one
+# above: its own modules, the sealed channel's primitives, the guest agent
+# socket, and (mock mode only) the synthetic quote, which reads config. It
+# imports none of the validator's side of the package, and that side imports
+# none of it. tests/test_inference_relay_image.py holds what it loads at run
+# time (its MAY_IMPORT) to the entries here outside the package.
+MECH1_RELAY_PACKAGE = "fugal_subnet.inference.relay"
+MECH1_RELAY_MAY_IMPORT = frozenset({
+    "fugal_subnet", "fugal_subnet.config", "fugal_subnet.tee",
+    "fugal_subnet.tee.dstack_client", "fugal_subnet.tee.provision", "fugal_subnet.tee.runtime",
+})
+# The lists a mechanism-1 environment variable is classified in, and the only
+# ones: no digest of mechanism 0's covers either.
+MECH1_ENV_LISTS = ("CONSENSUS_ENV_INPUTS_MECH1", "OPERATIONAL_ENV_VARS_MECH1")
+# The lists a mechanism-0 digest covers (the v4 and v5 sections, and the
+# consensus variables themselves).
+_MECH0_ENV_LISTS = ("CONSENSUS_ENV_VARS", "CONSENSUS_ENV_INPUTS", "OPERATIONAL_ENV_VARS",
+                    "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5")
+# The router's own end-of-epoch calls: none may follow the mechanism-1 step.
+_ROUTER_EPOCH_CALLS = ("set_weights_with_retry", "_burn_epoch_weights", "save_state",
+                       "write_epoch_log", "reveal_epoch", "publish_due_reveals")
+
+
+def _mech1_imports(tree: ast.AST) -> list[int]:
+    """Line numbers where a module names the mechanism-1 package to import
+    it: an import statement, or a literal handed to an import function."""
+    def named(name) -> bool:
+        return isinstance(name, str) and (name == MECH1_PACKAGE
+                                          or name.startswith(MECH1_PACKAGE + "."))
+
+    lines = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(named(a.name) for a in node.names):
+            lines.append(node.lineno)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and (
+                named(node.module) or (node.module == "fugal_subnet"
+                                       and any(a.name == "inference" for a in node.names))):
+            lines.append(node.lineno)
+        elif isinstance(node, ast.Call) and (
+                getattr(node.func, "attr", getattr(node.func, "id", "")) in
+                ("import_module", "__import__")) and any(
+                    isinstance(a, ast.Constant) and named(a.value) for a in node.args):
+            lines.append(node.lineno)
+    return lines
+
+
+def _calls_name(node: ast.AST, name: str) -> bool:
+    return any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == name
+               for n in ast.walk(node))
+
+
+def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> None:
+    """Mechanism 1 (fugal_subnet/inference) is outside mechanism 0, in the
+    code's shape (docs/INVARIANTS.md, "Mechanism 1"; the behaviour is held by
+    tests/test_inference_mech1.py).
+
+    1. Nothing under fugal_subnet/ or neurons/ imports the package, except
+       neurons/validator.py inside `_inference_step`: no router module can
+       come to depend on it, and importing the validator does not import it.
+    2. The package imports nothing of the repository beyond MECH1_MAY_IMPORT,
+       and never calls `set_weights` or `blocks_since_last_update` on
+       anything (mechanism 0's entry point and mechanism 0's `LastUpdate`).
+       The relay under it (MECH1_RELAY_PACKAGE, a separate program) is held
+       to its own list instead, MECH1_RELAY_MAY_IMPORT plus its own modules:
+       the validator's side of the package and the relay import nothing of
+       each other.
+    3. `main` calls `_inference_step` at exactly four places: after
+       `save_state` and the router's weights on the two paths where the
+       router's epoch completes, with nothing of the router's after it; once
+       outside the epoch's `try`, under `_inference_due_after_failure`; and
+       once in the loop's wait for the next epoch (the `if epoch_index is
+       None` branch, before anything of the router's), under
+       `_inference_retry_due`, with that wait's sleep shortened by what the
+       step took. Every one of the four hands the step the validator's
+       protocol schedule the same way (`schedule=schedule_tracker`), so the
+       scorer a step selects (activation.select) never depends on which path
+       asked.
+    4. No mechanism-1 name is in a digest of mechanism 0's: its variables are
+       in the two lists of MECH1_ENV_LISTS only (consensus inputs in one,
+       operational in the other, no name in both, and no third list), and
+       neither registry (consensus_v4, consensus_v5) registers a constant of
+       the package, either list, or a mechanism-1 name of config.
+    """
+    root = ROOT if root is None else Path(root)
+    package_dir = root / "fugal_subnet" / "inference"
+    validator = root / "neurons" / "validator.py"
+    if not package_dir.is_dir():
+        errors.append("fugal_subnet/inference is missing: mechanism 1 has no code to check")
+        return
+
+    # 1. who imports the package
+    sources = sorted(list((root / "fugal_subnet").rglob("*.py")) + list((root / "neurons").glob("*.py")))
+    for path in sources:
+        if package_dir in path.parents:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        lines = _mech1_imports(tree)
+        if not lines:
+            continue
+        rel = path.relative_to(root).as_posix()
+        if path != validator:
+            errors.append(f"{rel}:{lines[0]} imports {MECH1_PACKAGE}: mechanism 0 must not "
+                          "depend on mechanism 1 (only neurons/validator.py's _inference_step may)")
+            continue
+        inside = {n for f in ast.walk(tree)
+                  if isinstance(f, ast.FunctionDef) and f.name == "_inference_step"
+                  for n in _mech1_imports(f)}
+        for line in sorted(set(lines) - inside):
+            errors.append(f"{rel}:{line} imports {MECH1_PACKAGE} outside _inference_step: the "
+                          "router's epoch must not load mechanism 1")
+
+    # 2. what the package imports and calls
+    relay_dir = package_dir / "relay"
+    for path in sorted(package_dir.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        in_relay = relay_dir in path.parents
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+            modules = []
+            if isinstance(node, ast.ImportFrom):
+                if node.level:
+                    errors.append(f"{rel}:{node.lineno} uses a relative import; name the module "
+                                  "so this check can read it")
+                elif node.module == "fugal_subnet":
+                    modules = [f"fugal_subnet.{a.name}" for a in node.names]
+                else:
+                    modules = [node.module or ""]
+            elif isinstance(node, ast.Import):
+                modules = [a.name for a in node.names]
+            for module in modules:
+                top = module.split(".")[0]
+                if top not in ("fugal_subnet", "neurons"):
+                    continue
+                if in_relay:
+                    own = (module == MECH1_RELAY_PACKAGE
+                           or module.startswith(MECH1_RELAY_PACKAGE + "."))
+                    if not own and module not in MECH1_RELAY_MAY_IMPORT:
+                        errors.append(f"{rel}:{node.lineno} imports {module}: the relay reads "
+                                      "only its own modules and the sealed channel's "
+                                      "(MECH1_RELAY_MAY_IMPORT)")
+                elif module not in MECH1_MAY_IMPORT:
+                    errors.append(f"{rel}:{node.lineno} imports {module}: mechanism 1 reads "
+                                  "nothing of the router's (MECH1_MAY_IMPORT)")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and node.func.attr in ("set_weights", "blocks_since_last_update"):
+                errors.append(f"{rel}:{node.lineno} calls .{node.func.attr}(): that is mechanism "
+                              "0's (the SDK reads mechanism 0's LastUpdate there)")
+
+    # 3. where the validator calls the step
+    tree = ast.parse(validator.read_text(encoding="utf-8"), filename=str(validator))
+    mains = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"]
+    committed = failed = waiting = 0
+    guards = ("_inference_due_after_failure", "_inference_retry_due")
+
+    def waits_for_the_next_epoch(node) -> bool:
+        """`if epoch_index is None:` -- the loop's wait for the next epoch."""
+        test = getattr(node, "test", None)
+        return (isinstance(node, ast.If) and isinstance(test, ast.Compare)
+                and isinstance(test.left, ast.Name) and test.left.id == "epoch_index"
+                and len(test.ops) == 1 and isinstance(test.ops[0], ast.Is)
+                and isinstance(test.comparators[0], ast.Constant)
+                and test.comparators[0].value is None)
+
+    for main in mains:
+        for child in ast.walk(main):
+            for field in ("body", "orelse", "finalbody"):
+                stmts = getattr(child, field, None)
+                if not (isinstance(stmts, list) and stmts and isinstance(stmts[0], ast.stmt)):
+                    continue
+                for i, stmt in enumerate(stmts):
+                    direct = isinstance(stmt, (ast.Expr, ast.Assign)) and _calls_name(
+                        stmt, "_inference_step")
+                    guarded = (isinstance(stmt, ast.If) and _calls_name(
+                        stmt.test, "_inference_due_after_failure")
+                        and any(_calls_name(s, "_inference_step") for s in stmt.body))
+                    in_wait = (isinstance(stmt, ast.If) and _calls_name(
+                        stmt.test, "_inference_retry_due")
+                        and any(_calls_name(s, "_inference_step") for s in stmt.body))
+                    if direct and isinstance(child, ast.If) and any(
+                            _calls_name(child.test, g) for g in guards):
+                        continue                      # counted with its guard, below
+                    if in_wait:
+                        waiting += 1
+                        rest = stmts[i + 1:]
+                        sleeps = [s for s in rest for n in ast.walk(s)
+                                  if isinstance(n, ast.Call) and "sleep" in (
+                                      getattr(n.func, "attr", ""), getattr(n.func, "id", ""))]
+                        if not (waits_for_the_next_epoch(child) and field == "body"
+                                and isinstance(stmts[-1], ast.Continue)
+                                and not any(_calls_name(s, name) for s in stmts
+                                            for name in _ROUTER_EPOCH_CALLS)
+                                and sleeps and "waited" in ast.unparse(sleeps[0])):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step asked again must sit inside the loop's wait for "
+                                          "the next epoch (`if epoch_index is None:`), before its "
+                                          "`continue`, with nothing of the router's beside it "
+                                          "and the wait's sleep shortened by what it took")
+                        continue
+                    if guarded:
+                        failed += 1
+                        if not (isinstance(child, ast.While) and any(
+                                isinstance(s, ast.Try) for s in stmts[:i])):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step for a failed router epoch must follow the "
+                                          "epoch's try, in the loop body, not sit inside it")
+                    elif direct:
+                        committed += 1
+                        before, after = stmts[:i], stmts[i + 1:]
+                        if not any(_calls_name(s, "save_state") for s in before):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step runs before the router's epoch is saved")
+                        if not any(_calls_name(s, "set_weights_with_retry")
+                                   or _calls_name(s, "_burn_epoch_weights") for s in before):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step runs before the router's weights are submitted")
+                        for s in after:
+                            for name in _ROUTER_EPOCH_CALLS:
+                                if _calls_name(s, name):
+                                    errors.append(f"neurons/validator.py:{s.lineno} {name} runs "
+                                                  "after the mechanism-1 step in the same epoch")
+    if (committed, failed, waiting) != (2, 1, 1):
+        errors.append(f"neurons/validator.py: main calls _inference_step at {committed} committed "
+                      f"end(s) of the epoch, {failed} failed one(s) and {waiting} wait(s); it "
+                      "must be 2, 1 and 1 (the scored end, the no-proof end, after a failed "
+                      "epoch, and asked again from the wait for the next epoch)")
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", "") == "_inference_step"]
+    total = len(calls)
+    if total != committed + failed + waiting:
+        errors.append(f"neurons/validator.py: _inference_step is called {total} times, "
+                      f"{total - committed - failed - waiting} of them outside main's four places")
+    for call in calls:
+        passed = [k.value for k in call.keywords if k.arg == "schedule"]
+        if not (len(passed) == 1 and isinstance(passed[0], ast.Name)
+                and passed[0].id == "schedule_tracker"):
+            errors.append(f"neurons/validator.py:{call.lineno} calls _inference_step without "
+                          "`schedule=schedule_tracker`: every call site hands mechanism 1 the "
+                          "same schedule view, or the scorer it selects depends on the path")
+
+    # 4. no mechanism-1 name in a digest of mechanism 0's
+    if root != ROOT:
+        return
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import config, consensus_v4, consensus_v5
+
+    both = " or ".join(MECH1_ENV_LISTS)
+    mech1_lists = {label: set(getattr(config, label, ())) for label in MECH1_ENV_LISTS}
+    mech1_env = set().union(*mech1_lists.values())
+    for name in sorted(set.intersection(*mech1_lists.values())):
+        errors.append(f"fugal_subnet/config.py: {name} is in both {' and '.join(MECH1_ENV_LISTS)}; "
+                      "a variable is a consensus input or operational, not both")
+    for label in sorted(n for n in vars(config) if n.endswith("_MECH1") and "_ENV_" in n
+                        and n not in MECH1_ENV_LISTS):
+        errors.append(f"fugal_subnet/config.py: {label} is a mechanism-1 environment list nothing "
+                      f"reads; a mechanism-1 variable belongs in {both}")
+    for label in _MECH0_ENV_LISTS:
+        for name in sorted(mech1_env & set(getattr(config, label, ()))):
+            errors.append(f"fugal_subnet/config.py: {name} is in a mechanism-1 list and "
+                          f"in {label}, which a mechanism-0 digest covers")
+        for name in sorted(n for n in getattr(config, label, ())
+                           if "MECH1" in n or n.startswith("FUGAL_INFERENCE_")):
+            errors.append(f"fugal_subnet/config.py: {label} lists {name}; a mechanism-1 variable "
+                          f"belongs in {both}, which no digest covers")
+    mech1_config = set(consensus_v4._MECH1_NAMES.get("fugal_subnet.config", ())) | set(MECH1_ENV_LISTS)
+    for name in sorted(set(MECH1_ENV_LISTS) - set(consensus_v4.NOT_V4.get("fugal_subnet.config", {}))):
+        errors.append(f"consensus_v4.NOT_V4 does not classify fugal_subnet.config:{name}")
+    for registry, label in ((consensus_v4.REGISTERED, "consensus_v4"),
+                            (consensus_v5.REGISTERED, "consensus_v5")):
+        for module, names in sorted(registry.items()):
+            if module == MECH1_PACKAGE or module.startswith(MECH1_PACKAGE + "."):
+                errors.append(f"{label}.REGISTERED registers {module}: a mechanism-1 constant "
+                              "would move a digest mechanism 0 publishes")
+            for name in sorted(mech1_config & set(names)):
+                errors.append(f"{label}.REGISTERED registers fugal_subnet.config:{name}, a "
+                              "mechanism-1 name")
+
+
+def check_mechanism_1_activation(errors: list[str], cfg=None, signers: bytes | None = None,
+                                 shipped_dir: Path | None = None) -> None:
+    """Mechanism 1's activation data as this release compiles it for finney
+    (fugal_subnet/inference/activation.py; docs/INVARIANTS.md, M5).
+
+    1. The ledger keys are exactly the documented form: distinct ids, 64 hex
+       characters, an integer window that does not close before it opens.
+    2. Each compiled block (FINNEY_INFERENCE_LEDGER_ON_BLOCK, _OFF_BLOCK) is
+       None or an epoch boundary under slicer.blocks_per_epoch, and a
+       deactivation block is after the activation block.
+    3. A compiled activation block comes with an https store URL and a key
+       whose window covers the first ledger it pays (the epoch before the
+       activation epoch): otherwise every validator would burn from it.
+    4. The newest signed schedule this release ships does not give either
+       block another value than the one compiled (the epoch would burn on
+       every node: activation.SCHEDULE_CONFLICT).
+
+    That the shipped state is OFF (no block compiled) is a test, not a check
+    here: a release that schedules the scorer passes this check.
+    """
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import protocol_schedule as ps
+    from fugal_subnet.benchmarks import slicer
+    from fugal_subnet.inference import activation
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    where = "fugal_subnet/config.py"
+    try:
+        keys = activation.compiled_keys(cfg.INFERENCE_LEDGER_KEYS)
+    except ValueError as e:
+        errors.append(f"{where}: INFERENCE_LEDGER_KEYS: {e}")
+        keys = ()
+    bpe = slicer.blocks_per_epoch(cfg.EPOCH_INTERVAL)
+    blocks = {}
+    for name in ("FINNEY_INFERENCE_LEDGER_ON_BLOCK", "FINNEY_INFERENCE_LEDGER_OFF_BLOCK"):
+        value = getattr(cfg, name, None)
+        if value is not None and (type(value) is not int or value < 0 or value % bpe):
+            errors.append(f"{where}: {name}={value!r} is not an epoch boundary ({bpe} blocks an "
+                          "epoch)")
+            value = None
+        blocks[name] = value
+    on, off = blocks["FINNEY_INFERENCE_LEDGER_ON_BLOCK"], blocks["FINNEY_INFERENCE_LEDGER_OFF_BLOCK"]
+    if on is not None and off is not None and off <= on:
+        errors.append(f"{where}: FINNEY_INFERENCE_LEDGER_OFF_BLOCK ({off}) is not after the "
+                      f"activation block ({on}): the scorer would never be on")
+    if on is not None:
+        url = str(cfg.FINNEY_INFERENCE_LEDGER_URL or "")
+        if not url.startswith("https://"):
+            errors.append(f"{where}: FINNEY_INFERENCE_LEDGER_ON_BLOCK is set and "
+                          "FINNEY_INFERENCE_LEDGER_URL is not an https URL")
+        first_paid = on // bpe - 1
+        if not any(k.accepts(first_paid) for k in keys):
+            errors.append(f"{where}: no INFERENCE_LEDGER_KEYS window covers ledger epoch "
+                          f"{first_paid}, the first one the activation block ({on}) pays")
+    newest = None
+    for _digest, (payload, sig) in sorted(ps.shipped_documents(shipped_dir).items()):
+        try:
+            doc = ps.verify(payload, sig, signers=signers)
+        except ps.ScheduleRefused:
+            continue                         # check_protocol_schedule reports it
+        if doc.chain == str(cfg.FINNEY_GENESIS_HASH).lower() and (
+                newest is None or doc.serial > newest.serial):
+            newest = doc
+    if newest is not None:
+        for name, compiled in ((activation.SCHEDULE_ON, on), (activation.SCHEDULE_OFF, off)):
+            scheduled = newest.get(name)
+            if compiled is not None and scheduled is not None and scheduled != compiled:
+                errors.append(f"{where}: mechanism 1's {name} is compiled at {compiled}, the "
+                              f"newest shipped schedule (serial {newest.serial}) says "
+                              f"{scheduled}: every validator on this release would burn")
 
 
 def check_v4_constants_in_digest(errors: list[str]) -> None:
@@ -2722,6 +3097,8 @@ def main(argv: list[str] | None = None) -> None:
     check_bootstrap_frame_pinned(errors)
     check_every_env_constant_classified(errors)
     check_v4_constants_in_digest(errors)
+    check_mechanism_1_isolated(errors)
+    check_mechanism_1_activation(errors)
     check_documented_flags(errors)
     if v5_gate:
         check_v5_release(errors)            # every v4 condition is one of v5's

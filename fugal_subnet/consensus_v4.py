@@ -624,6 +624,82 @@ _SCHEDULE_NAMES: dict[str, tuple[str, ...]] = {
 for _module, _names in _SCHEDULE_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _SCHEDULE_ONLY))
 
+# Mechanism 1 (fugal_subnet/inference): the validator's weights for the
+# subnet's second mechanism. Nothing a mechanism-0 epoch scores, proves,
+# reveals or digests reads these names, at any protocol version, so they are in
+# no section of the digest (docs/INVARIANTS.md, "Mechanism 1"). They are
+# classified here, name by name, because the validator's hook puts the package
+# in the neurons' import closure: a constant added to it fails problems()
+# until someone says which side of that line it is on.
+_MECH1_ONLY = ("mechanism 1 (inference) only: read after the router's epoch has ended, to set "
+               "mechanism-1 weights; no mechanism-0 score, proof, reveal or digest reads it")
+_MECH1_NAMES: dict[str, tuple[str, ...]] = {
+    "fugal_subnet.config": (
+        "INFERENCE_MECH1_ENABLED", "OPERATIONAL_ENV_VARS_MECH1",
+        # the ledger scorer: which scorer, the store, the pinned signing keys
+        "INFERENCE_SCORER", "INFERENCE_LEDGER_URL", "INFERENCE_LEDGER_KEYS",
+        "INFERENCE_LEDGER_KEYS_ENV",
+        # when the ledger scorer is on: finney's compiled blocks and store, and
+        # another chain's blocks (inference/activation.py; INVARIANTS.md, M5)
+        "FINNEY_INFERENCE_LEDGER_ON_BLOCK", "FINNEY_INFERENCE_LEDGER_OFF_BLOCK",
+        "FINNEY_INFERENCE_LEDGER_URL", "INFERENCE_LEDGER_ON_BLOCK_ENV",
+        "INFERENCE_LEDGER_OFF_BLOCK_ENV"),
+    "fugal_subnet.inference.mech1": (
+        "INFERENCE_MECHID", "STORAGE_INDEX_STRIDE", "BLOCK_TIME_S",
+        "SET", "ALREADY_SET", "SINGLE_MECHANISM", "DISABLED", "RATE_LIMITED", "PAST_DEADLINE",
+        "NOT_REGISTERED", "FAILED",
+        # the ledger scorer's "not yet" outcomes and the integer submission
+        "PENDING", "DEFERRED", "U16_WEIGHT_TOTAL", "COMMIT_REVEAL_VERSION",
+        # the step's time budget, the guard before the deadline, the outcomes
+        # the validator asks again after
+        "STEP_BUDGET_S", "START_GUARD_BLOCKS", "ASK_AGAIN",
+        # the ignored local values already logged (telemetry)
+        "_REPORTED"),
+    # When the ledger scorer is on (INVARIANTS.md, M5): the schedule names of
+    # its two blocks, the scorer names, the reasons an epoch burns, the key and
+    # block forms. They decide mechanism 1's scorer and nothing of mechanism 0's.
+    "fugal_subnet.inference.activation": (
+        "SCHEDULE_ON", "SCHEDULE_OFF", "BURN", "LEDGER", "ACTIVE", "OVERRIDE", "NOT_SCHEDULED",
+        "BEFORE_ACTIVATION", "DEACTIVATED", "NOT_BOUNDARY", "SCHEDULE_CONFLICT",
+        "SCHEDULE_UNRESOLVED", "EPOCH_MISMATCH", "REFUSED", "_KEY_ID", "_HEX64", "_DIGITS"),
+    # The ledger scorer (docs/INVARIANTS.md, "Mechanism 1: the ledger scorer"):
+    # the artifact's file names, schema ids, size caps and field sets; the
+    # pool's units and the runtime constants it mirrors; the vector's total,
+    # the ledger's lag and the cutoff. They decide mechanism 1's weights and
+    # nothing of mechanism 0's.
+    "fugal_subnet.inference.artifact": (
+        "AGGREGATED", "SUMMARY", "MANIFEST", "SIGNATURE", "FINALIZED", "ARTIFACT_PATH",
+        "SCHEMA_ROW", "SCHEMA_SUMMARY", "SCHEMA_MANIFEST", "SCHEMA_DIR",
+        "MAX_AGGREGATED_BYTES", "MAX_SUMMARY_BYTES", "MAX_MANIFEST_BYTES",
+        "MAX_SIGNATURE_BYTES", "MAX_FINALIZED_BYTES", "MAX_ROWS", "MAX_ROW_BYTES", "MAX_AMOUNT",
+        "MAX_CARRIED_EPOCHS", "FETCH_TIMEOUT_S", "FETCH_BUDGET_S", "SS58_PREFIX",
+        "SS58_ALPHABET", "ROW_AMOUNTS", "ROW_FIELDS", "SUMMARY_AMOUNTS", "SUMMARY_FIELDS",
+        "MANIFEST_FIELDS", "MANIFEST_FILE_FIELDS", "_HEX64", "_BLOCK_HASH", "_EPOCH_ID_PATH",
+        "_TRAILING_DIGITS", "_SCHEMA_KEYWORDS", "_SCHEMA_TYPES"),
+    "fugal_subnet.inference.pool": (
+        "PPB", "U16_MAX", "NDOLLAR_DIVISOR", "EMISSION_WEIGHT_ONE", "EMISSION_WEIGHT_SLOTS",
+        "MINER_SLOT", "TAO_USD_MAX_AGE_BLOCKS", "TAO_USD_MAX_STEP_PPB",
+        "TAO_USD_UNITS_PER_MICRO", "INPUT_FIELDS",
+        # the alpha price rule: its name, its `sources` keys, the moving price's fixed point
+        "PRICE_RULE", "SOURCE_SPOT", "SOURCE_MOVING", "SOURCE_RULE",
+        "MOVING_PRICE_FRACTION_BITS"),
+    "fugal_subnet.inference.ledger_scorer": (
+        "WEIGHT_TOTAL", "LEDGER_EPOCH_LAG", "CUTOFF_BLOCKS", "WEIGHTS", "PENDING", "DEFERRED",
+        # the selective metagraph's hotkey field (the UID table)
+        "HOTKEYS_FIELD"),
+}
+for _module, _names in _MECH1_NAMES.items():
+    NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _MECH1_ONLY))
+
+# Mechanism 1's consensus inputs (the inference relay's approved list): read
+# only by fugal_subnet/inference, which nothing a mechanism-0 epoch scores,
+# proves, reveals or digests imports. In no section of mechanism 0's digest.
+NOT_V4.setdefault("fugal_subnet.config", {}).update({
+    "CONSENSUS_ENV_INPUTS_MECH1": (
+        "mechanism 1 (inference) only: the relay's approved-list variable, read by "
+        "fugal_subnet/inference/approved.py; no mechanism-0 score, proof, reveal or digest "
+        "reads it")})
+
 # The names each pre-v4 module had in the v3 release. They are classified
 # by the v1-v3 mechanisms (the scoring block, the protocol identity, the
 # environment lists); v4 reads them through those. A name added since is
@@ -724,7 +800,16 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and FINNEY_V5_COMMIT_FIX_BLOCK (v0.8.1: raw commitment blocks in v5)
     # and the protocol schedule's five names (SIGNED_SCHEDULE.md; off on finney,
     # registered by consensus_v5)
-    "fugal_subnet.config": ("e84ee856ef19fbdd", "2b9b61905b4c5c4f"),
+    # and mechanism 1's switch and its env list (INFERENCE_MECH1_ENABLED,
+    # OPERATIONAL_ENV_VARS_MECH1: operational, in no digest)
+    # and CONSENSUS_ENV_INPUTS_MECH1 (the inference relay's approved-list
+    # variable: mechanism 1 only, in no digest)
+    # and the ledger scorer's four names (INFERENCE_SCORER, INFERENCE_LEDGER_URL,
+    # INFERENCE_LEDGER_KEYS, INFERENCE_LEDGER_KEYS_ENV: mechanism 1 only, in no digest)
+    # and its activation's five (FINNEY_INFERENCE_LEDGER_ON_BLOCK, _OFF_BLOCK,
+    # FINNEY_INFERENCE_LEDGER_URL, INFERENCE_LEDGER_ON_BLOCK_ENV, _OFF_BLOCK_ENV:
+    # mechanism 1 only, in no digest)
+    "fugal_subnet.config": ("3bf5c3fd11859949", "2b9b61905b4c5c4f"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),
@@ -733,6 +818,25 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.head_archive": ("1ee99a516c64ffb9", "4f53cda18c2baa0c"),
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
     "fugal_subnet.head_publisher": ("9a42d3792535d56c", "4f53cda18c2baa0c"),
+    # Mechanism 1's activation by block (INVARIANTS.md, M5): the schedule
+    # names, the scorer names, the burn reasons, the key and block forms;
+    # mechanism 1 only (NOT_V4).
+    "fugal_subnet.inference.activation": ("22e0e6539f355cf9", "4f53cda18c2baa0c"),
+    # Mechanism 1's ledger scorer: the artifact's names, caps and field sets,
+    # the vector's total, the ledger's lag and the cutoff, the pool's units and
+    # the runtime constants it mirrors; mechanism 1 only (NOT_V4).
+    "fugal_subnet.inference.artifact": ("4d2971e02aa60354", "4f53cda18c2baa0c"),
+    # and HOTKEYS_FIELD (the UID table's one selective-metagraph field)
+    "fugal_subnet.inference.ledger_scorer": ("86c1db6a10a5b272", "4f53cda18c2baa0c"),
+    # Mechanism 1 (inference): its mechid, the storage stride, the block time
+    # and the step's outcome names; mechanism 1 only (NOT_V4).
+    # and PENDING, DEFERRED, U16_WEIGHT_TOTAL, COMMIT_REVEAL_VERSION (the ledger
+    # scorer's "not yet" outcomes and the integer submission)
+    # and STEP_BUDGET_S, START_GUARD_BLOCKS, ASK_AGAIN (the step's time budget,
+    # its guard before the deadline, the outcomes asked again after)
+    # and _REPORTED (the ignored local values already logged; telemetry)
+    "fugal_subnet.inference.mech1": ("ad0e53b382bb67e1", "4f53cda18c2baa0c"),
+    "fugal_subnet.inference.pool": ("4b7642089b77372a", "4f53cda18c2baa0c"),
     "fugal_subnet.join_step": ("2c5665a618be04e3", "4f53cda18c2baa0c"),
     "fugal_subnet.labels_v4": ("732ff1197514ee96", "4f53cda18c2baa0c"),
     "fugal_subnet.logging_setup": ("5589929081090786", "4f53cda18c2baa0c"),

@@ -1,0 +1,678 @@
+"""The relay's two listeners and its request path.
+
+    the relay port (TLS)      what the gateway calls. `GET /healthz` and
+                              `GET /attestation/info?nonce=<hex>` are open;
+                              every other request must carry the node key and
+                              is forwarded to one measured upstream.
+    the provisioning port     where the operator pushes the miner's keys once
+                              after boot, sealed (keys.py). Plain HTTP: the
+                              payload is encrypted to a key the quote covers,
+                              and nothing else on this port is secret. Firewall
+                              it to the operator's address.
+
+A forwarded request, in order: the node key (401), the rate limit (429), the
+provider (501), the slot (421), the method (405), the model header and the
+path and query (400, 403), the body size (413), the model named in the body
+(400). Then the body goes to `https://<listed host><path>` exactly as it
+arrived, with the caller's headers replaced by a short fixed set plus the
+miner's key, redirects never followed, and the reply is streamed back as it
+arrives with a short fixed set of its headers. The gateway reads four of those
+statuses: 401 wrong node key, 421 unknown slot, 501 missing or unknown
+provider, 429 saturated.
+
+A POST carries a model call. The one GET that is forwarded is an upstream's
+model list, when the image's list names that path: it costs nothing, and it
+is how the gateway learns a key works before it spends a token on it.
+
+WHAT IS LOGGED: one line per request with the request id (when it is a plain
+id), the provider, the slot id, the status, byte counts and the time taken.
+Never a body, a key, a header value or a path. The HTTP library's own loggers
+are switched off, since a parser error can quote the bytes it choked on.
+
+There is no flag, environment variable or request field that names an upstream
+host: the list is `upstreams.json`, inside the image.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import re
+import signal
+import ssl
+import time
+from dataclasses import dataclass
+
+import aiohttp
+from aiohttp import web
+from yarl import URL
+
+from fugal_subnet.inference.relay import RELAY_VERSION, receipt
+from fugal_subnet.inference.relay import upstreams as upstream_list
+from fugal_subnet.inference.relay.contract import (
+    ATTESTATION_PATH,
+    H_NODE_KEY,
+    H_PROVIDER,
+    H_RECEIPT,
+    H_RECEIPT_PAYLOAD,
+    H_REQUEST_ID,
+    H_SLOT,
+    H_UPSTREAM_MODEL,
+    HEALTH_PATH,
+    parse_nonce,
+)
+from fugal_subnet.inference.relay.identity import Identity
+from fugal_subnet.inference.relay.keys import KeyStore, unseal
+from fugal_subnet.tee.provision import ProvisionError, report_data_for
+
+logger = logging.getLogger(__name__)
+
+RELAY_PORT = 8443
+PROVISION_PORT = 8444
+
+# Requests forwarded per second, and how many may arrive at once. Above it the
+# relay answers 429 rather than queueing: the gateway reads that as "busy" and
+# sends the request elsewhere.
+RATE_PER_S = 50.0
+RATE_BURST = 100
+# The attestation and health paths are open to anyone, and a quote is a call
+# to the guest agent. Each calling address has its own small bucket, so one
+# caller cannot use up another's, and all of them share a larger one.
+OPEN_RATE_PER_S = 2.0
+OPEN_RATE_BURST = 10
+OPEN_TOTAL_RATE_PER_S = 10.0
+OPEN_TOTAL_BURST = 40
+OPEN_PEERS_REMEMBERED = 1024
+ATTEST_IN_FLIGHT = 2
+
+MAX_BODY_BYTES = 8 * 1024 * 1024
+MAX_PROVISION_BODY_BYTES = 256 * 1024
+BODY_READ_TIMEOUT_S = 60.0
+# How long a connection is read after a request was refused before its body
+# arrived, so the caller can finish sending and read the refusal.
+LINGER_S = 2.0
+UPSTREAM_CONNECT_TIMEOUT_S = 15.0
+# Longest silence from an upstream, and longest whole call. A reasoning model
+# can think for minutes before its first byte.
+UPSTREAM_IDLE_TIMEOUT_S = 600.0
+UPSTREAM_TOTAL_TIMEOUT_S = 1800.0
+ATTEST_TIMEOUT_S = 45.0
+MAX_PENDING_NONCES = 64
+
+# The caller's headers that go upstream. Everything else is dropped: every
+# x-fugal-* header, every credential the caller sent (authorization,
+# x-api-key, x-goog-api-key, cookies), the providers' beta headers (they switch
+# on features the provider runs itself, such as tools, connectors and file
+# stores, which reach other hosts on the miner's key; version 1 passes none
+# through), and whatever a later client library adds that nobody here has read.
+FORWARD_REQUEST_HEADERS = (
+    "content-type",
+    "accept",
+    "anthropic-version",
+    "idempotency-key",
+)
+# The upstream's headers that go back to the caller.
+PASS_RESPONSE_HEADERS = frozenset({
+    "content-type",
+    "content-encoding",
+    "retry-after",
+    "request-id",
+    "x-request-id",
+    "openai-processing-ms",
+})
+PASS_RESPONSE_PREFIXES = ("x-ratelimit-", "anthropic-ratelimit-")
+MAX_HEADER_VALUE_CHARS = 2048
+
+_PLAIN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_LIBRARY_LOGGERS = ("aiohttp.access", "aiohttp.client", "aiohttp.internal", "aiohttp.server",
+                    "aiohttp.web", "aiohttp.websocket")
+
+
+def silence_library_logs() -> None:
+    """Switch the HTTP library's loggers off. A parse error there can quote
+    the offending bytes, and a relay's bytes are other people's prompts and
+    this miner's keys."""
+    for name in _LIBRARY_LOGGERS:
+        logging.getLogger(name).setLevel(logging.CRITICAL + 10)
+
+
+class TokenBucket:
+    """`rate` tokens a second up to `burst`. `take()` never waits."""
+
+    def __init__(self, rate: float, burst: int, clock=time.monotonic) -> None:
+        if rate <= 0 or burst < 1:
+            raise ValueError("rate must be positive and burst at least 1")
+        self._rate, self._burst, self._clock = float(rate), float(burst), clock
+        self._tokens = float(burst)
+        self._at = clock()
+
+    def take(self) -> bool:
+        now = self._clock()
+        self._tokens = min(self._burst, self._tokens + (now - self._at) * self._rate)
+        self._at = now
+        if self._tokens < 1.0:
+            return False
+        self._tokens -= 1.0
+        return True
+
+
+class PeerBuckets:
+    """One small bucket per calling address under one shared bucket, with a
+    bound on how many addresses are remembered (the oldest is forgotten)."""
+
+    def __init__(self, rate: float, burst: int, total_rate: float, total_burst: int,
+                 clock=time.monotonic, remembered: int = OPEN_PEERS_REMEMBERED) -> None:
+        self._rate, self._burst, self._clock, self._remembered = rate, burst, clock, remembered
+        self._total = TokenBucket(total_rate, total_burst, clock)
+        self._peers: dict[str, TokenBucket] = {}
+
+    def take(self, peer: str) -> bool:
+        bucket = self._peers.pop(peer, None)
+        if bucket is None:
+            bucket = TokenBucket(self._rate, self._burst, self._clock)
+        self._peers[peer] = bucket               # most recently seen last
+        while len(self._peers) > self._remembered:
+            self._peers.pop(next(iter(self._peers)))
+        return bucket.take() and self._total.take()
+
+
+def _peer(request: web.Request) -> str:
+    """The caller's address as the socket has it. Never a header: a caller
+    chooses those."""
+    name = request.transport.get_extra_info("peername") if request.transport else None
+    return str(name[0]) if name else "-"
+
+
+class _Stop(Exception):
+    """End a request with a status and a fixed word. Never carries a value."""
+
+    def __init__(self, status: int, code: str, headers: dict | None = None):
+        super().__init__(code)
+        self.status, self.code, self.headers = status, code, headers or {}
+
+
+@dataclass
+class _Seen:
+    """What one request's log line says."""
+    rid: str = "-"
+    provider: str = "-"
+    slot: str = "-"
+    status: int = 0
+    received: int = 0
+    sent: int = 0
+    outcome: str = "ok"
+    # The reply once its status line has gone out: from then on no other
+    # response can be sent on this connection.
+    started: web.StreamResponse | None = None
+
+
+def _one(headers, name: str) -> str | None:
+    """A header's value when it was sent exactly once and is of sane length."""
+    values = headers.getall(name, ())
+    if len(values) != 1 or len(values[0]) > MAX_HEADER_VALUE_CHARS:
+        return None
+    return values[0]
+
+
+def _error(status: int, code: str, headers: dict | None = None) -> web.Response:
+    return web.json_response({"error": code}, status=status, headers=headers)
+
+
+async def _name_the_server(_request, response) -> None:
+    # Otherwise the library announces itself and its version on every reply.
+    response.headers["Server"] = "fugal-inference-relay"
+
+
+class Relay:
+    """One relay process: its identity, its keys, its two listeners.
+
+    `resolver` and `upstream_ssl` exist for the tests, which stand a local
+    server in for an upstream: the relay still builds the URL from the shipped
+    list and still verifies the certificate against the host name, only
+    against the tests' own authority. Neither is reachable from the command
+    line, the environment or a request, and neither can add a host.
+    """
+
+    def __init__(self, *, mock: bool = False, rate: float = RATE_PER_S,
+                 burst: int = RATE_BURST, clock=time.monotonic,
+                 resolver=None, upstream_ssl=None) -> None:
+        self.upstreams = upstream_list.load()
+        self.identity = Identity(mock=mock)
+        self.store = KeyStore(self.upstreams)
+        self._bucket = TokenBucket(rate, burst, clock)
+        self._open = PeerBuckets(OPEN_RATE_PER_S, OPEN_RATE_BURST, OPEN_TOTAL_RATE_PER_S,
+                                 OPEN_TOTAL_BURST, clock)
+        self._resolver = resolver
+        self._upstream_ssl = upstream_ssl
+        self._session: aiohttp.ClientSession | None = None
+        self._attesting: asyncio.Semaphore | None = None
+        self._pending: dict[str, None] = {}
+        self._runners: list[web.AppRunner] = []
+        self.relay_port = 0
+        self.provision_port = 0
+
+    # --- lifecycle ---------------------------------------------------------
+
+    async def start(self, *, host: str = "0.0.0.0", port: int = RELAY_PORT,
+                    provision_port: int = PROVISION_PORT) -> None:
+        """Bind both listeners. Port 0 asks the system for a free one; the
+        ports bound are in `relay_port` and `provision_port`."""
+        silence_library_logs()
+        self._attesting = asyncio.Semaphore(ATTEST_IN_FLIGHT)
+        # The system's trust store, with the host name checked: an upstream is
+        # who the list says only if its certificate says so too.
+        context = self._upstream_ssl if self._upstream_ssl is not None \
+            else ssl.create_default_context()
+        connector = aiohttp.TCPConnector(limit=256, resolver=self._resolver, ssl=context)
+        self._session = aiohttp.ClientSession(
+            connector=connector, auto_decompress=False, trust_env=False,
+            cookie_jar=aiohttp.DummyCookieJar())
+
+        relay_app = web.Application(client_max_size=MAX_BODY_BYTES)
+        relay_app.router.add_route("*", "/{tail:.*}", self._handle)
+        provision_app = web.Application(client_max_size=MAX_PROVISION_BODY_BYTES)
+        provision_app.router.add_route("*", "/{tail:.*}", self._handle_provision)
+        for app in (relay_app, provision_app):
+            app.on_response_prepare.append(_name_the_server)
+
+        bound = []
+        for app, bind_port, ssl_context in ((relay_app, port, self.identity.ssl_context),
+                                            (provision_app, provision_port, None)):
+            runner = web.AppRunner(app, access_log=None, handle_signals=False,
+                                   lingering_time=LINGER_S)
+            await runner.setup()
+            self._runners.append(runner)
+            site = web.TCPSite(runner, host, bind_port, ssl_context=ssl_context)
+            await site.start()
+            bound.append(runner.addresses[0][1])
+        self.relay_port, self.provision_port = bound
+        logger.info("relay %s listening: relay port %d (TLS), provisioning port %d; "
+                    "attestation %s; %d upstream(s) in the image",
+                    RELAY_VERSION, self.relay_port, self.provision_port,
+                    "MOCK" if self.identity.mock else "dstack", len(self.upstreams))
+        if self.identity.mock:
+            logger.warning("MOCK ATTESTATION: this relay proves nothing about its hardware "
+                           "or image. For tests and rehearsals only.")
+
+    async def stop(self) -> None:
+        for runner in self._runners:
+            await runner.cleanup()
+        self._runners = []
+        if self._session is not None:
+            await self._session.close()
+            self._session = None
+
+    # --- the provisioning port ---------------------------------------------
+
+    async def _handle_provision(self, request: web.Request) -> web.Response:
+        path = request.path
+        if request.method == "GET" and path == "/provision/status":
+            return web.json_response({"provisioned": self.store.ready})
+        if request.method != "POST" or path not in ("/provision/attest", "/provision"):
+            return _error(404, "not_found")
+        if self.store.ready:
+            # After the one push there is nothing left to do here, and the
+            # attest path must not stay open as a source of quotes.
+            return _error(409, "already_provisioned")
+        try:
+            body = json.loads(await asyncio.wait_for(request.read(), BODY_READ_TIMEOUT_S))
+        except web.HTTPRequestEntityTooLarge:
+            return _error(413, "body_too_large")
+        except (ValueError, asyncio.TimeoutError):
+            return _error(400, "bad_json")
+        if not isinstance(body, dict):
+            return _error(400, "bad_json")
+
+        if path == "/provision/attest":
+            nonce = body.get("nonce", "")
+            try:
+                data = report_data_for(nonce, self.identity.provision_pubkey)
+            except (ProvisionError, ValueError, TypeError):
+                return _error(400, "bad_nonce")
+            if not self._open.take(_peer(request)):
+                return _error(429, "rate_limited", {"retry-after": "1"})
+            try:
+                blob = await self._quote(data)
+            except Exception as e:  # noqa: BLE001 - reported by class, never by content
+                logger.error("attestation failed during provisioning: %s", type(e).__name__)
+                return _error(503, "attestation_unavailable")
+            self._pending[nonce] = None
+            while len(self._pending) > MAX_PENDING_NONCES:
+                self._pending.pop(next(iter(self._pending)))
+            return web.json_response({
+                "attestation": blob.hex(),
+                "pubkey": self.identity.provision_pubkey.hex(),
+                "kind": self.identity.kind,
+            })
+
+        nonce = body.get("nonce", "")
+        if not isinstance(nonce, str) or self._pending.pop(nonce, "absent") is not None:
+            # Never attested here, or already spent.
+            return _error(400, "nonce_not_attested")
+        try:
+            payload = unseal(self.identity.provision_private, body, self.upstreams)
+            self.store.accept(payload)
+        except ProvisionError as e:
+            # The message names fields and rules, never values.
+            return web.json_response({"error": "refused", "detail": str(e)}, status=400)
+        return web.json_response({"provisioned": True})
+
+    async def _quote(self, data: bytes) -> bytes:
+        async with self._attesting:
+            return await asyncio.wait_for(
+                asyncio.get_running_loop().run_in_executor(None, self.identity.quote, data),
+                ATTEST_TIMEOUT_S)
+
+    # --- the relay port ------------------------------------------------------
+
+    async def _handle(self, request: web.Request) -> web.StreamResponse:
+        started = time.monotonic()
+        seen = _Seen()
+        try:
+            response = await self._route(request, seen)
+        except _Stop as stop:
+            seen.outcome = stop.code
+            response = _error(stop.status, stop.code, stop.headers)
+        except upstream_list.Refused as refused:
+            seen.outcome = refused.code
+            response = _error(403 if refused.code == "path_not_allowed" else 400, refused.code)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - the class is logged, never the text
+            seen.outcome = f"internal:{type(e).__name__}"
+            if seen.started is not None:
+                # Part of a reply is out already: cut it short rather than
+                # write a second response into the first.
+                if request.transport is not None:
+                    request.transport.close()
+                response = seen.started
+            else:
+                response = _error(500, "internal")
+        seen.status = response.status
+        logger.info("request id=%s provider=%s slot=%s status=%d in=%d out=%d ms=%d outcome=%s",
+                    seen.rid, seen.provider, seen.slot, seen.status, seen.received, seen.sent,
+                    int((time.monotonic() - started) * 1000), seen.outcome)
+        return response
+
+    async def _route(self, request: web.Request, seen: _Seen) -> web.StreamResponse:
+        target = request.raw_path
+        bare = target.partition("?")[0]
+        if bare == HEALTH_PATH:
+            seen.outcome = "health"
+            # The gateway's own check carries the node key and is never
+            # limited by what strangers send here.
+            if not self.store.node_key_matches(_one(request.headers, H_NODE_KEY)) \
+                    and not self._open.take(_peer(request)):
+                raise _Stop(429, "rate_limited", {"retry-after": "1"})
+            # A relay without its keys cannot serve: 503 until the push.
+            ready = self.store.ready
+            return web.json_response(
+                {"status": "ok" if ready else "not_provisioned", "provisioned": ready,
+                 "relay_version": RELAY_VERSION}, status=200 if ready else 503)
+        if bare == ATTESTATION_PATH:
+            seen.outcome = "attestation"
+            return await self._attestation(request)
+        return await self._forward(request, seen)
+
+    async def _attestation(self, request: web.Request) -> web.Response:
+        if request.method != "GET":
+            raise _Stop(405, "method_not_allowed")
+        if not self.store.ready:
+            # No hotkey to bind yet: an attestation before the push would
+            # prove an image and no miner.
+            raise _Stop(503, "not_provisioned")
+        try:
+            nonce = parse_nonce(request.query.get("nonce"))
+        except ValueError:
+            raise _Stop(400, "bad_nonce") from None
+        if not self._open.take(_peer(request)):
+            raise _Stop(429, "rate_limited", {"retry-after": "1"})
+        store, identity = self.store, self.identity
+        try:
+            async with self._attesting:
+                doc = await asyncio.wait_for(
+                    asyncio.get_running_loop().run_in_executor(
+                        None, identity.attestation_info, store.hotkey, store.hotkey_pubkey,
+                        nonce, store.provider_slots()),
+                    ATTEST_TIMEOUT_S)
+        except Exception as e:  # noqa: BLE001
+            logger.error("attestation failed: %s", type(e).__name__)
+            raise _Stop(503, "attestation_unavailable") from None
+        return web.json_response(doc)
+
+    def _upstream_headers(self, request: web.Request, upstream, api_key: str) -> dict:
+        headers = {}
+        for name in FORWARD_REQUEST_HEADERS:
+            value = _one(request.headers, name)
+            if value is not None:
+                headers[name] = value
+        headers.setdefault("accept", "*/*")
+        # Replies come back uncompressed, so a JSON reply can be read for its
+        # receipt and a stream is relayed byte for byte.
+        headers["accept-encoding"] = "identity"
+        headers["user-agent"] = f"fugal-inference-relay/{RELAY_VERSION}"
+        name, value = upstream.auth_header(api_key)
+        headers[name] = value
+        return headers
+
+    async def _forward(self, request: web.Request, seen: _Seen) -> web.StreamResponse:
+        store = self.store
+        if not store.ready:
+            raise _Stop(503, "not_provisioned")
+        if not store.node_key_matches(_one(request.headers, H_NODE_KEY)):
+            raise _Stop(401, "bad_node_key")
+        rid = _one(request.headers, H_REQUEST_ID)
+        if rid is not None and _PLAIN_ID.fullmatch(rid):
+            seen.rid = rid
+        if not self._bucket.take():
+            raise _Stop(429, "rate_limited", {"retry-after": "1"})
+        upstream = self.upstreams.get(_one(request.headers, H_PROVIDER) or "")
+        if upstream is None:
+            raise _Stop(501, "unknown_provider")
+        seen.provider = upstream.provider
+        slot = _one(request.headers, H_SLOT)
+        api_key = store.key_for(upstream.provider, slot)
+        if api_key is None:
+            raise _Stop(421, "unknown_slot")
+        seen.slot = slot
+        method = request.method
+        if method not in ("POST", "GET"):
+            raise _Stop(405, "method_not_allowed")
+        path, query = upstream_list.split_target(request.raw_path)
+        if method == "GET":
+            # Only an upstream's model list is read. It names no model, so
+            # the model header has nothing to be checked against.
+            if not upstream.lists_models(path):
+                raise _Stop(405, "method_not_allowed")
+        else:
+            model = upstream_list.clean_model(_one(request.headers, H_UPSTREAM_MODEL))
+            if not upstream.allows_path(path):
+                raise upstream_list.Refused("path_not_allowed", "outside this upstream's paths")
+        query = upstream_list.clean_query(upstream, query)
+        if request.content_length is not None and request.content_length > MAX_BODY_BYTES:
+            raise _Stop(413, "body_too_large")
+        try:
+            body = await asyncio.wait_for(request.read(), BODY_READ_TIMEOUT_S)
+        except web.HTTPRequestEntityTooLarge:
+            raise _Stop(413, "body_too_large") from None
+        except asyncio.TimeoutError:
+            raise _Stop(408, "body_timeout") from None
+        seen.received = len(body)
+        if method == "GET":
+            if body:
+                raise upstream_list.Refused("bad_body", "a model list request has no body")
+        else:
+            upstream_list.check_model(upstream, path, body, model)
+
+        url = URL.build(scheme="https", host=upstream.host, path=path, query_string=query,
+                        encoded=True)
+        timeout = aiohttp.ClientTimeout(total=UPSTREAM_TOTAL_TIMEOUT_S,
+                                        connect=UPSTREAM_CONNECT_TIMEOUT_S,
+                                        sock_read=UPSTREAM_IDLE_TIMEOUT_S)
+        try:
+            reply = await self._session.request(
+                method, url, data=body or None,
+                headers=self._upstream_headers(request, upstream, api_key),
+                allow_redirects=False, timeout=timeout)
+        except asyncio.TimeoutError:
+            raise _Stop(504, "upstream_timeout") from None
+        except (aiohttp.ClientError, OSError):
+            # Unreachable, or a certificate that does not verify for the host.
+            raise _Stop(502, "upstream_unreachable") from None
+        try:
+            return await self._relay_reply(request, reply, upstream, seen)
+        finally:
+            # Returns the connection when the reply was read to its end and
+            # closes it otherwise.
+            reply.release()
+
+    async def _relay_reply(self, request: web.Request, reply: aiohttp.ClientResponse,
+                           upstream, seen: _Seen) -> web.StreamResponse:
+        headers = {}
+        for name, value in reply.headers.items():
+            low = name.lower()
+            if (low in PASS_RESPONSE_HEADERS or low.startswith(PASS_RESPONSE_PREFIXES)) \
+                    and len(value) <= MAX_HEADER_VALUE_CHARS:
+                headers[low] = value
+
+        held = b""
+        media = reply.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if (reply.status == 200 and media == "application/json" and seen.rid != "-"
+                and "content-encoding" not in reply.headers):
+            # A whole JSON reply: hold it (up to a bound) so its receipt can
+            # go out as a header. Nothing has been sent yet, so an upstream
+            # that fails here is still an honest 502.
+            try:
+                held, whole = await self._read_bounded(reply, receipt.RECEIPT_MAX_BYTES)
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                raise _Stop(502, "upstream_failed") from None
+            if whole:
+                usage = receipt.read_usage(upstream.wire, held)
+                if usage is not None:
+                    payload = receipt.build(
+                        request_id=seen.rid, provider=upstream.provider,
+                        upstream_host=upstream.host, model_echo=usage[0],
+                        input_tokens=usage[1], output_tokens=usage[2])
+                    headers[H_RECEIPT], headers[H_RECEIPT_PAYLOAD] = receipt.headers(
+                        payload, self.identity.sign(payload))
+                seen.sent = len(held)
+                return web.Response(status=200, body=held, headers=headers)
+
+        response = web.StreamResponse(status=reply.status, headers=headers)
+        seen.started = response
+        try:
+            await response.prepare(request)
+            if held:
+                await response.write(held)
+                seen.sent += len(held)
+        except (ConnectionError, OSError):
+            seen.outcome = "caller_gone"
+            return response
+        while True:
+            try:
+                chunk = await reply.content.readany()
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                # The status has gone out, so it cannot be changed. The one
+                # honest signal left is a reply that does not end properly:
+                # close without the final chunk, and the caller sees a
+                # transfer cut short rather than a complete answer.
+                seen.outcome = "upstream_failed_midstream"
+                if request.transport is not None:
+                    request.transport.close()
+                return response
+            if not chunk:
+                break
+            try:
+                await response.write(chunk)
+            except (ConnectionError, OSError):
+                seen.outcome = "caller_gone"
+                return response
+            seen.sent += len(chunk)
+        try:
+            await response.write_eof()
+        except (ConnectionError, OSError):
+            seen.outcome = "caller_gone"
+        return response
+
+    @staticmethod
+    async def _read_bounded(reply: aiohttp.ClientResponse, limit: int) -> tuple[bytes, bool]:
+        """(the bytes read, whether that is the whole reply) with at most
+        `limit` bytes held."""
+        parts, size = [], 0
+        while size <= limit:
+            chunk = await reply.content.readany()
+            if not chunk:
+                return b"".join(parts), True
+            parts.append(chunk)
+            size += len(chunk)
+        return b"".join(parts), False
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="python -m fugal_subnet.inference.relay",
+        description="Run the inference relay. The upstream list is inside the image; "
+                    "no flag names a host.")
+    ap.add_argument("--bind", default="0.0.0.0", help="address both listeners bind")
+    ap.add_argument("--port", type=int, default=RELAY_PORT, help="the relay port (TLS)")
+    ap.add_argument("--provision-port", type=int, default=PROVISION_PORT,
+                    help="the provisioning port (operator only)")
+    ap.add_argument("--rate", type=float, default=RATE_PER_S,
+                    help="forwarded requests per second before 429")
+    ap.add_argument("--burst", type=int, default=RATE_BURST,
+                    help="forwarded requests that may arrive at once")
+    ap.add_argument("--mock-attestation", action="store_true",
+                    help="synthetic quotes, for tests and rehearsals: proves nothing")
+    ap.add_argument("--rehearsal-resolve", default="", metavar="FILE",
+                    help="rehearsals only, refused without --mock-attestation: listed hosts "
+                         "resolve to 127.0.0.1 at the file's ports and only the file's "
+                         "authority is trusted (rehearsal.py). Adds no host")
+    return ap
+
+
+def _relay_from_args(args) -> Relay:
+    """The relay the command line asks for. A rehearsal file is read only for
+    a mock relay (rehearsal.load refuses any other before reading it)."""
+    if not args.rehearsal_resolve:
+        return Relay(mock=args.mock_attestation, rate=args.rate, burst=args.burst)
+    from fugal_subnet.inference.relay import rehearsal
+
+    plan = rehearsal.load(args.rehearsal_resolve, mock=args.mock_attestation,
+                          listed_hosts=[u.host for u in upstream_list.load().values()])
+    logger.warning("REHEARSAL RESOLUTION: %s resolve to 127.0.0.1 and only the rehearsal "
+                   "authority is trusted. Never on a real relay.", ", ".join(sorted(plan.ports)))
+    return Relay(mock=args.mock_attestation, rate=args.rate, burst=args.burst,
+                 resolver=plan.resolver(), upstream_ssl=plan.ssl_context())
+
+
+async def _serve(args, relay: Relay) -> None:
+    # As the first process of a container nothing ends this one on SIGTERM
+    # unless it asks to be told.
+    done = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, done.set)
+    await relay.start(host=args.bind, port=args.port, provision_port=args.provision_port)
+    logger.info("waiting to be provisioned (scripts/inference_provision.py)")
+    try:
+        await done.wait()
+    finally:
+        await relay.stop()
+        logger.info("stopped")
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    from fugal_subnet.inference.relay.rehearsal import RehearsalError
+
+    try:
+        relay = _relay_from_args(args)
+    except (RehearsalError, OSError) as e:
+        # Before any port is bound. The message names rules, never a value.
+        logger.error("not started: %s", e if isinstance(e, RehearsalError) else type(e).__name__)
+        return 2
+    asyncio.run(_serve(args, relay))
+    return 0

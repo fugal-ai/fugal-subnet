@@ -113,6 +113,16 @@ def test_every_validator_ran_its_epochs_without_error(world):
                    for x in world.logged(s)), s
 
 
+def test_mechanism_1_does_nothing_on_a_one_mechanism_subnet(world):
+    """The chain here runs one mechanism, as finney's subnet does: every
+    validator's mechanism-1 step (fugal_subnet/inference) read the count at
+    the end of every epoch it ran, and sent and logged nothing."""
+    epochs = sum(len(world.logged(state)) for state in world.dirs)
+    assert epochs > 0 and len(world.chain.mechanism_count_reads) >= epochs
+    for state, path in world.dirs.items():
+        assert not (path / "logs" / "inference.jsonl").exists(), state
+
+
 def test_no_node_reads_a_block_the_chain_has_not_produced(world):
     """Every pinned read is of a block that exists. On a real node a read of
     a future block answers nothing and the SDK caches the nothing for that

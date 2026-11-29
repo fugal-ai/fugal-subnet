@@ -4,6 +4,265 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
+### Upgrade before block 9,614,410 (about 18:30 UTC on 2026-11-29), the earliest block at which the second mechanism is added: mechanism 1 (inference) ships switched off
+- **What this release is.** The code for the subnet's second incentive
+  mechanism, inference ("mechanism 1"), **switched off on mainnet**: no
+  activation block, no ledger store and no ledger key
+  (`config.FINNEY_INFERENCE_LEDGER_ON_BLOCK`, `_OFF_BLOCK` and
+  `FINNEY_INFERENCE_LEDGER_URL` are `None`, `INFERENCE_LEDGER_KEYS` is
+  empty). **Mechanism 1 pays no miner in this release.**
+- **While the subnet runs one mechanism, as it does today,** a v0.9.0
+  validator does what v0.8.1 does. Mechanism 0 is unchanged: no constant,
+  score, reveal or consensus digest moves (the v4 and v5 digests are
+  v0.8.1's). Once an epoch the mechanism-1 step reads the mechanism count and
+  stops: no submission, and no log line above debug unless that one chain
+  read fails (then a warning, asked again about every minute until the read
+  answers; the router's epoch is not affected).
+- **From the block the subnet owner raises the mechanism count to 2,** a
+  v0.9.0 validator also sets its mechanism-1 weights once an epoch, all to
+  the burn UID (commit-reveal, as for mechanism 0). Mechanism 1's share of
+  the miner emission burns until a later release sets the block where
+  payment starts.
+- **Validators:** `git pull && uv sync --locked --extra tee`, `uv run python
+  neurons/validator.py --check` (same flags and environment as your
+  service; exit 0 = ready), restart. Nothing to configure: no
+  `FUGAL_INFERENCE_*` variable is needed, and on finney none can turn
+  mechanism 1's payment on. A validator not on v0.9.0 when
+  the count changes sets no mechanism-1 weights until it upgrades; its
+  mechanism 0 is not affected. Emergency switch, should it ever be needed:
+  `FUGAL_INFERENCE_SCORER=burn` (not `FUGAL_INFERENCE_MECH1=0`, which leaves
+  the last vector in force). Details: `docs/VALIDATOR_GUIDE.md`, "Upgrading"
+  and "Mechanism 1's scorer".
+- **Router miners (mechanism 0):** nothing to do. No new image, no
+  re-provisioning, no rule change. At the on-chain change the subnet moves
+  from 256 to 128 UIDs: the chain keeps the 128 UIDs that received the most
+  emission (with the owner's UID and any UID still in its immunity period),
+  deregisters the rest, and renumbers the ones that stay to 0-127. Your
+  hotkey keeps its registration if it keeps a seat, but its UID number may
+  change. From then on the miner emission is split between the two
+  mechanisms: about 90% to mechanism 0 and 10% to mechanism 1 (split
+  `[58982, 6553]` of 65535). With half of mechanism 0's miner share burning
+  under v5, the v5 seat's holder then receives 45% of all miner emission
+  instead of 50%. Mechanism 1's 10% burns until payment starts.
+- **Inference miners (mechanism 1):** entry is by invitation at first. No
+  relay image is released yet (the digest in
+  `deploy/relay/docker-compose.yaml` is a placeholder), and the relay
+  release, the registry and the final miner terms come separately. Draft
+  guide: `docs/INFERENCE_MINING.md`.
+- **Next:** a later release sets the activation block, the ledger store and
+  the ledger key. Payment starts at that block, on every validator running
+  that release, and it is announced at least 20 epochs (about 24 hours)
+  ahead.
+- Also in this release, merged since v0.8.1: the signed protocol schedule
+  (built, off), `scripts/release.py` and the opt-in validator auto-update
+  (the last two entries below).
+- Package version 0.9.0.
+
+### Changed — mechanism 1: operator scripts and the relay image
+- The miner accepts the registry's current terms before provider keys are
+  first pushed into a relay: `scripts/inference_provision.py --registry`
+  reads `GET /registry/v1/terms`, shows it, requires acceptance (typed at a
+  terminal, or `--accept-terms <version>`), records it locally
+  (`--terms-record`) and pushes nothing without it; `--terms-only` accepts a
+  new version without a push. `scripts/inference_miner.py register` sends
+  the recorded version and no longer takes `--accept-terms`.
+- `scripts/inference_miner.py status` signs its request with the wallet's
+  hotkey (`X-Fugal-Timestamp`, `X-Fugal-Nonce`, `X-Fugal-Signature` over a
+  `miner_status_request`) for the registry's detailed view; unsigned
+  (`--hotkey-ss58`, `--public`) it shows the short public view.
+- The detailed status also prints each worker's attestation and health
+  check and each provider's capability check, with a plain-words note for
+  the states a miner can act on (a refused key above all), and each offer's
+  reason. An offer the registry calls `provider_check_failing` while its
+  provider's checks are still passing (a new worker) says so, with how long
+  that normally takes.
+- `scripts/inference_provision.py` refuses, before anything is sent, a key
+  whose prefix names another issuer than the provider it is pushed for (for
+  example an aggregator's key in the `openai` file): a relay takes one push
+  per boot, so a wrong key would otherwise cost a relay restart.
+- The relay release note `scripts/publish_approved_entry.py` writes says the
+  gateway operator, not validators, uses the relay entries.
+- `deploy/relay/Dockerfile` copies the relay package and the package
+  `__init__` on its path only, not the validator's scorer or its attack
+  suite; `fugal_subnet.inference` loads its validator-side names on first
+  use. No image is built.
+- Mechanism 1's step is handed the validator's protocol schedule at all four
+  call sites, the wait's re-ask included (held by the shape check).
+
+### Added — mechanism 1: the ledger scorer turns on by block (built, off)
+- `fugal_subnet/inference/activation.py`: which scorer an epoch's
+  mechanism-1 weights come from is a pure function of the epoch's block and
+  the release's data: burn-only before `config.FINNEY_INFERENCE_LEDGER_ON_BLOCK`,
+  the signed ledger from it, burn-only again from `_OFF_BLOCK`; the store
+  (`FINNEY_INFERENCE_LEDGER_URL`) and the keys (`INFERENCE_LEDGER_KEYS`, now
+  each with the ledger epochs it signs for, so the gateway's key rotates at
+  an epoch) ship in the release. Once the protocol schedule is on, a signed
+  schedule may set either block a release leaves None
+  (`inference_ledger_on`, `inference_ledger_off`); mechanism 1 reads the
+  validator's schedule view and changes no schedule code. **Off**: no block,
+  store or key is set, so nothing changes.
+- Validators: nothing to set. On finney no local variable can turn the
+  scorer on, move it, or point it at another store or key; they are ignored
+  there. **`FUGAL_INFERENCE_SCORER` now defaults to unset** (follow the
+  release); `burn` is the emergency switch that forces burn-only, honoured
+  on every network; `ledger` is for another chain only. New, off finney only:
+  `FUGAL_INFERENCE_LEDGER_ON_BLOCK`, `_OFF_BLOCK` (`CONSENSUS_ENV_INPUTS_MECH1`).
+- `docs/INVARIANTS.md` M5, `check_safety_invariants.check_mechanism_1_activation`,
+  `tests/test_inference_activation.py`, ten switch cases in the attack
+  suite. **The v4 and v5 digests are unchanged by this entry.**
+
+### Added — mechanism 1 (inference): the validator's plumbing, burning everything
+- `fugal_subnet/inference/`: a subnet can run a second incentive mechanism
+  with its own weights and its own share of emission. When the subnet's
+  mechanism count is 2 or more, the validator sets its mechanism-1 weights
+  once an epoch, and until an inference score exists the whole vector goes to
+  the burn UID (`scoring.burn_everything`). **While the subnet runs one
+  mechanism, as it does today, the step reads the count and does nothing**:
+  no submission, no log line, no behaviour change.
+- The step runs when the router's epoch has ended (`_inference_step` in
+  `neurons/validator.py`): after its weights and saved state on a scored or a
+  no-proof epoch, and, when the router's epoch failed, once in the wait
+  before its retry. It never raises, makes one submission attempt by the
+  router's own deadline, and reads and writes nothing of mechanism 0's. An
+  epoch is submitted once however often it is retried: the record is
+  mechanism 1's own `LastUpdate` on chain (storage index `netuid + 4096`).
+  It submits through the SDK's weight extrinsics with `mechid=1`, because
+  `subtensor.set_weights(mechid=1)` in bittensor 10.5.0 decides from
+  mechanism 0's `LastUpdate` and sends nothing right after the router's
+  weights.
+- `FUGAL_INFERENCE_MECH1` (default on; `0` switches the step off without a
+  downgrade). Operational, and classified in a list of its own,
+  `OPERATIONAL_ENV_VARS_MECH1`, that no consensus section hashes: **the v4
+  and v5 digests are unchanged by this entry.**
+- The inference relay's approved images are a list of their own,
+  `FUGAL_INFERENCE_TEE_MEASUREMENTS` (`CONSENSUS_ENV_INPUTS_MECH1`, in no
+  consensus section), read by `fugal_subnet/inference/approved.py` and never
+  mixed with the router miner's `FUGAL_TEE_MEASUREMENTS`: signed
+  `inference-image-v*` tags, `approved-inference-entry` lines, and
+  `--list inference` in `scripts/publish_approved_entry.py` and
+  `scripts/fetch_approved_entries.py` (`docs/APPROVED_ENTRY_ROTATION.md`,
+  "Relay image list"). Without `--list` both scripts behave as before.
+  No validator reads the list: the gateway checks relays against its own
+  approved-images file.
+- `docs/INFERENCE_MINING.md` and `docs/INFERENCE_MINER_TERMS.md`: drafts of
+  the inference miner's guide and terms. The mechanism is not live.
+- `docs/INVARIANTS.md`, "Mechanism 1" (M1-M4), with
+  `check_safety_invariants.check_mechanism_1_isolated` and
+  `tests/test_inference_mech1.py`: nothing of mechanism 0 imports the
+  package, a mechanism-1 failure pays no miner and cannot change or delay the
+  router's weights, and one mechanism means no step.
+- `scripts/dress_rehearsal.py --scenario inference_mech1` (Docker, a
+  subtensor v493 local chain, not part of `all`): the owner's trim and count
+  calls, both mechanisms' weights each in its own storage, mechanism 1's
+  miner emission burned. `--chain-image` moves any scenario to another local
+  chain image; the rehearsal's wallets honour `FUGAL_WALLET_PATH`.
+- Validators: nothing to set. Miners: nothing changes; mechanism 1 pays
+  nobody.
+
+### Added — mechanism 1: the ledger scorer (built, off)
+- `fugal_subnet/inference/artifact.py`, `pool.py`, `ledger_scorer.py`: a
+  second scorer for mechanism 1, which turns the gateway's signed per-epoch
+  ledger of dollars served into weights, in integers:
+  `w_i = 65535 * earnings_i // max(pool, total)`, at least 1 for every UID
+  that earned, the rest to the burn UID, exactly 65535 in all. **Off**: the
+  scorer is still everything-to-burn (the release decides when that changes;
+  see the entry above), no release pins a ledger signing key, and without one
+  the ledger scorer burns everything too. Nothing changes for a validator or a miner.
+- A ledger is believed only if its manifest's ed25519 signature verifies
+  under a pinned key, both file hashes and sizes match, every row and the
+  summary pass the published schema and the validator's own stricter checks
+  (integers that are not floats or bools, no duplicate or out-of-order row,
+  no unknown field, the right netuid, mechanism and epoch, totals that add
+  up), and the pool the summary states is the pool the validator computes
+  from the chain at the summary's pinned block (alpha valued at the larger
+  of the pool's spot price and the chain's moving price, so one trade in
+  that block cannot shrink the pool). Anything else is all-burn.
+  A ledger not published 30 blocks before the weights deadline is all-burn
+  too; before that nothing is submitted and the step asks again.
+- A hotkey is paid only for a UID it held at the ledger's pinned block and
+  still holds. The integer vector is submitted as integers
+  (`mech1.submit_u16`), not through the SDK's float conversion.
+- New, all operational and in no consensus digest:
+  `FUGAL_INFERENCE_SCORER` (`burn`, the emergency switch on every network;
+  `ledger` off finney only), `FUGAL_INFERENCE_LEDGER_URL` (the https store,
+  off finney only), `FUGAL_INFERENCE_LEDGER_KEYS` (rehearsal signing keys,
+  ignored on finney). **The v4 and v5 digests are unchanged by this entry.**
+- `docs/INVARIANTS.md`, "Mechanism 1: the ledger scorer" (L1-L8), each with
+  checks in `tests/test_inference_scorer*.py`; a mechanism-1 attack suite,
+  `python -m fugal_subnet.inference.attacks` (42 cases, 0 broken).
+- `tests/fixtures/inference_example_epoch/` and
+  `tests/test_inference_example_epoch.py`: one epoch's five files as the
+  gateway's finalizer wrote them (constructed, signed with a test key no
+  release pins), verified and scored on their real bytes. The chain they
+  name is made up, so the comparison with a chain is stubbed there.
+
+### Added — mechanism 1: the relay an inference miner runs (built, not released)
+- `fugal_subnet/inference/relay/`: a small server for a TDX confidential VM
+  that holds its miner's own model-provider API keys, takes requests only
+  from the gateway and forwards each to one host of a fixed list inside the
+  image (`upstreams.json`). `python -m fugal_subnet.inference.relay`.
+  **Not released**: no release relay image has been built or published,
+  there is no frozen compose, and the digest in
+  `deploy/relay/docker-compose.yaml` is a placeholder. A test build ran once
+  on real TDX on GCP on 2026-11-27 and the gateway's real verifier accepted it
+  (`deploy/relay/README.md` says what that test did and did not settle).
+  Nothing changes for a validator or a router miner.
+- `scripts/inference_provision.py` (verify the relay's attestation, push the
+  keys sealed, verify again, write the public worker record) and
+  `scripts/inference_miner.py` (`terms`, `register`, `offer`, `withdraw`,
+  `status`). `docs/INFERENCE_MINING.md` shows their command lines.
+- The relay's sealed push has a closed field list of its own
+  (`relay/keys.py`: the hotkey's address, a node secret, the provider keys).
+  The router miner's provisioning payload and its field list
+  (`fugal_subnet/tee/provision.py`, `tests/test_provision_schema.py`) are
+  unchanged.
+- A `relay` extra in `pyproject.toml`: `aiohttp==3.14.5` and
+  `cryptography==50.0.1`, the versions `uv.lock` already resolved (aiohttp
+  through the chain SDK). An extra, not a dependency of validators; no
+  locked version moved. The relay image installs from
+  `deploy/relay/requirements.txt`, written from the same lock.
+- `check_safety_invariants.check_mechanism_1_isolated` holds the relay to an
+  import list of its own (`MECH1_RELAY_MAY_IMPORT`): the relay and the
+  validator's side of the package import nothing of each other, and nothing
+  mechanism 0 imports may import any of `fugal_subnet.inference`.
+- **The root `Dockerfile` copies `fugal_subnet/` whole, so the next router
+  miner image will contain the files of `fugal_subnet/inference/` (the
+  validator's side and the relay) as well.** The miner imports none of them
+  and nothing in the TD runs them, but they are bytes of the measured image:
+  that image's digest, compose hash and approved entry are new ones, as for
+  any release that changes a file under `fugal_subnet/`. The root
+  `Dockerfile` is unchanged. **The v4 and v5 digests are unchanged by this
+  entry.**
+
+### Changed — mechanism 1: fixes from an independent review (built, off)
+- A "not yet" answer is asked again: while the step's answer is pending,
+  deferred, a failed submission or the rate limit, the validator's wait for
+  the next epoch steps mechanism 1 again every 60 seconds until it has
+  submitted for that epoch, so a ledger that never arrives burns once at the
+  cutoff instead of leaving last epoch's vector paying. A fourth call site,
+  held by `check_mechanism_1_isolated`.
+- The whole step has one time budget (90 s, a worker thread) and does not
+  start within 8 blocks of the epoch's weights deadline, so it ends before
+  the router's next epoch; a step left running past its budget submits
+  nothing. The UID table is read as the selective metagraph's hotkey field.
+- A ledger's pinned block must be exactly the first block of the epoch after
+  the ledger's (it was: that block or any later one up to publication).
+- Every pool read refuses its storage item's default (a node that no longer
+  keeps the block can answer defaults instead of an error) and asks the
+  archive, or waits; it no longer computes a pool from defaults and burns
+  while its peers pay.
+- The ledger fetch asks for `identity`, refuses any declared content encoding
+  and caps the bytes on the wire.
+- `FUGAL_INFERENCE_MECH1=0` leaves the last vector in force; the emergency
+  switch is `FUGAL_INFERENCE_SCORER=burn`, honoured on every network, finney
+  included. A warning at start says so when the
+  step is off and the last vector pays miners.
+- The relay no longer forwards `anthropic-beta` or `openai-beta`, and
+  `/v1/responses` is off its upstream list (a new relay image measurement).
+- **The v4 and v5 digests are unchanged by this entry.**
+
 ### Added — a signed protocol schedule (built, off) and a release tool
 - `fugal_subnet/protocol_schedule.py`: a switch whose code ships in a
   release can take its block from a document the release key signs. The

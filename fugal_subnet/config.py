@@ -1521,6 +1521,66 @@ FALLBACK_ENDPOINTS = [
 # outer loop so a transient websocket drop costs seconds, not the epoch.
 WEIGHTS_SET_RETRIES = int(os.getenv("FUGAL_WEIGHTS_SET_RETRIES", "3"))
 
+# --- Mechanism 1, inference (operational) ---
+# When the subnet runs two or more mechanisms, the validator also sets its
+# mechanism-1 weights each epoch (fugal_subnet/inference; everything to the
+# burn UID until inference scoring exists). It does nothing while the subnet
+# runs one mechanism. "0" switches the step off without a downgrade, should it
+# ever get in the router's way; a validator that leaves mechanism 1 unset
+# stops burning its share of that mechanism's miner emission, so off is for
+# emergencies. Operational: nothing mechanism 0 scores, reveals or digests
+# reads it (docs/INVARIANTS.md, "Mechanism 1").
+INFERENCE_MECH1_ENABLED = os.getenv("FUGAL_INFERENCE_MECH1", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+
+# --- Mechanism 1: the ledger scorer and when it is on ---
+# Which scorer decides an epoch's mechanism-1 weights is a pure function of
+# the epoch's boundary block and of values the release ships
+# (fugal_subnet/inference/activation.py; docs/INVARIANTS.md, "M5"): burn-only
+# before the activation block, the gateway's signed per-epoch ledger of
+# dollars served (inference/ledger_scorer.py) from it, burn-only again from
+# the deactivation block. On finney the blocks, the store URL and the keys are
+# the compiled values below, and a signed protocol schedule may set a block a
+# release leaves None (activation.SCHEDULE_ON, SCHEDULE_OFF). No variable can
+# turn the ledger scorer on there, move it, or point it at another key or URL.
+#
+# The one local setting finney honours is the safety valve: "burn" forces
+# burn-only on this validator whatever the release says (it can only reduce
+# payouts). Unset (the default) follows the release. "ledger" is for another
+# chain: with no FUGAL_INFERENCE_LEDGER_ON_BLOCK it turns the ledger scorer on
+# from block 0 (a rehearsal); on finney it is ignored. Any other value is
+# unset.
+INFERENCE_SCORER = os.getenv("FUGAL_INFERENCE_SCORER", "").strip().lower()
+# Finney's activation and deactivation blocks (epoch boundaries; None: not
+# scheduled by this release). Mechanism 1 only: no mechanism-0 digest covers
+# them. Set them only in a release, with the URL and a key whose window covers
+# the first ledger paid (check_safety_invariants.check_mechanism_1_activation).
+FINNEY_INFERENCE_LEDGER_ON_BLOCK: int | None = None
+FINNEY_INFERENCE_LEDGER_OFF_BLOCK: int | None = None
+# Finney's ledger store: an https base URL; the epoch's files are read from
+# <url>/inference/v1/<epoch id>/. The store is not trusted (a ledger is
+# believed for its signature, never for where it came from); it is compiled so
+# that every validator reads the same store and a slow or withholding mirror
+# cannot make one validator burn while the others pay. None: no store.
+FINNEY_INFERENCE_LEDGER_URL: str | None = None
+# Another chain's store, and its blocks (digits; refused by name otherwise).
+# Ignored on finney, and when the chain's genesis hash cannot be read.
+INFERENCE_LEDGER_URL = os.getenv("FUGAL_INFERENCE_LEDGER_URL", "").strip()
+INFERENCE_LEDGER_ON_BLOCK_ENV = os.getenv("FUGAL_INFERENCE_LEDGER_ON_BLOCK", "").strip()
+INFERENCE_LEDGER_OFF_BLOCK_ENV = os.getenv("FUGAL_INFERENCE_LEDGER_OFF_BLOCK", "").strip()
+# The ed25519 public keys a ledger's manifest may be signed with, each with
+# the ledger epochs it signs for: {"<key_id>": {"public_key": "<64 hex>",
+# "first_epoch": <int>, "last_epoch": <int or None>}}. A ledger signed by a
+# key outside its window is refused, so the gateway's key is rotated at an
+# epoch by shipping the next key with a later first_epoch and closing the old
+# one. A trust root, compiled into the release, on every chain. EMPTY: no
+# release has pinned a production key.
+INFERENCE_LEDGER_KEYS: dict[str, dict] = {}
+# Off finney only (a local chain's rehearsal signs its own ledger):
+# "key_id=<64 hex>[:<first epoch>[:<last epoch>]][,...]". On finney, and when
+# the chain's genesis hash cannot be read, it is ignored.
+INFERENCE_LEDGER_KEYS_ENV = os.getenv("FUGAL_INFERENCE_LEDGER_KEYS", "").strip()
+
 # --- Chain identity ---
 # Genesis block hash of Bittensor mainnet (finney). Not configurable: it is the
 # one fact about the chain a --network URL cannot disguise, and it is what
@@ -1745,6 +1805,41 @@ OPERATIONAL_ENV_VARS_V5 = (
     "FUGAL_POOL_CACHE_V5",
     "FUGAL_ARENA_CACHE_DIR",
     "FUGAL_EMBEDDINGS_V5_FILE",
+)
+
+# Mechanism 1's consensus inputs, in a list of their own: CONSENSUS_ENV_INPUTS
+# is hashed by the v4 section and CONSENSUS_ENV_INPUTS_V5 by the v5 section,
+# and mechanism 1 is in neither, so adding a name here moves no digest a
+# mechanism-0 epoch publishes. Classified like the lists above
+# (check_safety_invariants' env classification reads this one too).
+CONSENSUS_ENV_INPUTS_MECH1 = (
+    # The inference relay's approved entries (fugal_subnet/inference/approved.py):
+    # the published list, as FUGAL_TEE_MEASUREMENTS is the router miner's, and
+    # never mixed with it (docs/APPROVED_ENTRY_ROTATION.md, "Relay image list").
+    "FUGAL_INFERENCE_TEE_MEASUREMENTS",
+    # Off finney only: another chain's ledger-scorer activation and
+    # deactivation blocks (finney compiles FINNEY_INFERENCE_LEDGER_ON_BLOCK
+    # and _OFF_BLOCK, and ignores these; inference/activation.py).
+    "FUGAL_INFERENCE_LEDGER_ON_BLOCK",
+    "FUGAL_INFERENCE_LEDGER_OFF_BLOCK",
+)
+
+# Mechanism 1's operational variables, in a list of their own for the same
+# reason: OPERATIONAL_ENV_VARS is hashed by the v4 section and
+# OPERATIONAL_ENV_VARS_V5 by the v5 section, and mechanism 1 is in neither.
+# No digest a mechanism-0 epoch publishes covers this list, so adding a
+# mechanism-1 name never moves one (tests/test_inference_mech1.py holds that).
+# Classified like the lists above: check_safety_invariants' env classification
+# reads all six.
+OPERATIONAL_ENV_VARS_MECH1 = (
+    # Whether the validator sets mechanism-1 weights at all (above).
+    "FUGAL_INFERENCE_MECH1",
+    # The ledger scorer: the operator's burn-only valve (and, off finney, the
+    # rehearsal switch), and (off finney only) where the ledger is read from
+    # and a rehearsal's signing keys.
+    "FUGAL_INFERENCE_SCORER",
+    "FUGAL_INFERENCE_LEDGER_URL",
+    "FUGAL_INFERENCE_LEDGER_KEYS",
 )
 
 

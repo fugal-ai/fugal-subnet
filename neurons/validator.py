@@ -1378,14 +1378,40 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         _close_chain(subtensor)
         raise SystemExit(0 if ready and not v4_status.missing else 1)
 
+    _warn_if_mechanism_1_off_while_paying()
     epoch_failed = False
+    # Mechanism 1 after a FAILED router epoch: the epoch it was last stepped
+    # for on that path, so a router epoch that keeps failing costs its retries
+    # one mechanism-1 step, not one each (see the end of the loop).
+    inference_stepped_failed = None
+    # Mechanism 1 of the last epoch, while its answer was "not yet": what the
+    # wait below needs to ask again, and when (`_inference_step`).
+    inference_retry = None
     while True:
         try:
             epoch_failed = False
+            # This pass's (epoch index, boundary block), once both and the
+            # metagraph are read: what mechanism 1 needs if the pass fails.
+            inference_epoch = None
             current_block = subtensor.get_current_block()
             epoch_index = _epoch_to_run(current_block, blocks_per_epoch, last_epoch_index, once)
             if epoch_index is None:
-                time.sleep(30)
+                # --- MECHANISM 1 (inference), while waiting for the next epoch ---
+                # An answer of "not yet" (the ledger not published, a store or
+                # chain read that failed) submitted nothing, and the last
+                # vector stays in force until something is: ask again every
+                # few blocks until the epoch is set or its deadline's guard has
+                # passed (the ledger's cutoff turns "not yet" into one all-burn
+                # before that). The step has its own time budget and starts
+                # only when that budget ends before the next boundary, and the
+                # wait is shortened by what it took, so the router's next epoch
+                # starts no later than it would have.
+                waited = 0.0
+                if _inference_retry_due(inference_retry):
+                    waited, inference_retry = _inference_step(
+                        subtensor, wallet, netuid, inference_retry[1], inference_retry[2],
+                        live, inference_retry[0], blocks_per_epoch, schedule=schedule_tracker)
+                time.sleep(max(0.0, 30 - waited))
                 continue
             if epoch_index <= last_epoch_index:
                 logger.warning("Epoch %d already processed — running again (--once)", epoch_index)
@@ -1401,6 +1427,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             timer = EpochTimer()
             v5_commit = None
             metagraph = subtensor.metagraph(netuid)
+            inference_epoch = (epoch_index, boundary_block)
             logger.info("=== Epoch %s (boundary block %d, hash %s, protocol v%d) ===",
                         epoch_id, boundary_block, block_hash[:16], protocol_version)
             _schedule_epoch(schedule_tracker, epoch_index,
@@ -1902,6 +1929,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                            "gap_until": v2_gap_until, "anchor_at": v2_anchor_at,
                                "rules": v2_rules},
                            v2_window=v2_window, published=pub_holder)
+                # Mechanism 1 (inference): after the epoch is committed.
+                _took, inference_retry = _inference_step(
+                    subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                    blocks_per_epoch, schedule=schedule_tracker)
                 if once:
                     break
                 time.sleep(60)
@@ -2425,6 +2456,14 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             if head_publisher is not None:
                 head_publisher.publish(epoch_index)
 
+            # --- MECHANISM 1 (inference) ---
+            # After everything of the router's: its weights, reveal, state and
+            # published heads for this epoch are done. Nothing unless the
+            # subnet runs two or more mechanisms; never raises.
+            _took, inference_retry = _inference_step(
+                subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                blocks_per_epoch, schedule=schedule_tracker)
+
         except KeyboardInterrupt:
             logger.info("Validator stopped by user")
             break
@@ -2432,11 +2471,27 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             epoch_failed = True
             logger.exception("Error in epoch")
 
+        # --- MECHANISM 1 (inference), when the router's epoch failed ---
+        # Mechanism 1's weights depend on nothing the router computes, so a
+        # router epoch that fails does not cost them: the step runs here, in
+        # the wait before the retry, which is shortened by what the step
+        # took. Once per epoch on this path, so a router epoch that fails on
+        # every retry is not slowed by a mechanism-1 submission each time; a
+        # retry that succeeds reaches the step above, which finds the weights
+        # on chain or tries again. Not before the boundary block and the
+        # metagraph were read: the step has no epoch to act on.
+        waited = 0.0
+        if _inference_due_after_failure(epoch_failed, inference_epoch, inference_stepped_failed):
+            inference_stepped_failed = inference_epoch[0]
+            waited, inference_retry = _inference_step(
+                subtensor, wallet, netuid, inference_epoch[1], metagraph, live,
+                inference_epoch[0], blocks_per_epoch, schedule=schedule_tracker)
+
         if once:
             break
 
         logger.info("Waiting for next epoch boundary (every %d blocks)...", blocks_per_epoch)
-        time.sleep(60)
+        time.sleep(max(0.0, 60 - waited))
 
     # Close the dendrite's HTTP session. Without this the process keeps a
     # non-daemon worker alive and `--once` never returns — an orchestrator or
@@ -5195,6 +5250,124 @@ def _burn_epoch_weights(subtensor, wallet, netuid, my_uid, boundary_block, metag
     except Exception as e:  # noqa: BLE001 - an epoch with no proofs must still end cleanly
         logger.error("No valid proofs: could not set the burn vector: %s", e)
     return prev_uids, prev_weights
+
+
+def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_failed) -> bool:
+    """Whether mechanism 1 is stepped after this pass of the loop, outside
+    the router's epoch: only when the router's epoch failed, only once its
+    boundary block and metagraph were read (`inference_epoch` is then
+    (epoch index, boundary block)), and once per epoch index on this path."""
+    return bool(epoch_failed and inference_epoch is not None
+                and inference_epoch[0] != stepped_failed)
+
+
+def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                    blocks_per_epoch, schedule=None) -> tuple[float, tuple | None]:
+    """Mechanism 1 (inference), once the router's epoch has ended; returns the
+    seconds it took and, when the answer was "not yet", what the loop's wait
+    needs to ask again: (epoch index, boundary block, metagraph, the
+    monotonic time from which to ask), else None.
+
+    Nothing while the subnet runs one mechanism. With two or more it submits
+    this validator's mechanism-1 weights for the epoch (fugal_subnet/inference:
+    everything to the burn UID until inference scoring exists), to the burn
+    UID the router resolves for this epoch and by the router's own deadline,
+    and skips an epoch whose mechanism-1 weights are already on chain. It
+    reads and writes nothing of mechanism 0's. Called after save_state on the
+    two paths where the router's epoch completes, so its weights, reveal and
+    state are final before this starts, in the wait before the retry when it
+    failed, and from the wait for the next epoch while an answer was "not
+    yet". The step returns inside its own time budget and does not start
+    where that budget could reach the next epoch; this never raises (I6;
+    docs/INVARIANTS.md, "Mechanism 1"). Which scorer runs is the epoch's
+    block's (`activation.select`): before the activation block the step burns
+    once and is done; from it on, a "not yet" is asked again.
+
+    `schedule` is this validator's protocol schedule tracker (None while the
+    schedule is off): mechanism 1 reads its view, which the router's loop has
+    already advanced, and never advances or writes it (M5).
+    """
+    started = None
+    try:
+        started = time.monotonic()
+        from fugal_subnet import inference
+
+        outcome = inference.epoch_step(
+            subtensor, wallet, netuid, epoch_index=epoch_index, boundary_block=boundary_block,
+            deadline_block=_weights_deadline(epoch_index, blocks_per_epoch),
+            resolve_burn_uid=lambda: resolve_burn_uid(subtensor, netuid, boundary_block,
+                                                      metagraph, live),
+            schedule_view=schedule.view if schedule is not None else None,
+        )
+        ended = time.monotonic()
+        # Five blocks between asks: the ledger is published a few blocks
+        # after the boundary, and the cutoff window is thirty blocks wide.
+        retry = ((epoch_index, boundary_block, metagraph, ended + 60.0)
+                 if getattr(outcome, "retry", False) is True else None)
+        return max(0.0, ended - started), retry
+    except Exception:  # noqa: BLE001 - mechanism 1 must never cost the router's epoch
+        try:
+            logger.warning("Mechanism 1 step failed", exc_info=True)
+            return max(0.0, time.monotonic() - started), None
+        except Exception:  # noqa: BLE001 - not even its own report may
+            return 0.0, None
+
+
+def _inference_retry_due(retry) -> bool:
+    """Whether the loop's wait asks mechanism 1 again now: an epoch whose
+    last answer was "not yet" (`_inference_step`), once its time has come."""
+    try:
+        return retry is not None and time.monotonic() >= retry[3]
+    except Exception:  # noqa: BLE001 - mechanism 1 must never cost the router's wait
+        return False
+
+
+def _mechanism_1_switch_warning(enabled: bool, log_dir: str) -> str | None:
+    """The start-up warning for a validator whose mechanism-1 step is
+    switched off while the last mechanism-1 vector it submitted pays miners,
+    or None. Read from its own log of the step (`inference.jsonl` beside the
+    epoch log): no chain read, and no import of fugal_subnet.inference."""
+    if enabled:
+        return None
+    last = None
+    try:
+        with open(os.path.join(log_dir, "inference.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(record, dict) and record.get("status") == "set":
+                    last = record
+    except OSError:
+        return None
+    if last is None:
+        return None
+    uids = list(last.get("uids") or [])
+    burn = last.get("burn_uid")
+    # A line written before the burn UID was recorded comes from the
+    # burn-everything scorer, the only one that ran then: one UID.
+    if (burn is None and len(uids) <= 1) or (burn is not None and set(uids) <= {burn}):
+        return None
+    return (f"FUGAL_INFERENCE_MECH1=0, but the last mechanism-1 vector this validator submitted "
+            f"(block {last.get('block')}, UIDs {uids}) pays miners. Switched off, the step "
+            "submits nothing, and that vector stays in force on chain and keeps paying. To stop "
+            "paying, switch the step back on with FUGAL_INFERENCE_SCORER=burn, the emergency "
+            "switch (honoured on every network, finney included): it then submits the burn "
+            "vector each epoch.")
+
+
+def _warn_if_mechanism_1_off_while_paying() -> None:
+    """At start: `_mechanism_1_switch_warning`, logged. Never raises."""
+    try:
+        from fugal_subnet.config import INFERENCE_MECH1_ENABLED
+        from fugal_subnet.epoch_logger import EPOCH_LOG_DIR
+
+        text = _mechanism_1_switch_warning(INFERENCE_MECH1_ENABLED, EPOCH_LOG_DIR)
+        if text:
+            logger.warning(text)
+    except Exception:  # noqa: BLE001, S110 - a start-up warning, nothing depends on it
+        pass
 
 
 def _capped(uids, weights, prev_uids, prev_weights):

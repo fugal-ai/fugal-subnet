@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fugal-gateway/offer.schema.json",
+  "title": "A miner offers one product at a discount off the catalog list price",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "hotkey",
+    "provider",
+    "model",
+    "discount_bp",
+    "timestamp",
+    "signature"
+  ],
+  "properties": {
+    "schema": {
+      "const": "fugal.inference.offer/1"
+    },
+    "hotkey": {
+      "type": "string",
+      "pattern": "^[1-9A-HJ-NP-Za-km-z]{47,48}$"
+    },
+    "provider": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "discount_bp": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9990
+    },
+    "timestamp": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "signature": {
+      "type": "string"
+    }
+  }
+}

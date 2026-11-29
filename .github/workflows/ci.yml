@@ -187,6 +187,14 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: uv run python -m fugal_subnet.attacks.run_miner_attacks
 
+      # Mechanism 1's ledger scorer (built, off): hostile ledgers, a hostile
+      # store, a field that moves. Offline, on a constructed chain and a test
+      # signing key; it lives inside the package because nothing outside it
+      # may import mechanism 1.
+      - name: Run mechanism-1 ledger attack suite
+        if: needs.changes.outputs.code == 'true'
+        run: uv run python -m fugal_subnet.inference.attacks
+
       # I8/I3. Every case here verified against production code before the
       # attestation was bound to what it claims to prove. The attacker is
       # modelled as owning real Intel TDX hardware, so DCAP genuinely passes
@@ -387,8 +395,24 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The image installs torch with its CUDA wheels, and a hosted runner
+      # with the stock toolchains on it can run out of disk partway through
+      # the build. None of those toolchains is used here: the build runs
+      # entirely inside Docker. Removing them changes nothing about the image.
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache /usr/local/share/boost \
+            /usr/share/swift /usr/local/share/powershell /usr/local/julia*
+          docker image prune --all --force
+          df -h /
+
       - name: Build locked image
-        run: docker build --tag fugal-subnet:ci .
+        run: |
+          docker build --tag fugal-subnet:ci .
+          docker image ls fugal-subnet:ci
+          df -h /
 
       - name: Smoke-test installed commands
         run: |

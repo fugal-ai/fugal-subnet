@@ -6,7 +6,7 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [0.9.0] - 2026-11-29
 
-### Upgrade before block 9,621,040 (about 16:36 UTC on 2026-11-30), the earliest block at which the second mechanism is added: mechanism 1 (inference) ships switched off
+### Upgrade before block 9,621,490 (about 18:05 UTC on 2026-11-30), the earliest block at which the second mechanism is added: mechanism 1 (inference) ships switched off
 - **What this release is.** The code for the subnet's second incentive
   mechanism, inference ("mechanism 1"), **switched off on mainnet**: no
   activation block, no ledger store and no ledger key

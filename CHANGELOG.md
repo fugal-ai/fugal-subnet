@@ -4,9 +4,9 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [Unreleased]
 
-## [0.9.0] - ____
+## [0.9.0] - 2026-11-29
 
-### Upgrade by ____ UTC, 24 hours before the second mechanism is added at block ____: mechanism 1 (inference) ships switched off
+### Upgrade before block 9,622,038 (about 19:55 UTC on 2026-11-30), the earliest block at which the second mechanism is added: mechanism 1 (inference) ships switched off
 - **What this release is.** The code for the subnet's second incentive
   mechanism, inference ("mechanism 1"), **switched off on mainnet**: no
   activation block, no ledger store and no ledger key
@@ -29,8 +29,7 @@ All notable changes to this project will be documented here. Releases follow [Se
   neurons/validator.py --check` (same flags and environment as your
   service; exit 0 = ready), restart. Nothing to configure: no
   `FUGAL_INFERENCE_*` variable is needed, and on finney none can turn
-  mechanism 1's payment on. With auto-update installed, the signed
-  `validator-v0.9.0` tag does this for you. A validator not on v0.9.0 when
+  mechanism 1's payment on. A validator not on v0.9.0 when
   the count changes sets no mechanism-1 weights until it upgrades; its
   mechanism 0 is not affected. Emergency switch, should it ever be needed:
   `FUGAL_INFERENCE_SCORER=burn` (not `FUGAL_INFERENCE_MECH1=0`, which leaves

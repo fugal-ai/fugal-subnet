@@ -54,22 +54,36 @@ def released(on=E * BPE, off=None, **over):
     return cfg(**base)
 
 
-# ── the shipped state is OFF ────────────────────────────────────────────────
+# ── the shipped state: release 0.10.0 schedules payment ─────────────────────
 
-def test_the_shipped_state_is_off():
-    """Merging this changes nothing: no release block, store or key, and an
-    unset scorer variable follows the release, so every epoch burns."""
-    assert config.FINNEY_INFERENCE_LEDGER_ON_BLOCK is None
+def test_the_shipped_state_schedules_payment_at_one_boundary():
+    """Release 0.10.0 compiles one activation block for finney, with an https
+    store and a key whose window covers the first ledger it pays. Before the
+    block every epoch burns (before_activation), from it the ledger scorer
+    runs; with no genesis (read as finney) the same; on another chain the
+    compiled block is not read."""
+    on = config.FINNEY_INFERENCE_LEDGER_ON_BLOCK
+    assert type(on) is int and on > 0 and on % BPE == 0
     assert config.FINNEY_INFERENCE_LEDGER_OFF_BLOCK is None
-    assert config.FINNEY_INFERENCE_LEDGER_URL is None
-    assert config.INFERENCE_LEDGER_KEYS == {}
+    assert str(config.FINNEY_INFERENCE_LEDGER_URL).startswith("https://")
+    keys = activation.compiled_keys(config.INFERENCE_LEDGER_KEYS)
+    assert len(keys) == 1 and keys[0].accepts(on // BPE - 1) and keys[0].last_epoch is None
     for genesis in (FINNEY, None):
         data = activation.shipped(genesis)
-        assert (data.on_block, data.off_block, data.keys) == (None, None, ())
-        for epoch in (0, 1, E, 10**6):
-            got = activation.select(epoch_index=epoch, boundary_block=epoch * BPE,
-                                    blocks_per_epoch=BPE, data=data)
-            assert (got.scorer, got.reason) == (activation.BURN, activation.NOT_SCHEDULED)
+        assert (data.on_block, data.off_block) == (on, None) and not data.refused
+        before = activation.select(epoch_index=on // BPE - 1, boundary_block=on - BPE,
+                                   blocks_per_epoch=BPE, data=data)
+        assert (before.scorer, before.reason) == (activation.BURN, activation.BEFORE_ACTIVATION)
+        at = activation.select(epoch_index=on // BPE, boundary_block=on, blocks_per_epoch=BPE,
+                               data=data)
+        assert (at.scorer, at.reason) == (activation.LEDGER, activation.ACTIVE)
+        assert at.base_url == config.FINNEY_INFERENCE_LEDGER_URL
+        assert at.accepts(keys[0].key_id, on // BPE - 1)
+    other = activation.shipped(OTHER)
+    assert other.on_block is None
+    got = activation.select(epoch_index=on // BPE, boundary_block=on, blocks_per_epoch=BPE,
+                            data=other)
+    assert got.scorer == activation.BURN
 
 
 # ── a pure function of the block and the shipped data ──────────────────────
@@ -559,6 +573,7 @@ def test_the_ledger_scorer_called_directly_reads_the_release_store(world, monkey
     chain: on finney a local URL is not one."""
     files = suite.publish(world, suite.honest_rows(world))
     chain = suite._finney(world)
+    monkeypatch.setattr(config, "FINNEY_INFERENCE_LEDGER_URL", None)   # a release with no store
     monkeypatch.setattr(config, "INFERENCE_LEDGER_URL", "https://mine.invalid")
     got = ledger_scorer.decide(chain, world.epoch(), current_block=world.current_block,
                                deadline_block=world.deadline, keys=world.keys(),
@@ -635,8 +650,8 @@ def test_the_release_check_passes_the_shipped_state_and_a_complete_release():
     ({"FINNEY_INFERENCE_LEDGER_ON_BLOCK": E * CB, "FINNEY_INFERENCE_LEDGER_OFF_BLOCK": E * CB,
       "FINNEY_INFERENCE_LEDGER_URL": "https://l.invalid",
       "INFERENCE_LEDGER_KEYS": {"k1": key(1)}}, "not after the activation block"),
-    ({"FINNEY_INFERENCE_LEDGER_ON_BLOCK": E * CB, "INFERENCE_LEDGER_KEYS": {"k1": key(1)}},
-     "not an https URL"),
+    ({"FINNEY_INFERENCE_LEDGER_ON_BLOCK": E * CB, "FINNEY_INFERENCE_LEDGER_URL": None,
+      "INFERENCE_LEDGER_KEYS": {"k1": key(1)}}, "not an https URL"),
     ({"FINNEY_INFERENCE_LEDGER_ON_BLOCK": E * CB, "FINNEY_INFERENCE_LEDGER_URL": "https://l.x",
       "INFERENCE_LEDGER_KEYS": {"k1": key(1, E)}}, "no INFERENCE_LEDGER_KEYS window covers"),
     ({"INFERENCE_LEDGER_KEYS": {"k1": "ab" * 32}}, "INFERENCE_LEDGER_KEYS"),

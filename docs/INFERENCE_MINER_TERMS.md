@@ -1,15 +1,14 @@
 # Inference miner terms (acceptable use)
 
-> **Draft, version 1.** This text is adapted from the miner terms of the gm
-> subnet, which are published under the Apache-2.0 licence at
-> <https://github.com/taostat/gm-miner>. It is not legal advice and it has not
-> yet been reviewed by counsel. Do not rely on it as a final agreement. The
-> mechanism these terms cover is not live.
+> **Version 3, in effect from block 9,628,200 (release 0.10.0).** Version 3
+> adds the content-handling obligations in section 3 (no provider-side
+> logging, storage or review of buyers' request or response content; a
+> provider's no-retention setting where one exists). This text is adapted
+> from the miner terms of the gm subnet, which are published under the
+> Apache-2.0 licence at <https://github.com/taostat/gm-miner>.
 
-These terms are between you (the "miner") and the operator of the Fugal
-gateway (the "operator"), whose legal name will be stated here before these
-terms are in force. The operator runs the gateway that sends buyer requests to
-miners' relays.
+These terms are between you (the "miner") and Fugal Labs Inc. (the "operator"),
+which runs the gateway that sends buyer requests to miners' relays.
 
 You accept these terms before your provider API keys are first pushed into a
 relay: the provisioning script (`scripts/inference_provision.py --registry
@@ -49,21 +48,34 @@ provider.
 - Do not present capacity you do not control as your own.
 - Keep your provider accounts in good standing for as long as you offer their
   models.
-- Use only the permitted upstream classes for version 1:
-  - model makers called directly, and
-  - the fixed list of attested hosts built into the relay image.
-
-  Resellers and aggregators are not permitted as your upstream. A relay can
-  only call the hosts built into its image, so a key for any other host will
-  not work.
+- Use only the upstreams built into the relay image. Each one is listed
+  there with its class: model maker, cloud platform, open-weight host,
+  attested host, aggregator, reseller or marketplace. A relay can only call
+  the hosts built into its image, so a key for any other host will not work.
+- Offer each model under the provider that actually serves it, so that your
+  supply carries that provider's true class. Buyers see the class: supply
+  from an aggregator, reseller or marketplace is labelled as such and is
+  served only to buyers who chose it. Supply offered under a class it does
+  not have is mislabelled supply, and is a ground for suspension (section 6).
 - For version 1, provider beta features and server-side tool features are
   not passed through: the relay drops the providers' beta headers
   (`anthropic-beta`, `openai-beta`) and does not forward the Responses API
-  (`/v1/responses`). The relay does not read or filter the request body, so
-  a tool a provider runs on an allowed path without a beta header is not
-  stopped by the relay.
+  (`/v1/responses`). The relay reads the request body only to check the
+  model and the few fields its list forces or refuses, so a tool a provider
+  runs on an allowed path without a beta header is not stopped by the
+  relay.
 - Keep to the discounts you have declared. Do not declare an offer for a model
   you cannot serve.
+- Do not enable, use or keep any provider-side logging, storage, capture or
+  review of request or response content for the accounts and keys you
+  supply through a relay: for example a cloud platform's model-invocation
+  or request-response logging, a provider's stored completions, evaluation
+  or distillation stores, or prompt caching or batch outputs you can read
+  back. Where a provider offers a no-retention or zero-data-retention
+  setting for the account or project, turn it on. The relay protects your
+  key and the usage it reports; it cannot see these account settings, so
+  keeping them off is your obligation. A breach is a ground for removal of
+  the hotkey (section 6).
 
 ## 4. No warranty from the operator on your provider relationship
 
@@ -97,8 +109,11 @@ amount of alpha, or of any profit. You carry the price and scaling risk.
 ## 6. Suspension
 
 The operator may suspend a worker that fails its checks. These include
-attestation, the model-identity check on responses, and reachability. A
-suspended worker is not sent requests and earns nothing while suspended. The
+attestation, the model-identity check on responses, and reachability. The
+operator may also suspend a worker that offers mislabelled supply (section 3),
+and remove a hotkey whose provider account logs, stores or exposes buyers'
+content (section 3).
+A suspended worker is not sent requests and earns nothing while suspended. The
 operator may also remove a hotkey that breaks section 3.
 
 ## 7. Changes

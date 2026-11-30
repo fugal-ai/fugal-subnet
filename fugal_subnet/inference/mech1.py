@@ -18,8 +18,8 @@ its wait for the next epoch every few blocks (neurons/validator.py,
    chain is configured, commit-reveal when the subnet has it enabled. Which
    scorer is a pure function of the epoch's block and the release's data
    (`activation.select`): everything to the burn UID before the activation
-   block (and always, today: no release sets one), the signed ledger from
-   it. The ledger scorer may answer "not yet" (`PENDING`, `DEFERRED`):
+   block (v0.10.0 schedules payment at block 9,628,200), the signed ledger
+   from it. The ledger scorer may answer "not yet" (`PENDING`, `DEFERRED`):
    nothing is submitted, and the next call asks again;
 4. confirms the submission against the chain and reports what happened.
 

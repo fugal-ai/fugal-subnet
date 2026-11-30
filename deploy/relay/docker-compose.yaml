@@ -22,7 +22,7 @@
 # under deploy/dstack/ is a router miner's identity, and a relay is not one.
 services:
   relay:
-    image: ghcr.io/fugal-ai/fugal-inference-relay@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    image: ghcr.io/fugal-ai/fugal-inference-relay@sha256:a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159
     restart: unless-stopped
     ports:
       - "8443:8443"   # relay port (TLS): the gateway calls it; attestation and health are open

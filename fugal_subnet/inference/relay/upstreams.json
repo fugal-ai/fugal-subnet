@@ -7,7 +7,12 @@
       "host": "api.anthropic.com",
       "paths": ["/v1/messages"],
       "auth": "x-api-key",
-      "wire": "anthropic"
+      "wire": "anthropic",
+      "reasoning": {
+        "thinking.type": ["enabled", "adaptive", "disabled"],
+        "thinking.budget_tokens": {"min": 1024, "max": 128000},
+        "output_config.effort": ["low", "medium", "high", "xhigh", "max"]
+      }
     },
     {
       "provider": "openai",
@@ -15,7 +20,12 @@
       "host": "api.openai.com",
       "paths": ["/v1/chat/completions"],
       "auth": "bearer",
-      "wire": "openai"
+      "wire": "openai",
+      "force_body": {"store": false},
+      "refuse_model_prefixes": ["ft:"],
+      "reasoning": {
+        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+      }
     },
     {
       "provider": "google",
@@ -23,31 +33,36 @@
       "host": "generativelanguage.googleapis.com",
       "paths": ["/v1beta/models"],
       "auth": "x-goog-api-key",
-      "wire": "gemini"
+      "wire": "gemini",
+      "reasoning": {
+        "generationConfig.thinkingConfig.thinkingLevel": ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"],
+        "generationConfig.thinkingConfig.thinkingBudget": {"min": -1, "max": 32768},
+        "generationConfig.thinkingConfig.includeThoughts": [true, false]
+      }
     },
     {
-      "provider": "redpill",
-      "class": "attested_host",
-      "host": "api.redpill.ai",
-      "paths": ["/v1/chat/completions"],
+      "provider": "openrouter",
+      "class": "marketplace",
+      "host": "openrouter.ai",
+      "paths": ["/api/v1/chat/completions"],
       "auth": "bearer",
-      "wire": "openai"
-    },
-    {
-      "provider": "nearai",
-      "class": "attested_host",
-      "host": "cloud-api.near.ai",
-      "paths": ["/v1/chat/completions"],
-      "auth": "bearer",
-      "wire": "openai"
-    },
-    {
-      "provider": "tinfoil",
-      "class": "attested_host",
-      "host": "inference.tinfoil.sh",
-      "paths": ["/v1/chat/completions"],
-      "auth": "bearer",
-      "wire": "openai"
+      "wire": "openai",
+      "force_body": {"provider.data_collection": "deny"},
+      "force_body_siblings": {"provider": ["order", "allow_fallbacks", "require_parameters",
+                                           "zdr", "enforce_distillable_text",
+                                           "quantizations", "sort",
+                                           "preferred_min_throughput",
+                                           "preferred_max_latency", "max_price"]},
+      "upstream_headers": {"x-openrouter-metadata": "enabled"},
+      "refuse_own_key_replies": ["openrouter_metadata.is_byok", "usage.is_byok"],
+      "refuse_body_fields": ["preset", "models", "route"],
+      "refuse_model_substrings": ["@preset/"],
+      "reasoning": {
+        "reasoning.effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "reasoning.max_tokens": {"min": 1, "max": 128000},
+        "reasoning.exclude": [true, false],
+        "reasoning.enabled": [true, false]
+      }
     }
   ]
 }

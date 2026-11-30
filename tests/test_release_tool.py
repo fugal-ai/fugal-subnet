@@ -425,3 +425,15 @@ def test_the_tool_never_signs_or_pushes():
     calls = [line.strip() for line in src.splitlines() if "subprocess.run(" in line]
     assert len(calls) == 3, calls
     assert all("push" not in c and '"tag"' not in c for c in calls)
+
+
+def test_validator_tag_refuses_a_config_that_still_says_placeholder(capsys, tmp_path, keys):
+    origin = Origin(tmp_path / "origin", keys[0], version="0.9.0")
+    cfg = origin.path / "fugal_subnet" / "config.py"
+    cfg.parent.mkdir()
+    cfg.write_text("A = 1\nB = 2  # PLACEHOLDER: set at tag time\n")
+    code, out = run(capsys, "--root", str(origin.path), "validator-tag", "0.9.0")
+    assert code != 0 and "PLACEHOLDER (line 2)" in out and "tag -s" not in out
+    cfg.write_text("A = 1\nB = 2\n")
+    code, out = run(capsys, "--root", str(origin.path), "validator-tag", "0.9.0")
+    assert code == 0 and "tag -s validator-v0.9.0" in out

@@ -264,8 +264,35 @@ def test_no_relay_compose_is_in_the_miners_directory():
     for path in sorted(miner_dir.iterdir()):
         text = path.read_text(encoding="utf-8", errors="replace")
         assert "fugal-inference-relay" not in text and "inference.relay" not in text, path.name
-    assert not list(DEPLOY.glob("*.json")), (
+    # deploy/relay/ holds only the relay's frozen composes, each a dstack
+    # app-compose for the relay; the newest embeds this checkout's
+    # docker-compose.yaml byte for byte, so a miner who follows the README
+    # reproduces the compose hash the approved entry names.
+    frozen = sorted(DEPLOY.glob("*.json"))
+    assert [p.name for p in frozen] == ["app-compose.frozen-2026-11-29-finney.json"], (
         "a frozen relay compose arrives with a release, by the release procedure")
+    for path in frozen:
+        app = json.loads(path.read_bytes())
+        assert app["name"] == "fugal-relay" and app["key_provider"] == "tpm"
+        assert not (app["gateway_enabled"] or app["public_logs"] or app["public_sysinfo"]
+                    or app["public_tcbinfo"]), path.name
+        assert "fugal-inference-relay@sha256:" in app["docker_compose_file"]
+    assert json.loads(frozen[-1].read_bytes())["docker_compose_file"] == COMPOSE
+
+
+def test_the_first_release_is_the_measured_one():
+    """The digest, compose hash and providers of inference-image-v2026.11.29,
+    as measured on a live TD on 2026-11-29 (deploy/relay/README.md)."""
+    import hashlib
+
+    frozen = DEPLOY / "app-compose.frozen-2026-11-29-finney.json"
+    assert hashlib.sha256(frozen.read_bytes()).hexdigest() == (
+        "f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d")
+    assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
+            "a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159") in COMPOSE
+    upstreams = ROOT / "fugal_subnet" / "inference" / "relay" / "upstreams.json"
+    assert hashlib.sha256(upstreams.read_bytes()).hexdigest() == (
+        "349473a3afd6bea6db7e9a76e44154753ac293530c73c1fde019efe39a2b7835")
 
 
 def test_the_readme_documents_only_flags_the_scripts_have():
@@ -326,3 +353,32 @@ def test_the_entrypoint_starts_answers_health_and_stops_on_sigterm():
         if proc.poll() is None:
             proc.kill()
         proc.stderr.close()
+
+
+def test_the_image_ships_exactly_the_providers_that_passed_a_real_test():
+    """The release image lists only the providers that passed a real request
+    through a real attested relay (owner's decision, 2026-11-29): OpenRouter,
+    OpenAI, Anthropic and Google. Each shipped row is its reference row
+    unchanged, so every rule the request-path tests hold for that row holds for
+    the image. Adding a provider is copying its reference row back after its
+    own real test: a new image and a new approved entry."""
+    from fugal_subnet.inference.relay import upstreams
+    from tests.inference_upstreams_reference import (
+        REFERENCE_FILE,
+        RELEASE_PROVIDERS,
+        load_reference,
+    )
+
+    shipped_doc = json.loads(upstreams.UPSTREAMS_FILE.read_text(encoding="utf-8"))
+    assert [row["provider"] for row in shipped_doc["upstreams"]] == list(RELEASE_PROVIDERS)
+    assert tuple(upstreams.load()) == RELEASE_PROVIDERS == (
+        "anthropic", "openai", "google", "openrouter")
+    reference_doc = json.loads(REFERENCE_FILE.read_text(encoding="utf-8"))
+    assert shipped_doc["schema"] == reference_doc["schema"]
+    reference_rows = {row["provider"]: row for row in reference_doc["upstreams"]}
+    for row in shipped_doc["upstreams"]:
+        assert row == reference_rows[row["provider"]], row["provider"]
+    # nothing templated, no cloud token host, no logging check: the Vertex
+    # rows are not in this image
+    assert all(u.template is None and not u.token_host for u in upstreams.load().values())
+    assert set(upstreams.load()) < set(load_reference())

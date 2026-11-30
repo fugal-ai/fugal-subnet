@@ -6,17 +6,17 @@ all of them. The router is mechanism 0 and everything outside this package is
 about it. Mechanism 1 pays miners for serving inference, and this package is
 the validator's whole part in it.
 
-Today that part is one rule: while the inference score does not exist, every
-epoch's mechanism-1 weight goes to the burn UID (`scoring.burn_everything`),
-so the mechanism's miner emission burns instead of being paid by a rule
-nobody chose. A real scoring function replaces that one callable; the
+Before the release's activation block that part is one rule: every epoch's
+mechanism-1 weight goes to the burn UID (`scoring.burn_everything`), so the
+mechanism's miner emission burns instead of being paid by a rule nobody
+chose. From the block the ledger scorer below replaces that one callable; the
 submission, the idempotency and the isolation from mechanism 0 (`mech1`) stay.
 
-The second scorer is built and off: the gateway's signed per-epoch ledger of
-dollars served, verified (`artifact`), held to the chain's own pool (`pool`)
-and turned into an integer vector (`ledger_scorer`). Whether an epoch runs it
-is decided by block from the release's data (`activation`); no release sets
-an activation block. `attacks` is its attack suite.
+The second scorer is the gateway's signed per-epoch ledger of dollars
+served, verified (`artifact`), held to the chain's own pool (`pool`) and
+turned into an integer vector (`ledger_scorer`). Whether an epoch runs it is
+decided by block from the release's data (`activation`); v0.10.0 schedules
+payment at block 9,628,200. `attacks` is its attack suite.
 
 Nothing here is read by mechanism 0: no score, no weight, no reveal, no
 consensus constant. It runs when the router's epoch has ended and cannot fail

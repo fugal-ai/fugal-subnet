@@ -33,11 +33,21 @@ VECTOR = {
 # The schema files are copies of the gateway's. Changing one is a change
 # to the contract: it is made there first, copied here, and re-pinned.
 SCHEMA_SHA256 = {
-    "attestation_info": "f8879c15c9167e94ec759296d2ec4ceb4ade53d0e7e569459dc505e2364b8228",
+    # re-pinned for a provider's optional `target` and `logging` (v0.10.0);
+    # the gateway's copy must be changed to the same bytes
+    "attestation_info": "2e70a42b07a459d71187ecdb307b0cdc8f542a4482c7d1110de9e00818b1237b",
     "offer": "5b81c6ca3a2d3de2d4cde1b0ff17a73a4253333ca6abddc3ff3a4a0cedc6ff52",
     "offer_withdrawal": "734908119a64cf8a4d5b6b2303c39a9f3d390e25d9be3bc50f34e498d8b1393c",
-    "upstreams": "2931c278b6e38591b5fa1a22e00da3d114d10bea8c2aa8a08b3a2133bf5edf03",
-    "worker_registration": "69cbf868a25d314e10c58a8adf5c83b8982664e65be7ae651ebc913aed24c825",
+    # re-pinned for the seven supply classes and `force_body`,
+    # then for `host_template` (Vertex regions only), `token_host`,
+    # `token_scope`, `refuse_model_prefixes`, `force_body_siblings`,
+    # `logging_check`, `reasoning`, the own-key and model-id rules,
+    # `upstream_headers` and one
+    # auth style (v0.10.0);
+    # the gateway's copy must be changed to the same bytes
+    "upstreams": "42e9fff05fd93ebf44872d3f7e45b822e4c10b36c0986cac83086bf8439d8dee",
+    # re-pinned for a provider's optional `target` (v0.10.0)
+    "worker_registration": "f9e623ae4e4416eedb1e0274d87858d8c9dbb5a60e56ba04b4c87f10b49ab190",
 }
 
 ALICE = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"

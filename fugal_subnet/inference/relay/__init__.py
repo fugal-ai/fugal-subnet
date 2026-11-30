@@ -9,10 +9,14 @@ which image it runs, which hotkey it serves and which TLS key it speaks with.
     contract.py   the few lines both sides of the relay protocol must agree
                   on (header names, report_data, slot ids, canonical JSON),
                   held equal to the gateway's by a shared test vector
-    upstreams.py  the measured upstream list and what a path, a query and a
-                  model name must look like to be forwarded
+    upstreams.py  the measured upstream list (each entry's supply class and
+                  any body fields forced on it) and what a path, a query and
+                  a model name must look like to be forwarded
     keys.py       the sealed push that brings the miner's keys in, with its
-                  own closed list of fields
+                  own closed list of fields (and, for a cloud entry whose host
+                  is per customer, the values its template is bound to)
+    google_auth.py  access tokens for Vertex AI, made in the relay from the
+                  miner's service-account key
     identity.py   the keys the relay makes at boot and its attestation
     receipt.py    the signed receipt of a buffered reply
     server.py     the two listeners and the request path

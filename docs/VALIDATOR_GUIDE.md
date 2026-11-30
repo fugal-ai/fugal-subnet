@@ -171,6 +171,26 @@ committed in the release (`fugal_subnet/validator_setup.py`), the embeddings
 file is fetched and verified, and on finney the archive and fallback endpoints
 default to OpenTensor's when unset.
 
+**v0.10.0 (mechanism 1 pays) timing:** update and restart (the commands
+above) **before the activation block the release notice gives**
+(`FINNEY_INFERENCE_LEDGER_ON_BLOCK` in `fugal_subnet/config.py`). Nothing to
+set. From that block each epoch pays the gateway's signed ledger of the
+previous epoch, read from `https://fugalai.com/ledger` and checked against the
+ledger key the release pins ("Mechanism 1's scorer" below). Mechanism 0 is
+unchanged.
+
+- *How to tell it worked, before the block:* `--check` prints the same READY
+  line as v0.9.0, a follower logs `fugal v0.10.0`, and the mechanism-1 line
+  ends `burn-only (before_activation)` instead of `burn-only (not_scheduled)`.
+- *From the block:* the mechanism-1 line names the ledger's epoch and the
+  UIDs it paid, or `burn-only (...)` with the rule that refused the ledger.
+  A ledger that is late is asked for again about every minute.
+- *Something looks wrong:* set `FUGAL_INFERENCE_SCORER=burn` and restart
+  (burn-only from the next step), and tell the owner. Not
+  `FUGAL_INFERENCE_MECH1=0`.
+- *Rollback:* check out v0.9.0 again and restart. That validator then burns
+  mechanism 1 again; mechanism 0 is the same in both releases.
+
 **v0.9.0 (mechanism 1, switched off) timing:** update and restart (the
 commands above) **at least 24 hours before the block the subnet owner adds
 the second mechanism at**, as announced. Nothing to set. Mechanism 1 pays
@@ -532,7 +552,8 @@ point, not a floor.
   (`FUGAL_PCCS_URL`), Hugging Face for the benchmark datasets the pool is
   built from (not needed when a manifest-matching `pool.json.gz` is
   provided; the token manifest ships in the repo), GitHub and PyPI for the
-  build, and the reveal bucket.
+  build, the reveal bucket, and from v0.10.0 the inference ledger store
+  (`https://fugalai.com/ledger/...`, HTTPS).
 - **Reveal uploads.** `google-cloud-storage` is not in the lock, so
   `reveal_publisher` uses the `gcloud` CLI. Install it on the host and
   activate the bucket's writer service account **as the service user**

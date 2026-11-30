@@ -22,7 +22,7 @@ from fugal_subnet.inference.relay import rehearsal, server
 from fugal_subnet.inference.relay import upstreams as upstream_list
 from tests import test_inference_relay_support as support
 
-LISTED = sorted(u.host for u in upstream_list.load().values())
+LISTED = sorted(u.host for u in upstream_list.load().values() if u.host)
 
 
 def _ca_pem(authority: support.Authority) -> str:

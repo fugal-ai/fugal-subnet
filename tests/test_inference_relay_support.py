@@ -40,6 +40,21 @@ PROVIDER_KEYS = {
 }
 
 
+def stand_in_hosts() -> list[str]:
+    """Every name the stand-in upstream answers for: each fixed host, and
+    every host a Vertex template can make with its token host."""
+    from fugal_subnet.inference.relay import upstreams
+
+    names = set()
+    for u in upstreams.load().values():
+        if u.template is None:
+            names.add(u.host)
+        else:
+            names.update(u.template.all_hosts())
+            names.add(u.token_host)
+    return sorted(names)
+
+
 def load_script(name: str):
     spec = importlib.util.spec_from_file_location(f"{name}_under_test",
                                                   ROOT / "scripts" / f"{name}.py")
@@ -181,6 +196,9 @@ class FakeUpstream:
         return web.json_response({
             "id": "msg_1", "model": model, "content": [{"type": "text", "text": "hello"}],
             "usage": {"input_tokens": 11, "output_tokens": 7},
+            # what OpenRouter returns when asked (x-openrouter-metadata): served
+            # with its own capacity, not the account's own provider key
+            "openrouter_metadata": {"is_byok": False},
         }, headers={"request-id": "req_upstream_1", "set-cookie": "session=UPSTREAMCOOKIE",
                     "x-internal-thing": "UPSTREAMINTERNAL"})
 
@@ -190,13 +208,12 @@ class FakeUpstream:
 
 class World:
     def __init__(self, **relay_args) -> None:
-        from fugal_subnet.inference.relay import upstreams
         from fugal_subnet.inference.relay.server import Relay
 
         self.loop = Loop()
         self.authority = Authority()
         self.upstream = FakeUpstream()
-        self.hosts = sorted(u.host for u in upstreams.load().values())
+        self.hosts = stand_in_hosts()
         self.loop.run(self.upstream.start(self.authority.server_context(*self.hosts)))
         self.resolver = MapResolver(self.upstream.port)
         relay_args.setdefault("upstream_ssl", self.authority.client_context())

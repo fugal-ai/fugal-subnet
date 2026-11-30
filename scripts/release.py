@@ -687,6 +687,14 @@ def do_validator_tag(args) -> int:
         raise ReleaseError(f"pyproject.toml says version {m.group(1) if m else None!r}, not "
                            f"{args.version}: the auto-updater refuses a tag whose commit says "
                            "another version")
+    config_py = root / "fugal_subnet" / "config.py"
+    if config_py.exists():
+        marked = [n for n, line in enumerate(config_py.read_text(encoding="utf-8").splitlines(), 1)
+                  if "PLACEHOLDER" in line]
+        if marked:
+            raise ReleaseError(f"fugal_subnet/config.py still says PLACEHOLDER (line "
+                               f"{', '.join(map(str, marked[:5]))}): fill in the release's real "
+                               "values before tagging it")
     tag = f"validator-v{args.version}"
     commit = _git(root, "rev-parse", args.commit) if _is_repo(root) else args.commit
     say(f"{tag} on {commit} (auto-updating validators install it in their idle window)")

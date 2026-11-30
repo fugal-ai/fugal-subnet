@@ -6867,7 +6867,8 @@ validator's side (`fugal_subnet/inference`,
 `neurons/validator._inference_step`): once the subnet's mechanism count is
 raised, every validator sets its mechanism-1 weights each epoch. Until the
 activation block of a release (M5) the whole vector goes to the burn UID
-(`inference.scoring.burn_everything`); no release sets that block yet. From it
+(`inference.scoring.burn_everything`); v0.10.0 schedules payment at block
+9,628,200. From it
 the vector comes from the gateway's signed ledger ("Mechanism 1: the ledger
 scorer", L1-L8), and then validators must agree on it: that agreement is what
 L1-L8 and M5 hold. Whatever the scorer does, the second mechanism must not be
@@ -7071,8 +7072,9 @@ scorer at the same epoch, and needs no mechanism-1 variable to do it.
    (`FINNEY_INFERENCE_LEDGER_URL`) and the ledger keys
    (`INFERENCE_LEDGER_KEYS`). The selection reads no chain, no network and
    nothing a node accumulates, so a validator that starts after the
-   activation block answers exactly as one that ran through it. **Shipped
-   OFF**: no release sets a block, a store or a key.
+   activation block answers exactly as one that ran through it. **v0.10.0
+   schedules payment at block 9,628,200**, with finney's store and one
+   ledger key; releases before it set no block, store or key.
 2. **The signed schedule may set a block the release leaves None.** Once a
    release switches the protocol schedule on (I1 above), a schedule may name
    `inference_ledger_on` and `inference_ledger_off`. The fold that adopts it
@@ -7139,7 +7141,7 @@ Checks: `tests/test_inference_activation.py`
 boundaries, an activation with a store and a covering key, no shipped
 schedule that contradicts it) and `tests/test_consensus_v4_frozen.py`.
 
-### Mechanism 1: the ledger scorer (built, off until a release's activation block; M5)
+### Mechanism 1: the ledger scorer (from the release's activation block, 9,628,200 in v0.10.0; M5)
 
 The second scorer for mechanism 1 (`fugal_subnet/inference/artifact.py`,
 `pool.py`, `ledger_scorer.py`; selected in `mech1._step`). An owner-run
@@ -7154,10 +7156,11 @@ burn        = 65535 - sum(w_i)                      -> the burn UID
 
 A miner is paid a dollar of emission for a dollar served while the pool
 covers what was served, pro rata when it does not; what nobody earned burns.
-It is **off**: no release sets an activation block (M5), so every epoch
-runs `burn_everything`; no release pins a ledger signing key
-(`config.INFERENCE_LEDGER_KEYS` is empty) or a store, and without them the
-ledger scorer burns everything too. M1 to M4 above hold
+v0.10.0 schedules payment at block 9,628,200 (M5): before it every epoch
+runs `burn_everything`; from it the ledger scorer runs, with the store and
+the one ledger signing key the release pins (`config.INFERENCE_LEDGER_KEYS`);
+without a store or a key covering the epoch it burns everything too. M1 to M4
+above hold
 unchanged; L1 to L8 are what the ledger scorer adds. What is trusted: the
 holder of the pinned key, for the dollar figures (a validator cannot see a
 buyer's request). What is not: the store the files are read from, the

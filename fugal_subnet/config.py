@@ -1555,14 +1555,27 @@ INFERENCE_SCORER = os.getenv("FUGAL_INFERENCE_SCORER", "").strip().lower()
 # scheduled by this release). Mechanism 1 only: no mechanism-0 digest covers
 # them. Set them only in a release, with the URL and a key whose window covers
 # the first ledger paid (check_safety_invariants.check_mechanism_1_activation).
-FINNEY_INFERENCE_LEDGER_ON_BLOCK: int | None = None
+#
+# Release 0.10.0 schedules payment at 9,628,200 (epoch 26745, about
+# 2026-12-01 16:27 UTC as read at 2026-11-29 22:52 UTC), the owner's choice:
+# as early on 2026-12-01 as a 20-epoch notice allows. It is a multiple of
+# 1800, an epoch boundary both at finney's 360 blocks and at the 300 blocks
+# of the default FUGAL_EPOCH_INTERVAL that scripts/check_safety_invariants.py
+# and the tests run with. The validator tag must be pushed before block
+# 9,621,360 (epoch 26726) for 20 epochs' notice (`scripts/release.py
+# check-block 9628200`). If the subnet still runs one mechanism at the block,
+# the mechanism-1 step stops at the count, as before: nobody is paid until it
+# runs two. The ledger key's first_epoch below is the epoch before (26744).
+FINNEY_INFERENCE_LEDGER_ON_BLOCK: int | None = 9628200
 FINNEY_INFERENCE_LEDGER_OFF_BLOCK: int | None = None
 # Finney's ledger store: an https base URL; the epoch's files are read from
 # <url>/inference/v1/<epoch id>/. The store is not trusted (a ledger is
 # believed for its signature, never for where it came from); it is compiled so
 # that every validator reads the same store and a slow or withholding mirror
 # cannot make one validator burn while the others pay. None: no store.
-FINNEY_INFERENCE_LEDGER_URL: str | None = None
+# Release 0.10.0: a directory on the gateway's host served by the site's
+# reverse proxy (validators read https://fugalai.com/ledger/inference/v1/<epoch id>/).
+FINNEY_INFERENCE_LEDGER_URL: str | None = "https://fugalai.com/ledger"
 # Another chain's store, and its blocks (digits; refused by name otherwise).
 # Ignored on finney, and when the chain's genesis hash cannot be read.
 INFERENCE_LEDGER_URL = os.getenv("FUGAL_INFERENCE_LEDGER_URL", "").strip()
@@ -1573,9 +1586,19 @@ INFERENCE_LEDGER_OFF_BLOCK_ENV = os.getenv("FUGAL_INFERENCE_LEDGER_OFF_BLOCK", "
 # "first_epoch": <int>, "last_epoch": <int or None>}}. A ledger signed by a
 # key outside its window is refused, so the gateway's key is rotated at an
 # epoch by shipping the next key with a later first_epoch and closing the old
-# one. A trust root, compiled into the release, on every chain. EMPTY: no
-# release has pinned a production key.
-INFERENCE_LEDGER_KEYS: dict[str, dict] = {}
+# one. A trust root, compiled into the release, on every chain.
+#
+# Release 0.10.0 pins the gateway's production key: the id and public key
+# printed on the gateway's host on 2026-11-29 by the gateway's ledger-key
+# command (run by the owner).
+# first_epoch is the epoch before the activation epoch:
+# FINNEY_INFERENCE_LEDGER_ON_BLOCK // 360 - 1.
+INFERENCE_LEDGER_KEYS: dict[str, dict] = {
+    "a45aa4d1e8aeb43d": {
+        "public_key": "35820dc6c639db27b0e0825fc99ce7e0d20940f040cbfd2d73ef0a7cfa847cb5",
+        "first_epoch": 26744,
+    },
+}
 # Off finney only (a local chain's rehearsal signs its own ledger):
 # "key_id=<64 hex>[:<first epoch>[:<last epoch>]][,...]". On finney, and when
 # the chain's genesis hash cannot be read, it is ignored.

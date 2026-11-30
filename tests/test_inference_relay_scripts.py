@@ -83,8 +83,10 @@ def test_provision_verifies_pushes_verifies_again_and_writes_a_public_record(
     assert record["providers"] == [
         {"provider": p, "slots": [w.slot(p, i) for i in range(len(PROVIDER_KEYS[p]))]}
         for p in sorted(PROVIDER_KEYS)]
+    # each provider is shown with its supply class: all three here are makers
     for provider in PROVIDER_KEYS:
-        assert f"{provider:<16} {len(PROVIDER_KEYS[provider])} key(s)" in printed.out
+        assert f"{provider:<16} {'maker':<13} {len(PROVIDER_KEYS[provider])} key(s)" \
+            in printed.out
 
     # and the relay now serves the gateway with exactly those keys
     assert w.call()[0] == 200
@@ -420,7 +422,10 @@ def test_register_sends_a_signed_worker_registration(world, registry, alice, tmp
     assert doc["endpoint"] == world.relay_url
     assert doc["td_pubkey"] == world.relay.identity.td_pubkey.hex()
     assert doc["tls_spki_sha256"] == world.relay.identity.tls_spki_sha256.hex()
+    # the signed registration carries the record's rows; the relay's live
+    # logging state is in its attestation document, not here
     assert doc["providers"] == world.record["providers"]
+    assert not any("logging" in r for r in doc["providers"])
     assert doc["accepted_terms_version"] == "2026-11-26"
     assert _signature_is_the_hotkeys(doc)
     assert len(bytes.fromhex(doc["signature"])) == 64
@@ -648,12 +653,40 @@ def test_a_key_with_another_issuers_prefix_is_refused_before_anything_is_sent(tm
     with pytest.raises(prov.Refusal) as e:
         mixed = keyfile("a", "sk-proj-fine\n" + router_key + "\n")
         prov.check_key_issuers(prov.keys_from([f"openai={mixed}"]))
-    assert "line 2" in str(e.value) and "OpenRouter" in str(e.value)
+    assert "line 2" in str(e.value) and "openrouter" in str(e.value)
     assert router_key not in str(e.value) and "0" * 16 not in str(e.value)
     with pytest.raises(prov.Refusal):
         prov.check_key_issuers(prov.keys_from([f"openai={keyfile('b', 'sk-ant-api03-x')}"]))
     prov.check_key_issuers(prov.keys_from([f"anthropic={keyfile('c', 'sk-ant-api03-x')}"]))
     prov.check_key_issuers(prov.keys_from([f"openai={keyfile('d', 'sk-proj-x')}"]))
+
+
+def test_every_documented_key_prefix_is_refused_under_every_other_provider(tmp_path):
+    """The prefixes the issuers document as their own (read 2026-11-28; see
+    docs/INFERENCE_UPSTREAMS.md). Each names a provider id the reference list holds,
+    none is a prefix of another, and a key of that shape is refused under
+    any other provider and accepted under its own. A bare "sk-" names no one."""
+    from tests.inference_upstreams_reference import load_reference
+
+    # The reference list: some issuers named here (engy, chutes,
+    # examplereseller) are not in the release image, and the guard holds anyway.
+    listed = load_reference()
+    pinned = {("sk-or-", "openrouter"), ("sk-ant-", "anthropic"), ("sk-engy-", "engy"),
+              ("cpk_", "chutes"), ("ci_live_", "examplereseller")}
+    assert {(prefix, issuer) for prefix, issuer, _n in prov.KEY_ISSUER_PREFIXES} == pinned
+    prefixes = [prefix for prefix, _i, _n in prov.KEY_ISSUER_PREFIXES]
+    for a in prefixes:
+        assert not [b for b in prefixes if b != a and b.startswith(a)], a
+    for prefix, issuer, _name in prov.KEY_ISSUER_PREFIXES:
+        assert issuer in listed
+        key = prefix + "0" * 40
+        assert prov.foreign_key_owner(issuer, key) is None
+        for provider in listed:
+            if provider != issuer:
+                assert prov.foreign_key_owner(provider, key) == issuer, (prefix, provider)
+    for unclaimed in ("sk-" + "0" * 40, "sk-proj-" + "0" * 40, "xai-" + "0" * 40,
+                      "AIza" + "0" * 35, "0" * 40):
+        assert all(prov.foreign_key_owner(p, unclaimed) is None for p in listed)
 
 
 def test_the_detailed_summary_says_when_the_provider_refused_the_key():

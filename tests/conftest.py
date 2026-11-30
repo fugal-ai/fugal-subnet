@@ -38,6 +38,16 @@ def _subnet_not_paused():
     config.SUBNET_PAUSED = released
 
 
+@pytest.fixture(autouse=True, scope="module")
+def _subnet_not_paused_after_reload():
+    # A test that reloads fugal_subnet.config (tests/test_v2_activation.py)
+    # sets the released True again for every later module in its worker.
+    # Module scope: an autouse fixture runs before the module's other
+    # module-scoped fixtures, some of which start main().
+    from fugal_subnet import config
+    config.SUBNET_PAUSED = False
+
+
 @pytest.fixture(autouse=True)
 def _fugal_loggers_enabled():
     # Undo the ways a previous test can have silenced the package's loggers

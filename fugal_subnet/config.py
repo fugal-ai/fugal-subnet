@@ -1815,6 +1815,8 @@ OPERATIONAL_ENV_VARS = (
 CONSENSUS_ENV_INPUTS_V5 = (
     # Off finney only, as v4's: finney compiles FINNEY_V5_ACTIVATION_BLOCK.
     "FUGAL_V5_ACTIVATION_BLOCK",
+    # Off finney only: the v5.1 block (finney compiles FINNEY_V5_1_BLOCK).
+    "FUGAL_V5_1_BLOCK",
     # Off finney only: where the schedule fold starts (finney compiles
     # FINNEY_SCHEDULE_FROM_BLOCK; docs/decisions/SIGNED_SCHEDULE.md).
     "FUGAL_SCHEDULE_FROM_BLOCK",
@@ -1885,6 +1887,25 @@ FINNEY_V5_ACTIVATION_BLOCK: int | None = 9585720
 # so every earlier v5 epoch replays as published. Another chain applies the
 # fix from its v5 block (v5_commit_fix_block).
 FINNEY_V5_COMMIT_FIX_BLOCK: int | None = 9587520
+# v0.11.0, protocol v5.1 (docs/decisions/OWNER_DECISIONS.md, 2026-11-29): from
+# this block (an epoch boundary) the v5.1 rules apply (fugal_subnet/v5_rules.py):
+# the seat follows the router file, a holder's update takes the seat when first
+# verified, cost is the menu price of attested tokens, and the rest listed
+# there. Before it every v5 epoch replays as published. None until a release
+# compiles it; another chain reads FUGAL_V5_1_BLOCK (as the v5 block).
+FINNEY_V5_1_BLOCK: int | None = None
+_v5_1 = os.getenv("FUGAL_V5_1_BLOCK", "").strip()
+V5_1_BLOCK_ENV: int | None = None
+V5_1_BLOCK_MALFORMED: str | None = None
+if _v5_1:
+    _v5_1_digits = _v5_1[1:] if _v5_1.startswith("-") else _v5_1
+    if _v5_1_digits.isascii() and _v5_1_digits.isdigit():
+        V5_1_BLOCK_ENV = int(_v5_1)
+    else:
+        V5_1_BLOCK_MALFORMED = _v5_1
+# --- v5.1 seat constants (seat_v5) ---
+# --- v5.1 exam, vote and cost constants (exam_v5, v5_epoch) ---
+# --- v5.1 pool constants (benchmarks.arena_sets) ---
 _v5_activation = os.getenv("FUGAL_V5_ACTIVATION_BLOCK", "").strip()
 V5_ACTIVATION_BLOCK_ENV: int | None = None
 V5_ACTIVATION_BLOCK_MALFORMED: str | None = None
@@ -1972,6 +1993,14 @@ COVERAGE_PARTITION_V5 = "1/5"
 EMBEDDINGS_V5_SHA256: str = "3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04"
 EMBEDDINGS_V5_URL: str | None = (
     "https://storage.googleapis.com/fugal-reveals/embeddings/v5/embeddings-3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04.npz")
+
+
+def v5_1_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5.1 applies from (FINNEY_V5_1_BLOCK on finney;
+    FUGAL_V5_1_BLOCK on any other chain), or None: v5.1 is off."""
+    if V5_1_BLOCK_MALFORMED is not None:
+        raise ValueError(f"FUGAL_V5_1_BLOCK={V5_1_BLOCK_MALFORMED!r} is not a block number")
+    return _chain_block(genesis_hash, FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, "FUGAL_V5_1_BLOCK")
 
 
 def v5_commit_fix_block(genesis_hash: str | None) -> int | None:

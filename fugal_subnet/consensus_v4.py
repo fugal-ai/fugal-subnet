@@ -581,6 +581,7 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
     "fugal_subnet.config": (
         "FINNEY_V5_ACTIVATION_BLOCK", "V5_ACTIVATION_BLOCK_ENV", "V5_ACTIVATION_BLOCK_MALFORMED",
         "FINNEY_V5_COMMIT_FIX_BLOCK",
+        "FINNEY_V5_1_BLOCK", "V5_1_BLOCK_ENV", "V5_1_BLOCK_MALFORMED",
         "ARENA_A_REF_V5", "EXAM_QUESTIONS_V5", "EXAM_BASELINE_QUESTIONS_V5", "EXAM_VOTES_V5",
         "EXAM_CALLS_PER_HOTKEY_V5", "COVERAGE_CALLS_V5", "WINDOW_EPOCHS_V5", "N_MIN_V5", "N0_V5",
         "TAKE_MARGIN_V5", "UPGRADE_MARGIN_V5", "MINER_PAID_FRACTION_V5", "CONTENDERS_MAX_V5",
@@ -592,6 +593,7 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         # (registered above) so the v4 digest stays the v0.7.0 value.
         "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"),
     "fugal_subnet.benchmarks.loader": ("DEFAULT_POOL_FILE_V5",),
+    "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
     "fugal_subnet.arena_score": (
         "Y_SCALE", "UNITS_PER_POINT", "A_REF", "NANO", "ARENA_BETA", "ARENA_COST_MAX_PER_1K",
         "ARENA_COST_MIN_PER_1K", "NANO_PER_QUERY_PER_USD_PER_1K", "COST_MAX_ND", "COST_MIN_ND",
@@ -809,7 +811,11 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and its activation's five (FINNEY_INFERENCE_LEDGER_ON_BLOCK, _OFF_BLOCK,
     # FINNEY_INFERENCE_LEDGER_URL, INFERENCE_LEDGER_ON_BLOCK_ENV, _OFF_BLOCK_ENV:
     # mechanism 1 only, in no digest)
-    "fugal_subnet.config": ("3bf5c3fd11859949", "2b9b61905b4c5c4f"),
+    # and (v0.11.0) FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, V5_1_BLOCK_MALFORMED
+    # (protocol v5.1's block: v5 only, registered by consensus_v5)
+    "fugal_subnet.config": ("d7c3c4aa495a444c", "2b9b61905b4c5c4f"),
+    # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
+    "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),

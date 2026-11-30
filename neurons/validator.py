@@ -923,6 +923,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         # v0.8.1: the block v5 reads raw commitment blocks from.
         fix_fn = getattr(_cfg, "v5_commit_fix_block", None)
         v5_fix_block = fix_fn(genesis) if callable(fix_fn) and v5_block is not None else None
+        # v0.11.0: the block protocol v5.1 applies from (v5_rules).
+        v51_fn = getattr(_cfg, "v5_1_block", None)
+        v51_block = v51_fn(genesis) if callable(v51_fn) and v5_block is not None else None
     except ValueError as e:
         raise click.ClickException(str(e)) from e
     _check_v3_blocks_aligned(v3_block, odds_block, EPOCH_INTERVAL, menu_b_blk, v4_block)
@@ -937,6 +940,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 if v5_fix_block < v5_block:
                     raise ValueError(f"the v5 commit-block fix block {v5_fix_block} is before "
                                      f"the v5 block {v5_block}")
+            if v51_block is not None:
+                validate_activation_block(v51_block, blocks_per_epoch(EPOCH_INTERVAL))
+                if v5_fix_block is not None and v51_block < v5_fix_block:
+                    raise ValueError(f"the v5.1 block {v51_block} is before the v5 commit-block "
+                                     f"fix block {v5_fix_block}")
         except ValueError as e:
             raise click.ClickException(f"v5 activation block: {e}") from e
     if v5_block is not None:
@@ -944,6 +952,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     v5_block)
         if v5_fix_block is not None:
             logger.info("Protocol v5 raw commit blocks (v0.8.1): from block %d", v5_fix_block)
+        if v51_block is not None:
+            logger.info("Protocol v5.1 (v0.11.0): from the first epoch whose boundary is at or "
+                        "after block %d", v51_block)
     if v4_block is not None:
         logger.info("Protocol v4: from the first epoch whose boundary is at or after block %d "
                     "(not a finney release: a test or local-chain override)", v4_block)
@@ -2073,6 +2084,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     verified_heads=verified_heads, head_hashes=head_hashes,
                     coldkey_of=coldkey_of, v5_inputs=v5_inputs,
                     commit_blocks=v5_blocks, raw_commit_blocks=raw_blocks,
+                    v51_block=v51_block,
                     burn_uid=burn_uid,
                     published=v4_view,
                     pooled=_v4_pool(v4_menu.state, verified_proofs=verified_proofs,
@@ -4226,7 +4238,7 @@ def _v5_commit_blocks(boundary_block: int, fix_block: int | None, *, seniority: 
 
 def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_proofs: dict,
               verified_heads: dict, head_hashes: dict, coldkey_of: dict, commit_blocks: dict,
-              raw_commit_blocks: bool = True,
+              raw_commit_blocks: bool = True, v51_block: int | None = None,
               v5_inputs: _V5Inputs | None, burn_uid: int, pooled, published):
     """Protocol v5's scoring of one epoch (v5_epoch): the votes of the
     verified proofs, the seat and weights, and the spec of epoch + SPEC_LAG.

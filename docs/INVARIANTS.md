@@ -7512,7 +7512,8 @@ the fixture is not what is edited.
 
 `config.SUBNET_PAUSED` is a pinned constant, not an env variable. While it is
 True a validator on the release never runs an epoch: `neurons/validator._run_paused`
-sets 100% of mechanism 0 and of mechanism 1 to the burn UID once an epoch,
+sets 100% of mechanism 0 to the burn UID once an epoch (mechanism 1 pays
+nobody while the chain runs one mechanism; keep the count at 1 while paused),
 and nothing is collected, scored, revealed or digested. Every validator on
 the release sets the same vector, so they agree. Miner incentive reaches zero once
 validators holding more than half the stake (kappa) are paused. The burn

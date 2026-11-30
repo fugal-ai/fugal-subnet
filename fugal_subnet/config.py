@@ -1932,8 +1932,8 @@ UPGRADE_MARGIN_V5 = "-1/4"
 # 41%; the other half burns.
 MINER_PAID_FRACTION_V5 = "1/2"
 # The subnet pause (owner decision 2026-11-30). While True, a validator on
-# this release scores nothing: every epoch it sets 100% of mechanism 0 and
-# mechanism 1 to the burn uid (neurons/validator._run_paused). Not an env
+# this release scores nothing: every epoch it sets 100% of mechanism 0 to
+# the burn uid (neurons/validator._run_paused). Not an env
 # variable: a release sets it, and the release that resumes the subnet clears it.
 SUBNET_PAUSED = True
 # Contenders scored per epoch (the newest standing head per coldkey).

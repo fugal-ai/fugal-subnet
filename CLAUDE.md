@@ -36,6 +36,13 @@ rules.
 9. **Consensus invariants live in `docs/INVARIANTS.md`.** Read it before
    changing anything that affects scoring, determinism, or the miner
    interface. Consensus-affecting changes update it and add a check.
+10. **Owner decisions are locked: `docs/decisions/OWNER_DECISIONS.md`.** Read
+   it before changing behaviour. Never change, weaken or drop a locked
+   decision, and never remove a decided feature because a redesign left it
+   out. If a change would touch one, stop and ask the owner. Changing one
+   takes the register row, its `locked-constants` line, the
+   `OWNER_DECISIONS_SHA256` pin and the owner's OK in the same PR (CI's
+   `check_owner_decisions` enforces the pin and the constants).
 
 ## Quick Reference
 

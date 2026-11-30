@@ -48,6 +48,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         # v0.11.0: protocol v5.1 from this block (v5_rules)
         "FINNEY_V5_1_BLOCK",
+        # v5.1: the plausibility test's noise floor (v5_epoch.implausible)
+        "IMPLAUSIBLE_VAR_FACTOR_V5_1",
         # the protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): where the
         # fold starts, its lead and the switches it may set
         "FINNEY_SCHEDULE_FROM_BLOCK", "SCHEDULE_LEAD_EPOCHS", "SCHEDULE_SWITCHES",
@@ -66,12 +68,14 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "HISTORY_MAX", "TAKE_UNITS", "UPGRADE_UNITS", "PAID_FRACTION",
     ),
     # The v5 menu step's one category (validator._v5_menu_category_of).
-    "neurons.validator": ("V5_MENU_CATEGORY",),
+    # v5.1: the subsets whose gold it corrects (validator._v5_old_gold).
+    "neurons.validator": ("V5_MENU_CATEGORY", "V51_REGRADED_SUBSETS"),
     # v0.11.0: the v5.1 switch (its block is FINNEY_V5_1_BLOCK, above).
     "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
     "fugal_subnet.v5_epoch": (
         "WINDOW_EPOCHS", "SPEC_LAG", "STANDING_EPOCHS", "Y_SCALE", "BASELINE_MIN_PAIRS",
-        "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "NANO", "EPOCH_INTERVAL",
+        "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "IMPLAUSIBLE_VAR_FACTOR_V5_1", "NANO",
+        "PICO", "EPOCH_INTERVAL",
         "FRESH_RESERVE_EPOCHS", "BLOCKS_PER_EPOCH", "SENIORITY_BASE",
         "SPEC_KEY", "COSTS_KEY", "RECORD_KEY", "SEAT_KEY", "BASELINE_KEY", "HEADS_KEY",
     ),

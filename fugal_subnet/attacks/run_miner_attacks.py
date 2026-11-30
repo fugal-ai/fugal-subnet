@@ -1672,6 +1672,89 @@ PUBLISHED_ATTACKS = [
 ]
 
 
+# --- protocol v5.1: the exam's votes and the axon (exam_v5, v5_epoch, miner) ---------------
+
+
+def atk_v51_staked_non_validator_reads_a_head():
+    """A hotkey with plenty of stake but no validator permit asks a live
+    miner for its proof (and so its head). v5.1 axons answer validators only."""
+    from neurons.miner import caller_allowed
+
+    class MG:
+        hotkeys = ["5stakedonly", "5validator"]
+        validator_permit = [False, True]
+        S = [1_000_000.0, 1_000.0]
+
+    refused, why = caller_allowed(MG(), "5stakedonly", live=True, min_stake=50)
+    admitted, _ = caller_allowed(MG(), "5validator", live=True, min_stake=50)
+    return (not refused) and admitted, why
+
+
+def atk_v51_referee_bills_zero():
+    """A referee's provider account bills $0 for its calls (BYOK). From v5.1
+    a vote's cost is the menu price of its attested tokens, so the bill moves
+    nothing."""
+    from types import SimpleNamespace
+
+    from fugal_subnet import v5_epoch
+
+    r = SimpleNamespace(routed_model="m/a", prompt_tokens=1200, completion_tokens=300,
+                        provider_cost=0, cost_usd=0.0)
+    prices = {"m/a": (2_000_000, 8_000_000)}          # $2 / $8 per million tokens
+    v5 = v5_epoch._cost_nd(r)
+    v51 = v5_epoch._cost_nd(r, prices)
+    want = (1200 * 2_000_000 + 300 * 8_000_000) * v5_epoch.NANO // v5_epoch.PICO
+    return v5 == 0 and v51 == want > 0, f"billed $0 counts {v5} nd in v5, {v51} nd in v5.1"
+
+
+def _v51_spec(n_coldkeys: int, picks: dict):
+    from fugal_subnet import exam_v5
+
+    ring = [(f"hk{i}", f"ck{i}") for i in range(n_coldkeys)]
+    owners = {h: ck for h, ck in (("x", "ck0"), ("y", "ck1"))}
+    return exam_v5.build_spec(30_000, b"v51-attack" * 4, picks, ["m/a", "m/b"],
+                              ["q0"], ring, "", owners=owners, v51=True)
+
+
+def atk_v51_two_coldkeys_fail_a_rivals_cell():
+    """Two colluding referees return failed calls on a rival's cell while the
+    third referee's vote is missing. v5 counted the cell a wrong answer (two
+    failures from two coldkeys); v5.1 needs every assigned referee to fail."""
+    from fugal_subnet import exam_v5
+
+    spec = _v51_spec(5, {"x": ["m/a"], "y": ["m/b"]})
+    cell = ("q0", "m/b")
+    hks = spec.assignment[cell]
+    ck = dict(spec.ring)
+    votes = [exam_v5.Vote(spec.epoch, "q0", "m/b", h, ck[h], 0, 0, True) for h in hks[:2]]
+    v5 = exam_v5._cell_label(votes, frozenset())
+    v51 = exam_v5._cell_label(votes, frozenset(), frozenset(ck[h] for h in hks))
+    return v5 == (0, 0) and v51 is None, f"v5 label {v5}, v5.1 label {v51}"
+
+
+def atk_v51_referee_grades_its_own_pick():
+    """A coldkey whose head picked an entry on a question would be drawn to
+    referee that cell. With enough other coldkeys, v5.1 never draws it."""
+    spec = _v51_spec(6, {"x": ["m/a"], "y": ["m/b"]})
+    ck = dict(spec.ring)
+    own = {("q0", "m/a"): "ck0", ("q0", "m/b"): "ck1"}
+    bad = [(c, own[c]) for c, hks in spec.assignment.items() if own[c] in {ck[h] for h in hks}]
+    full = all(len(h) == 3 for h in spec.assignment.values())
+    return not bad and full, f"own-pick referees {bad}; every cell has 3 referees: {full}"
+
+
+V51_ATTACKS = [
+    ("v5.1: a staked non-validator reads a head", atk_v51_staked_non_validator_reads_a_head,
+     "a rival's router before it is published", "I6"),
+    ("v5.1: a referee's account bills $0", atk_v51_referee_bills_zero,
+     "make its own picks look free", "I4"),
+    ("v5.1: two coldkeys fail a rival's cell", atk_v51_two_coldkeys_fail_a_rivals_cell,
+     "turn a rival's answer into a wrong one", "I4"),
+    ("v5.1: a referee grades its own pick", atk_v51_referee_grades_its_own_pick,
+     "referee the cells its own router picked", "I4"),
+]
+
+
 def _run_input(name, fn, gain, inv) -> dict:
     start = time.time()
     try:
@@ -1829,6 +1912,7 @@ def main() -> int:
     results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_ATTACKS]
     logging.getLogger("fugal_subnet.memo_sync").setLevel(logging.CRITICAL)
     results += [_run_input(n, f, g, i) for n, f, g, i in PUBLISHED_ATTACKS]
+    results += [_run_input(n, f, g, i) for n, f, g, i in V51_ATTACKS]
     for r in results:
         if r["verdict"] != "BROKEN" and r["secs"] > budget_s:
             r.update(verdict="BROKEN", detail=f"took {r['secs']:.1f}s (I6)")

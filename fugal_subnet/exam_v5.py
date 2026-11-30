@@ -37,6 +37,27 @@ comparison needs them:
    RouterArena scores a row that never returns); a cell with no usable vote
    loses the question for that comparison only.
 
+PROTOCOL v5.1 (from config.v5_1_block; v5_rules), keyed on the exam's epoch:
+
+- **Sizing by referees** (`build_spec(..., v51=True)`): a question is added
+  only while every cell of the exam so far, its own included, still gets
+  EXAM_VOTES_V5 referees of distinct coldkeys within each hotkey's budget
+  (the assignment is run on the cells as they grow). Hotkeys that share a
+  coldkey count once per cell, so the exam is sized by operators, not by
+  hotkeys, and never holds a cell that is short of referees.
+- **Referees off their own picks, as a preference** (`_assign(...,
+  pickers=...)`): a cell is filled first from coldkeys whose own contender
+  did not pick that entry on that question, then, if still short, from
+  those that did (I4 already keeps a picker's vote out of its own
+  comparisons, so a few coldkeys never collapse the exam). The owners come
+  from the head book (v5_epoch.HeadFacts), not from the spec: its canonical
+  JSON is v5's.
+- **All-failed cells** (`_cell_label(..., assigned=...)`): a cell is a wrong
+  answer at no cost only when EVERY assigned referee left after the
+  comparison's exclusion returned a failed call, at least
+  FAILED_CELL_MIN_VOTERS of them; a referee that sent no vote does not make
+  it one (it gives the comparison no item on that question).
+
 DETERMINISM. Keyed hashes, sorted orders, integers and Fractions only; the
 spec has one canonical JSON form and `spec_hash` is its sha256.
 """
@@ -216,7 +237,14 @@ def _ring(ring: Iterable[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
 
 
 def _assign(nonce: bytes, cells: Sequence[tuple[str, str]],
-            ring: Sequence[tuple[str, str]], votes: int) -> dict[tuple[str, str], tuple[str, ...]]:
+            ring: Sequence[tuple[str, str]], votes: int, *,
+            pickers: Mapping[tuple[str, str], frozenset[str]] | None = None
+            ) -> dict[tuple[str, str], tuple[str, ...]]:
+    """Each cell's referees: walking the sorted ring from the cell's keyed
+    offset, hotkeys of distinct coldkeys under their budget. With `pickers`
+    (v5.1: {cell: the coldkeys whose own contender picked that entry on that
+    question}) a first walk skips those coldkeys and a second walk, from the
+    same offset, fills what is still short from them; None is v5's walk."""
     key = exam_nonce(nonce)
     load = dict.fromkeys((h for h, _ in ring), 0)
     out: dict[tuple[str, str], tuple[str, ...]] = {}
@@ -226,22 +254,43 @@ def _assign(nonce: bytes, cells: Sequence[tuple[str, str]],
         seen_ck: set[str] = set()
         if n:
             start = int.from_bytes(_rank(key, f"cell:{cell[0]}\x00{cell[1]}")[:8], "big") % n
-            for i in range(n):
-                hk, ck = ring[(start + i) % n]
-                if ck in seen_ck or load[hk] >= EXAM_CALLS_PER_HOTKEY:
-                    continue
-                picked.append(hk)
-                seen_ck.add(ck)
-                load[hk] += 1
+            avoid = pickers.get(cell, frozenset()) if pickers is not None else frozenset()
+            passes = (avoid, frozenset()) if avoid else (frozenset(),)
+            for skip in passes:
+                for i in range(n):
+                    if len(picked) == votes:
+                        break
+                    hk, ck = ring[(start + i) % n]
+                    if ck in seen_ck or ck in skip or load[hk] >= EXAM_CALLS_PER_HOTKEY:
+                        continue
+                    picked.append(hk)
+                    seen_ck.add(ck)
+                    load[hk] += 1
                 if len(picked) == votes:
                     break
         out[cell] = tuple(sorted(picked))
     return out
 
 
+def _pickers(cells: Iterable[tuple[str, str]], questions: Sequence[str],
+             picks: Mapping[str, Sequence[str]],
+             owners: Mapping[str, str]) -> dict[tuple[str, str], frozenset[str]]:
+    """{cell: the coldkeys owning a contender that picked the cell's entry on
+    its question} (v5.1's preference); a contender with no known owner
+    counts for none."""
+    pos = {q: i for i, q in enumerate(questions)}
+    out: dict[tuple[str, str], frozenset[str]] = {}
+    for q, e in cells:
+        i = pos[q]
+        out[(q, e)] = frozenset(str(owners[h]) for h, p in picks.items()
+                                if h in owners and p[i] == e)
+    return out
+
+
 def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]],
                menu: Iterable[str], pool: Sequence[str], ring: Iterable[tuple[str, str]],
-               baseline: str) -> ExamSpec:
+               baseline: str, *, owners: Mapping[str, str] | None = None,
+               v51: bool = False) -> ExamSpec:
     """One epoch's exam spec.
 
     `pool` is the candidate question ids in exam order (`draw_exam`, with
@@ -249,7 +298,12 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
     `contenders` each contender head's picks aligned with `pool`
     (`exam_picks`). A pick that is not a `menu` entry counts as no pick.
     `ring` is the epoch's verified (hotkey, coldkey) pairs; `baseline` is
-    B* (a `menu` entry, or "" for none)."""
+    B* (a `menu` entry, or "" for none).
+
+    `v51` (protocol v5.1 for this exam's epoch, v5_rules): the exam is
+    sized by referees and each cell is filled first from coldkeys whose own
+    contender did not pick it; `owners` is {contender head: its owner's
+    coldkey} (the head book). False is v5's spec, byte for byte."""
     entries = set(str(e) for e in menu)
     base = str(baseline) if str(baseline) in entries else _NO_PICK
     pool = [str(q) for q in pool]
@@ -265,6 +319,7 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
     ring_t = _ring(ring)
     votes = min(EXAM_VOTES, len({c for _, c in ring_t}))
     budget = EXAM_CALLS_PER_HOTKEY * len(ring_t)
+    own = {str(h): str(c) for h, c in (owners or {}).items()} if v51 else {}
     used, taken = 0, 0
     cells: set[tuple[str, str]] = set()
     for i, q in enumerate(pool):
@@ -275,18 +330,26 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
         cost = len(need) * votes
         if need and (votes == 0 or used + cost > budget):
             break
+        if v51 and need:
+            grown = tuple(sorted(cells | {(q, e) for e in need}))
+            got = _assign(nonce, grown, ring_t, votes,
+                          pickers=_pickers(grown, pool, picks_in, own))
+            if any(len(got[c]) < votes for c in grown):
+                break
         used += cost
         cells |= {(q, e) for e in need}
         taken += 1
     questions = tuple(pool[:taken])
     cells_t = tuple(sorted(cells))
+    pickers = _pickers(cells_t, questions, {h: picks_in[h][:taken] for h in heads},
+                       own) if v51 else None
     return ExamSpec(
         epoch=int(epoch), questions=questions,
         picks={h: tuple(picks_in[h][:taken]) for h in heads},
         baseline=base,
         baseline_questions=questions[:EXAM_BASELINE_QUESTIONS] if base else (),
         cells=cells_t, ring=ring_t,
-        assignment=_assign(nonce, cells_t, ring_t, votes))
+        assignment=_assign(nonce, cells_t, ring_t, votes, pickers=pickers))
 
 
 def assigned_cells(spec: ExamSpec, hotkey: str) -> list[tuple[str, str]]:
@@ -335,7 +398,24 @@ def _index_votes(specs: Sequence[ExamSpec], votes: Iterable[Vote]):
     return out
 
 
-def _cell_label(votes: list[Vote], exclude: frozenset[str]) -> tuple[Fraction, Fraction] | None:
+def _assigned_coldkeys(specs: Sequence[ExamSpec]) -> dict[tuple, frozenset[str]]:
+    """{(epoch, qid, entry): the coldkeys of the hotkeys assigned to it}."""
+    out: dict[tuple, frozenset[str]] = {}
+    for s in specs:
+        ck_of = dict(s.ring)
+        for (q, e), hks in s.assignment.items():
+            out[(s.epoch, q, e)] = frozenset(ck_of[h] for h in hks if h in ck_of)
+    return out
+
+
+def _cell_label(votes: list[Vote], exclude: frozenset[str],
+                assigned: frozenset[str] | None = None) -> tuple[Fraction, Fraction] | None:
+    """A cell's (label, cost): the medians of its usable non-failed votes.
+    With none: v5 (`assigned` None) makes it a wrong answer at no cost when
+    its usable votes are failures from at least FAILED_CELL_MIN_VOTERS
+    coldkeys; v5.1 (`assigned`, the cell's referees' coldkeys) only when
+    every assigned referee left after `exclude` returned a failure, at least
+    FAILED_CELL_MIN_VOTERS of them. Otherwise None (no item)."""
     usable = [v for v in votes if v.coldkey not in exclude]
     ok = [v for v in usable if not v.failed]
     if ok:
@@ -346,7 +426,13 @@ def _cell_label(votes: list[Vote], exclude: frozenset[str]) -> tuple[Fraction, F
                 raise ValueError(f"a vote's cost must be a non-negative int, got {v.cost_nd!r}")
         return (_median([Fraction(v.y) for v in ok]),
                 _median([Fraction(v.cost_nd) for v in ok]))
-    if len({v.coldkey for v in usable}) >= FAILED_CELL_MIN_VOTERS:
+    failed = {v.coldkey for v in usable}
+    if assigned is not None:
+        need = set(assigned) - set(exclude)
+        if len(need) >= FAILED_CELL_MIN_VOTERS and need <= failed:
+            return Fraction(0), Fraction(0)
+        return None
+    if len(failed) >= FAILED_CELL_MIN_VOTERS:
         return Fraction(0), Fraction(0)
     return None
 
@@ -363,7 +449,8 @@ def mean_pick_cost_nd(specs: Sequence[ExamSpec], head: str, cost_nd: Mapping[str
     return total // n if n else 0
 
 
-def _items(index, pairs, exclude, v_nd, stratum_of) -> dict[str, list[int]]:
+def _items(index, pairs, exclude, v_nd, stratum_of, assigned=None,
+           v51_epoch: Callable[[int], bool] | None = None) -> dict[str, list[int]]:
     out: dict[str, list[int]] = {}
     labels: dict[tuple, tuple | None] = {}
 
@@ -372,7 +459,10 @@ def _items(index, pairs, exclude, v_nd, stratum_of) -> dict[str, list[int]]:
             return Fraction(0), Fraction(0)
         k = (epoch, q, e)
         if k not in labels:
-            labels[k] = _cell_label(index.get(k, []), exclude)
+            if assigned is not None and v51_epoch is not None and v51_epoch(epoch):
+                labels[k] = _cell_label(index.get(k, []), exclude, assigned.get(k, frozenset()))
+            else:
+                labels[k] = _cell_label(index.get(k, []), exclude)
         return labels[k]
 
     for spec, q, px, py in pairs:
@@ -391,40 +481,47 @@ def _items(index, pairs, exclude, v_nd, stratum_of) -> dict[str, list[int]]:
 def comparison_items(specs: Sequence[ExamSpec], votes: Iterable[Vote], x: str, y: str,
                      exclude_coldkeys: frozenset[str], mean_cost_nd: Mapping[str, int],
                      stratum_of: Callable[[str], str],
-                     eligible: Callable[[str], bool] | None = None) -> dict[str, list[int]]:
+                     eligible: Callable[[str], bool] | None = None,
+                     v51_epoch: Callable[[int], bool] | None = None) -> dict[str, list[int]]:
     """X's items against Y by stratum, over every spec both are contenders of
     (in seat_bound units: arena_score.item_units). `exclude_coldkeys` are the
     two compared operators; `mean_cost_nd[h]` each head's mean pick-table cost
     (`mean_pick_cost_nd`), which sets V_XY. `eligible(question id)` (the
     memorisation rule, v5_epoch.eligible_after): a question it refuses gives
-    no item, equal picks or not; None counts every question."""
+    no item, equal picks or not; None counts every question. `v51_epoch(e)`
+    says whether exam epoch e is under v5.1 (its all-failed rule); None: v5."""
     specs = [s for s in specs if x in s.picks and y in s.picks]
     index = _index_votes(specs, votes)
     v_nd = arena_score.value_scale_nd(int(mean_cost_nd[x]), int(mean_cost_nd[y]))
     pairs = [(s, q, s.picks[x][i], s.picks[y][i])
              for s in specs for i, q in enumerate(s.questions)
              if eligible is None or eligible(q)]
-    return _items(index, pairs, frozenset(exclude_coldkeys), v_nd, stratum_of)
+    assigned = _assigned_coldkeys(specs) if v51_epoch is not None else None
+    return _items(index, pairs, frozenset(exclude_coldkeys), v_nd, stratum_of,
+                  assigned, v51_epoch)
 
 
 def baseline_items(specs: Sequence[ExamSpec], votes: Iterable[Vote], x: str,
                    exclude_coldkeys: frozenset[str], mean_cost_nd: Mapping[str, int],
                    stratum_of: Callable[[str], str],
-                   eligible: Callable[[str], bool] | None = None) -> dict[str, list[int]]:
+                   eligible: Callable[[str], bool] | None = None,
+                   v51_epoch: Callable[[int], bool] | None = None) -> dict[str, list[int]]:
     """X's items against B* on each spec's baseline questions (B* is the
     spec's `baseline` entry; `mean_cost_nd` holds the entry's pick-table cost
     per question under its id). Specs without X or without a baseline are
-    skipped; `exclude_coldkeys` is X's operator; `eligible` as in
-    `comparison_items` (B* is a menu entry, not a head: only X can have
+    skipped; `exclude_coldkeys` is X's operator; `eligible` and `v51_epoch`
+    as in `comparison_items` (B* is a menu entry, not a head: only X can have
     seen a question's labels)."""
     specs = [s for s in specs if x in s.picks and s.baseline]
     index = _index_votes(specs, votes)
+    assigned = _assigned_coldkeys(specs) if v51_epoch is not None else None
     out: dict[str, list[int]] = {}
     for s in specs:
         v_nd = arena_score.value_scale_nd(int(mean_cost_nd[x]), int(mean_cost_nd[s.baseline]))
         pos = {q: i for i, q in enumerate(s.questions)}
         pairs = [(s, q, s.picks[x][pos[q]], s.baseline) for q in s.baseline_questions
                  if eligible is None or eligible(q)]
-        for k, v in _items(index, pairs, frozenset(exclude_coldkeys), v_nd, stratum_of).items():
+        for k, v in _items(index, pairs, frozenset(exclude_coldkeys), v_nd, stratum_of,
+                           assigned, v51_epoch).items():
             out.setdefault(k, []).extend(v)
     return out

@@ -1468,9 +1468,10 @@ means one request is larger than the whole budget; it is logged as
   a head hash belongs to the coldkey that first committed it (the same bytes
   under another coldkey are an exact copy and earn nothing). A copy is never
   measurably better than its source, so copying cannot pay.
-- **Axon access** — in `--live` only hotkeys with at least
-  `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet, as the chain
-  reports it, can query you; a validator permit alone does not. Your head is
+- **Axon access** — in `--live` only hotkeys that hold a validator permit
+  AND at least `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet,
+  as the chain reports it, can query you (the permit too since v0.11.0);
+  neither alone does. Your head is
   served in full to whoever can, so this is a speed bump in front of dedup,
   not the defence. From v0.6.1 a verified head is also published by the
   root: with the reveal once it holds or has held a seat, otherwise 32 epochs

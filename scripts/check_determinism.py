@@ -2922,6 +2922,53 @@ def _exam_v5(seed: int) -> dict:
         items[f"{x}~B*"] = {k: sorted(v) for k, v in sorted(got.items())}
     if not any(v for d in items.values() for v in d.values()) or "head0~head1" not in items:
         raise SystemExit("the exam_v5 stage no longer produces paired items")
+    # Protocol v5.1 on the same inputs: referee-sized specs with each cell
+    # filled off its pickers first, votes priced from tokens, the all-failed
+    # rule on assigned referees, the noise-floored flag and its partial drop.
+    from types import SimpleNamespace as _NS
+
+    from fugal_subnet import v5_epoch
+    v51_specs = []
+    for e in range(3):
+        nonce = hashlib.sha256(f"exam-v5-{seed}-{e}".encode()).digest()
+        pool = exam_v5.draw_exam(nonce, dct({k: seq(v) for k, v in by.items()}), dct(weights), 600)
+        prng = _random.Random(f"exam-v51-{seed}-{e}")
+        picks = {f"head{h}": [prng.choice(menu[:3] if prng.random() < 0.7 else menu)
+                              for _ in pool] for h in range(6)}
+        exam_v5.EXAM_CALLS_PER_HOTKEY = 12 if e == 1 else budget
+        try:
+            spec = exam_v5.build_spec(26_700 + e, nonce, dct(picks), seq(menu), pool, seq(ring),
+                                      "lab/b", owners=dct(owner), v51=True)
+        finally:
+            exam_v5.EXAM_CALLS_PER_HOTKEY = budget
+        v51_specs.append(spec)
+        spec_docs[f"v51_epoch_{e}"] = {"hash": spec.spec_hash(), "questions": len(spec.questions),
+                                       "short": sum(len(h) < 3 for h in spec.assignment.values())}
+    prices = {m: (1_000_000 * (i + 1), 4_000_000 * (i + 1)) for i, m in enumerate(menu)}
+    v51_votes = []
+    for spec in v51_specs:
+        for cell in spec.cells:
+            for hk in spec.assignment[cell]:
+                r = _NS(question_id=cell[0], routed_model=cell[1], y=rng.choice([0, 10000]),
+                        failed=rng.random() < 0.08, provider_cost=0, cost_usd=0.0,
+                        prompt_tokens=rng.randint(0, 4000), completion_tokens=rng.randint(0, 9000),
+                        exam=True)
+                (v,), _ = v5_epoch.votes_from_proof(spec.epoch, _NS(hotkey=hk, results=[r]), ck[hk],
+                                                    prices=prices)
+                v51_votes.append(v)
+    flagged = v5_epoch.implausible(seq(v51_votes), var_factor=v5_epoch.IMPLAUSIBLE_VAR_FACTOR_V5_1)
+    drop = sorted(v5_epoch.disagreeing(seq(v51_votes), sorted(owner.values())[:2]))
+    v51_items = {}
+    for x in heads:
+        for y in heads:
+            if x < y:
+                got = exam_v5.comparison_items(seq(v51_specs), seq(v51_votes), x, y,
+                                               frozenset({owner[x], owner[y]}), mean,
+                                               lambda q: q.split("-")[0], None, lambda _e: True)
+                v51_items[f"{x}~{y}"] = {k: sorted(v) for k, v in sorted(got.items())}
+    items["v51"] = {"items": v51_items, "flagged": sorted(flagged),
+                    "dropped": [list(k) for k in drop],
+                    "cost": sorted((v.qid, v.entry, v.hotkey, v.cost_nd) for v in v51_votes)}
     edges = [str(arena_score.log2_fixed(n, d)) for n, d in
              ((1, 1), (3, 1), (500_000, 11), (7, 1024), (10**30 + 7, 3))]
     edges += [arena_score.log_mean_nd(a, b) for a, b in ((0, 0), (1, 10**9), (440_000, 1_200_000))]

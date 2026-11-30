@@ -43,18 +43,22 @@ METAGRAPH_REFRESH_S = 300
 def caller_allowed(metagraph, caller, *, live: bool, min_stake: float | None = None):
     """May `caller` query this axon? Returns (allowed, reason).
 
-    Live: a registered hotkey with stake at or above `min_stake` (default
-    MIN_VALIDATOR_STAKE) may query. A validator permit on its own does not:
-    subtensor grants a permit to any nonzero stake while fewer than
-    `max_allowed_validators` hotkeys are staked, so on a young subnet a
-    dust-staked hotkey holds one (review 2026-11-02). The axon answers with
-    the full head, so anyone else is a copier with a download link (diligence
-    2026-10, finding 5). The stake read is `metagraph.S`, the chain's
-    `total_stake` for the UID: alpha on this subnet plus root TAO at the
-    chain's root weight (0.18), after child/parent-key inheritance -- the
-    same quantity the chain uses for permits and weight influence. Mock: any
-    registered hotkey, for local testnets where nothing is staked. Factored
-    out of the axon closure so the rule can be tested without a chain.
+    Live: a registered hotkey that holds a validator permit AND has stake at
+    or above `min_stake` (default MIN_VALIDATOR_STAKE) may query; only
+    validators read proofs (v0.11.0). Neither alone admits: subtensor grants
+    a permit to any nonzero stake while fewer than `max_allowed_validators`
+    hotkeys are staked, so on a young subnet a dust-staked hotkey holds one
+    (review 2026-11-02), and stake alone is not a validator (the same
+    "active validator" notion scripts/axon_firewall.py and
+    fugal_subnet/axon_allowlist.py use, less the recent-weights test a new
+    validator cannot pass before its first query). The axon answers with the
+    full head (diligence 2026-10, finding 5). The stake read is
+    `metagraph.S`, the chain's `total_stake` for the UID: alpha on this
+    subnet plus root TAO at the chain's root weight (0.18), after
+    child/parent-key inheritance -- the same quantity the chain uses for
+    permits and weight influence. Mock: any registered hotkey, for local
+    testnets where nothing is staked. Factored out of the axon closure so the
+    rule can be tested without a chain.
     """
     if not caller:
         return False, "no caller hotkey"
@@ -75,8 +79,13 @@ def caller_allowed(metagraph, caller, *, live: bool, min_stake: float | None = N
         permit = bool(metagraph.validator_permit[uid])
     except (AttributeError, IndexError, TypeError):
         pass
+    if stake >= threshold and permit:
+        return True, f"ok (stake {stake:.0f} >= {threshold:.0f}, permit)"
     if stake >= threshold:
-        return True, f"ok (stake {stake:.0f} >= {threshold:.0f}{', permit' if permit else ''})"
+        return False, (
+            f"caller {caller[:8]}... has stake {stake:.0f} but no validator permit; "
+            "only validators read proofs"
+        )
     if permit:
         return False, (
             f"caller {caller[:8]}... has stake {stake:.0f} below {threshold:.0f}; "

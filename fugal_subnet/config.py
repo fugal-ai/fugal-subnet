@@ -1905,6 +1905,12 @@ if _v5_1:
         V5_1_BLOCK_MALFORMED = _v5_1
 # --- v5.1 seat constants (seat_v5) ---
 # --- v5.1 exam, vote and cost constants (exam_v5, v5_epoch) ---
+# The plausibility test's variance multiplier from v5.1 (v5_epoch.implausible):
+# on the published v5 votes (e26600-e26706, 537 coldkey-epochs with >= 8
+# shared cells) the statistic's sd is ~1.23 and its largest |z| 5.97, so at
+# z = 4 four honest-looking coldkey-epochs were flagged; x 5/2 (z_eff ~6.3)
+# flags none of them. An exact fraction (canonical text).
+IMPLAUSIBLE_VAR_FACTOR_V5_1 = "5/2"
 # --- v5.1 pool constants (benchmarks.arena_sets) ---
 _v5_activation = os.getenv("FUGAL_V5_ACTIVATION_BLOCK", "").strip()
 V5_ACTIVATION_BLOCK_ENV: int | None = None

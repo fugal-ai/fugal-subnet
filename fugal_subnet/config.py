@@ -1830,6 +1830,8 @@ OPERATIONAL_ENV_VARS_V5 = (
     "FUGAL_POOL_CACHE_V5",
     "FUGAL_ARENA_CACHE_DIR",
     "FUGAL_EMBEDDINGS_V5_FILE",
+    # v0.11.0: the v5.1 embeddings file (checked against EMBEDDINGS_V5_1_SHA256).
+    "FUGAL_EMBEDDINGS_V5_1_FILE",
 )
 
 # Mechanism 1's consensus inputs, in a list of their own: CONSENSUS_ENV_INPUTS
@@ -2007,6 +2009,14 @@ COVERAGE_PARTITION_V5 = "1/5"
 EMBEDDINGS_V5_SHA256: str = "3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04"
 EMBEDDINGS_V5_URL: str | None = (
     "https://storage.googleapis.com/fugal-reveals/embeddings/v5/embeddings-3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04.npz")
+# v0.11.0, protocol v5.1: the v5.1 pool's routing embeddings
+# (arena_sets.CAP_TOTAL_V5_1). Its rows for the v5 pool's 63,411 questions are
+# the v5 file's, copied byte for byte (so a pick before the v5.1 block is the
+# same on either file); only the new questions' rows are computed, by the same
+# method. "TBD" until the file is built and published: a node with a v5.1 block
+# refuses to start without it (validator._v5_load_inputs).
+EMBEDDINGS_V5_1_SHA256: str = "TBD"
+EMBEDDINGS_V5_1_URL: str | None = None
 
 
 def v5_1_block(genesis_hash: str | None) -> int | None:

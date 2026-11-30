@@ -6778,6 +6778,45 @@ file), because RouterArena forbids routing on its harness's instruction text
 and a real user sends none. `route_text` is in the pool's content hash
 (pool_manifest_v5.json). Check: `tests/test_graders_arena.py`.
 
+### I1/I5 — v5.1: each epoch reads the pool of its era (v0.11.0)
+
+From v0.11.0 every v5 node loads the v5.1 pool (`arena_sets.CAP_TOTAL_V5_1` x
+RouterArena's shares, same floor, same sources, same RouterArena exclusions,
+pool_manifest_v5_1.json) and serves each epoch the pool of its era
+(`arena_sets.era_of`, keyed on the v5.1 block by `v5_rules.active`):
+
+1. **Before the v5.1 block, the v5 pool to the byte.** `arena_sets.view_v5`
+   cuts the v5.1 pool back to CAP_TOTAL's caps in the pool's own order
+   (sha256(POOL_SALT:question_id); a cap is a prefix of that order, so the
+   smaller pool is a prefix of the larger per dataset) and gives Ethics_justice
+   v5's gold. The loader refuses a pool whose v5.1 content hash or whose v5
+   view's content hash differs from its manifest (`loader._verify_against_manifest_v5`),
+   and `scripts/build_pool_v5.py` writes nothing unless the view is
+   pool_manifest_v5.json's pool. So an epoch before the block draws coverage
+   (`td_v5.V5Session.pool_for`, `verify.expected_v5` through
+   `validator._v5_era`), reserves its exam and grades exactly as a v0.10.0 node.
+2. **The exam's era is its own epoch's.** The spec built at E for epoch
+   E + SPEC_LAG reserves from the exam part of epoch E + SPEC_LAG's era
+   (`validator._v5_score` → `v5_epoch.next_spec(by_dataset=...)`): the exam is
+   called and graded at E + SPEC_LAG, on that era's pool. A validator must run
+   v0.11.0 at least SPEC_LAG epochs before the block, so the spec of the first
+   v5.1 epoch is built by a v0.11.0 root.
+3. **Ethics_justice gold follows the source from the block.** hendrycks/ethics
+   justice label 1 means reasonable, so the v5.1 gold is the label (True);
+   v5 (and RouterArena) used 1 - label. The TD grades an epoch with its era's
+   gold (it grades the question its era's pool gives it), the validator checks
+   against the same (`validator._v5_era(...).gold`). Votes on Ethics_justice
+   cast before the block are left out of v5.1 epochs' windows (the exam rule
+   of the record's epoch; exam_v5/v5_epoch).
+4. **Embeddings: copied, not recomputed.** The v5.1 file
+   (`config.EMBEDDINGS_V5_1_SHA256`) holds the v5 file's rows for the v5
+   questions byte for byte (`scripts/build_embeddings_v5_1.py check`), so a
+   pick of a v5 question is the same on either file. A node with no v5.1 block
+   reads only the v5 view and the v5 file; with one, the v5.1 file.
+
+Check: `tests/test_pool_v5_1.py`, `tests/test_graders_arena.py`,
+`tests/test_validator_v5_inputs.py`.
+
 ### I4 — v5: an exam cell is a vote of operators, never of the compared ones
 
 Each exam cell (question, menu entry) is labelled by EXAM_VOTES_V5 hotkeys of

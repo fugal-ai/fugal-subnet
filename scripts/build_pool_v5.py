@@ -2,12 +2,18 @@
 """Build the protocol v5 exam pool (fugal_subnet/benchmarks/arena_sets.py) from pinned inputs.
 
     uv run python scripts/build_pool_v5.py --v3-pool <pool_v3.json[.gz]> \
-        --cache-dir <dir for downloads> --out <pool_v5.json.gz>
+        --cache-dir <dir for downloads> --out <pool_v5_1.json.gz>
+
+Since v0.11.0 the pool built is the v5.1 pool (arena_sets.CAP_TOTAL_V5_1's caps, the source
+Ethics_justice gold). Its v5 view (arena_sets.view_v5) must be pool_manifest_v5.json's pool to
+the byte, or nothing is written: the epochs before the v5.1 block read that view.
 
 Writes the pool (gzip JSON list, not committed: it is large and rebuildable), and in the
 package fugal_subnet/benchmarks/:
-  - pool_manifest_v5.json      counts, RouterArena weights, content hash, every pin
-  - exclusions_routerarena.json the candidate ids dropped as RouterArena questions
+  - pool_manifest_v5_1.json    counts, RouterArena weights, content hash, every pin, the v5 view
+  - exclusions_routerarena.json the candidate ids dropped as RouterArena questions (the same
+                                for both eras: exclusion does not depend on the caps)
+pool_manifest_v5.json (the v5 pool) is pinned and never rewritten.
 The v3 pool supplies the code questions; it is verified against pool_manifest_v3.json's
 content hash first. Downloads are untrusted data: parquet/CSV/JSON only, never unpickled.
 Needs Hugging Face access and ~3 GB of downloads (PubMedQA artificial, ChessInstruct train,
@@ -58,6 +64,12 @@ def main() -> int:
 
     report: dict = {}
     pool, excluded, weights = arena_sets.build_pool(arena_sets.Fetcher(args.cache_dir), v3, report)
+    v5 = arena_sets.manifest()
+    view = arena_sets.view_v5(pool, weights)
+    view_hash = arena_sets.content_hash(view)
+    if len(view) != int(v5["n_questions"]) or view_hash != v5["content_hash"]:
+        raise SystemExit(f"the v5 view ({len(view)}, {view_hash[:16]}) is not pool_manifest_v5's "
+                         f"pool ({v5['n_questions']}, {v5['content_hash'][:16]}): refused")
     with gzip.open(args.out, "wt", encoding="utf-8") as f:
         json.dump(pool, f, ensure_ascii=False, separators=(",", ":"))
 
@@ -73,7 +85,7 @@ def main() -> int:
 
     counts = Counter(q["metadata"]["ra_dataset"] for q in pool)
     manifest = {
-        "protocol": 5,
+        "protocol": "5.1",
         "n_questions": len(pool),
         "content_hash": arena_sets.content_hash(pool),
         "per_dataset": dict(sorted(counts.items())),
@@ -81,8 +93,13 @@ def main() -> int:
         "not_in_pool": arena_sets.NOT_IN_POOL,
         "stand_ins": {"OpenTDB": "kth8/OpenTriviaQA (OpenTDB is not on Hugging Face)",
                       "LiveCodeBench": "the v3 calibrated code sets: " + ", ".join(arena_sets.CODE_BENCHMARKS)},
-        "caps": {"total": arena_sets.CAP_TOTAL, "floor": arena_sets.CAP_FLOOR,
+        "caps": {"total": arena_sets.CAP_TOTAL_V5_1, "floor": arena_sets.CAP_FLOOR,
                  "order": f"sha256('{arena_sets.POOL_SALT}:' + question_id)"},
+        "ethics_justice_gold": "the source label (justice label 1 = reasonable = True)",
+        "v5_view": {"manifest": "pool_manifest_v5.json", "caps_total": arena_sets.CAP_TOTAL,
+                    "n_questions": len(view), "content_hash": view_hash,
+                    "ethics_justice_gold": "1 - label (RouterArena's), for epochs before the "
+                                           "v5.1 block"},
         "build_report": report,
         "dataset_revisions": arena_sets.SOURCES,
         "routerarena_revision": arena_sets.ROUTERARENA[1],
@@ -95,7 +112,7 @@ def main() -> int:
                                "wmt/wmt19": "unknown", "allenai/social_i_qa": "unknown",
                                "dreamerdeo/finqa": "unknown", "aps/super_glue": "other"},
     }
-    with open(os.path.join(PKG, "pool_manifest_v5.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(PKG, arena_sets.MANIFEST_NAME_V5_1), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=1, sort_keys=True)
         f.write("\n")
     print(f"pool {len(pool)} questions, content hash {manifest['content_hash'][:16]}")

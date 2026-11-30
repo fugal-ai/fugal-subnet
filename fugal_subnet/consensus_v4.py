@@ -699,6 +699,9 @@ NOT_V4.setdefault("fugal_subnet.config", {}).update({
         "mechanism 1 (inference) only: the relay's approved-list variable, read by "
         "fugal_subnet/inference/approved.py; no mechanism-0 score, proof, reveal or digest "
         "reads it")})
+NOT_V4["fugal_subnet.config"]["SUBNET_PAUSED"] = (
+    "the subnet pause (v0.10.1): while True the validator never runs an epoch, it only "
+    "burns; no score, proof, reveal or digest is computed or read")
 
 # The names each pre-v4 module had in the v3 release. They are classified
 # by the v1-v3 mechanisms (the scoring block, the protocol identity, the
@@ -809,7 +812,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and its activation's five (FINNEY_INFERENCE_LEDGER_ON_BLOCK, _OFF_BLOCK,
     # FINNEY_INFERENCE_LEDGER_URL, INFERENCE_LEDGER_ON_BLOCK_ENV, _OFF_BLOCK_ENV:
     # mechanism 1 only, in no digest)
-    "fugal_subnet.config": ("3bf5c3fd11859949", "2b9b61905b4c5c4f"),
+    # and SUBNET_PAUSED (v0.10.1, the subnet pause: a paused validator runs no
+    # epoch, so nothing scored, proved or digested reads it)
+    "fugal_subnet.config": ("f137ebd018806d03", "2b9b61905b4c5c4f"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),

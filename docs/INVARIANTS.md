@@ -7507,3 +7507,15 @@ hash and the pool inputs are taken from the summary) and holds L3 only as
 arithmetic; the chain reads are held by `tests/test_inference_scorer_pool.py`.
 A failure there is a difference between the two sides of the contract, and
 the fixture is not what is edited.
+
+### The subnet pause (v0.10.1, owner decision 2026-11-30)
+
+`config.SUBNET_PAUSED` is a pinned constant, not an env variable. While it is
+True a validator on the release never runs an epoch: `neurons/validator._run_paused`
+sets 100% of mechanism 0 and of mechanism 1 to the burn UID once an epoch,
+and nothing is collected, scored, revealed or digested. Every validator on
+the release sets the same vector, so they agree. Miner incentive reaches zero once
+validators holding more than half the stake (kappa) are paused. The burn
+UID is read at the current block, because a pruning node may no longer serve the
+boundary. The release that resumes the subnet sets it to False. Checked by
+`tests/test_subnet_pause.py`.

@@ -969,6 +969,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         )
     my_uid = metagraph.hotkeys.index(my_hotkey)
     logger.info("Validator UID %d on %s netuid %d", my_uid, network, netuid)
+    if getattr(_cfg, "SUBNET_PAUSED", False) and not check:
+        from fugal_subnet.benchmarks.slicer import blocks_per_epoch as _bpe
+        _run_paused(subtensor, wallet, netuid, metagraph, live, _bpe(EPOCH_INTERVAL),
+                    once=once)
+        return
     try:
         assert_chain_weight_parameters(subtensor, netuid, live=live)
     except RuntimeError as e:
@@ -5250,6 +5255,62 @@ def _burn_epoch_weights(subtensor, wallet, netuid, my_uid, boundary_block, metag
     except Exception as e:  # noqa: BLE001 - an epoch with no proofs must still end cleanly
         logger.error("No valid proofs: could not set the burn vector: %s", e)
     return prev_uids, prev_weights
+
+
+def _run_paused(subtensor, wallet, netuid: int, metagraph, live: bool, blocks_per_epoch: int,
+                *, once: bool = False, sleep=time.sleep) -> None:
+    """The subnet is paused (config.SUBNET_PAUSED): nothing is collected or
+    scored, and once an epoch this validator sets 100% of mechanism 0 and of
+    mechanism 1 to the burn UID. Never raises; returns only with `once`.
+
+    The burn UID is read at the current block, not the boundary: a pruning
+    node may no longer serve the boundary (finney's default keeps ~256 blocks).
+    The UID is looked up by hotkey every epoch, as a trim can renumber it.
+    """
+    from fugal_subnet import inference
+    from fugal_subnet.benchmarks.slicer import epoch_index_for_block
+
+    logger.warning("SUBNET PAUSED by this release: no scoring; every epoch the whole weight "
+                   "of mechanisms 0 and 1 goes to the burn UID")
+    hotkey = wallet.hotkey.ss58_address
+    done0 = done1 = None
+    while True:
+        try:
+            block = int(subtensor.get_current_block())
+            epoch_index = epoch_index_for_block(block, blocks_per_epoch)
+            deadline = _weights_deadline(epoch_index, blocks_per_epoch)
+            if done0 != epoch_index or done1 != epoch_index:
+                metagraph = subtensor.metagraph(netuid)
+                if hotkey not in metagraph.hotkeys:
+                    logger.error("Paused: hotkey %s is not registered on netuid %d", hotkey, netuid)
+                else:
+                    my_uid = metagraph.hotkeys.index(hotkey)
+                    burn_uid = resolve_burn_uid(subtensor, netuid, block, metagraph, live)
+                    if done0 != epoch_index:
+                        ok, msg = set_weights_with_retry(subtensor, wallet, netuid, my_uid,
+                                                         [burn_uid], [1.0], deadline_block=deadline)
+                        if ok:
+                            done0 = epoch_index
+                            logger.info("Paused: epoch %d, mechanism 0 all to burn UID %d",
+                                        epoch_index, burn_uid)
+                        else:
+                            logger.error("Paused: mechanism 0 burn failed: %s", msg)
+                    if done1 != epoch_index:
+                        outcome = inference.epoch_step(
+                            subtensor, wallet, netuid, epoch_index=epoch_index,
+                            boundary_block=epoch_index * blocks_per_epoch,
+                            deadline_block=deadline, resolve_burn_uid=lambda: burn_uid,
+                            scorer=inference.burn_everything, enabled=True)
+                        status = str(getattr(outcome, "status", ""))
+                        if status in ("set", "already_set", "single_mechanism"):
+                            done1 = epoch_index
+                        logger.info("Paused: epoch %d, mechanism 1: %s %s", epoch_index, status,
+                                    getattr(outcome, "detail", ""))
+        except Exception:  # noqa: BLE001 - a paused validator keeps trying
+            logger.error("Paused: this pass failed; trying again", exc_info=True)
+        if once:
+            return
+        sleep(60)
 
 
 def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_failed) -> bool:

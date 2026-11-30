@@ -21,7 +21,15 @@ def _wallet():
 
 
 def test_this_release_pauses_the_subnet():
-    assert config.SUBNET_PAUSED is True
+    # The session fixture (conftest) turns the pause off for the other tests;
+    # the released value is the one in the source.
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(config))
+    values = [n.value.value for n in tree.body if isinstance(n, ast.Assign)
+              and any(getattr(t, "id", "") == "SUBNET_PAUSED" for t in n.targets)]
+    assert values == [True]
 
 
 def test_paused_validator_burns_everything(monkeypatch):

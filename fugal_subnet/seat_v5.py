@@ -38,6 +38,30 @@ coldkey, the holder itself; at most CONTENDERS_MAX, earliest first commit
 kept. Exact copies (copy_rule ownership: served by a coldkey that is not the
 head's owner) and memo-refused heads never contend.
 
+PROTOCOL v5.1 (from config.v5_1_block, deciding epochs only; `SeatRules`,
+docs/INVARIANTS.md "v5.1 — the seat"):
+
+    the file   the holder (and its fallback) stay in the pool from the seat
+               state alone, standing or not: only a take, B* or the fallback
+               moves the seat. Pay still needs the head live this epoch.
+    upgrade    a newer head of the holder's coldkey that is live this epoch,
+               not shown worse than the holder (+1/4) nor than B*, and not a
+               head the seat reverted from, takes the seat at once. The
+               holder it replaces becomes the fallback when its own bound
+               over B* passes (an unproven holder keeps the fallback it had).
+    fallback   compared with the holder every epoch: shown worse than the
+               fallback (+1/4) or than B*, the holder is reverted from (the
+               fallback holds again); the fallback is dropped once the
+               holder, on N_MIN paired questions with it, is not shown worse
+               and its own bound over B* passes. A challenger takes the seat
+               also by beating the fallback by the margin.
+    pay        the holder is paid while its bound over B* passes, or, while
+               it has fewer than N_MIN baseline questions, while its
+               fallback's does.
+    order      first commit block, then the tie key (v5_epoch: unknown when
+               the commitment was made), then the head hash.
+    N_MIN      config.N_MIN_V5_1.
+
 DETERMINISM. Integers and Fractions only; the order of the contenders given
 does not matter (they are sorted by (first commit block, head hash)); the
 item callables are called once per ordered pair and must be pure.
@@ -66,6 +90,9 @@ PAID_FRACTION = Fraction(getattr(config, "MINER_PAID_FRACTION_V5", "1/2"))
 if not 0 <= PAID_FRACTION <= 1:
     raise ValueError(f"MINER_PAID_FRACTION_V5 must be in [0, 1], got {PAID_FRACTION}")
 HISTORY_MAX = len(SEAT_SHARES) - 1
+# v5.1 (from config.v5_1_block; SeatRules).
+N_MIN_V5_1 = int(getattr(config, "N_MIN_V5_1", 1000))
+REVERTED_MAX = int(getattr(config, "SEAT_REVERTED_MAX_V5_1", 8))
 
 Items = Mapping[str, Sequence[int]]
 
@@ -81,14 +108,43 @@ UPGRADE_UNITS = _units(UPGRADE_MARGIN)
 
 
 @dataclass(frozen=True)
+class SeatRules:
+    """Which seat rules decide an epoch: v5's, or v5.1's from its block
+    (`rules_for`). Passed to `select`/`decide`, never read from a global."""
+
+    v51: bool = False
+
+
+RULES_V5 = SeatRules(False)
+RULES_V5_1 = SeatRules(True)
+
+
+def rules_for(epoch: int, v51_block: int | None) -> SeatRules:
+    """The seat rules of deciding epoch `epoch` (v5_rules.active)."""
+    from fugal_subnet import v5_rules
+
+    return RULES_V5_1 if v5_rules.active(epoch, v51_block) else RULES_V5
+
+
+@dataclass(frozen=True)
 class SeatStateV5:
     holder: str | None = None
     holder_since: int | None = None
     history: tuple[str, ...] = ()      # former holders, most recent first
+    # v5.1 only (always the defaults before its block, so a v5 state and its
+    # reveal are exactly what they were): the proven holder an update
+    # replaced, and the heads the seat reverted from (most recent first).
+    fallback: str | None = None
+    reverted: tuple[str, ...] = ()
 
     def to_reveal(self) -> dict:
-        return {"holder": self.holder, "holder_since": self.holder_since,
-                "history": list(self.history)}
+        d = {"holder": self.holder, "holder_since": self.holder_since,
+             "history": list(self.history)}
+        if self.fallback is not None:
+            d["fallback"] = self.fallback
+        if self.reverted:
+            d["reverted"] = list(self.reverted)
+        return d
 
     @classmethod
     def from_reveal(cls, d: Mapping | None) -> SeatStateV5:
@@ -103,7 +159,14 @@ class SeatStateV5:
             raise ValueError("holder_since must be an int or null")
         if not all(type(h) is str for h in history):
             raise ValueError("history must be head hashes")
-        return cls(holder, since, tuple(history)[:HISTORY_MAX])
+        fallback = d.get("fallback")
+        reverted = d.get("reverted") or ()
+        if fallback is not None and type(fallback) is not str:
+            raise ValueError("fallback must be a head hash or null")
+        if not all(type(h) is str for h in reverted):
+            raise ValueError("reverted must be head hashes")
+        return cls(holder, since, tuple(history)[:HISTORY_MAX], fallback,
+                   tuple(reverted)[:REVERTED_MAX])
 
 
 @dataclass(frozen=True)
@@ -120,6 +183,8 @@ class Contender:
     predecessor: str | None = None
     live: bool = True              # verified this epoch (a paid seat must be)
     copy: bool = False             # an exact copy (copy_rule.is_exact_copy)
+    # v5.1: the head's tie key (v5_epoch.tie_key); "" before v5.1.
+    tie: str = ""
 
 
 @dataclass(frozen=True)
@@ -131,10 +196,13 @@ class SeatDecisionV5:
     history: tuple[str, ...]
     payable: tuple[str, ...]
     evidence: dict = field(default_factory=dict)
+    fallback: str | None = None          # v5.1 only
+    reverted: tuple[str, ...] = ()       # v5.1 only
 
     @property
     def state(self) -> SeatStateV5:
-        return SeatStateV5(self.holder, self.holder_since, self.history)
+        return SeatStateV5(self.holder, self.holder_since, self.history, self.fallback,
+                           self.reverted)
 
 
 def _bound_doc(b: seat_bound.Bound) -> dict:
@@ -145,46 +213,74 @@ def _order(c: Contender) -> tuple[int, str]:
     return (c.first_commit_block, c.head)
 
 
-def select(contenders: Sequence[Contender], holder: str | None) -> list[Contender]:
+def _order_v51(c: Contender) -> tuple[int, str, str]:
+    return (c.first_commit_block, c.tie, c.head)
+
+
+def order_key(rules: SeatRules = RULES_V5) -> Callable:
+    """The contender order of `rules`: v5's (first commit block, head hash);
+    v5.1's puts the tie key before the head hash."""
+    return _order_v51 if rules.v51 else _order
+
+
+def select(contenders: Sequence[Contender], holder: str | None, *,
+           fallback: str | None = None, rules: SeatRules = RULES_V5) -> list[Contender]:
     """The heads the walk may consider, earliest first commit first: exact
     copies and memo-refused or absent heads never; per coldkey the newest
     standing head; the holder kept as its coldkey's extra head; at most
-    CONTENDERS_MAX, the holder always among them."""
+    CONTENDERS_MAX, the holder always among them.
+
+    v5.1: the holder and its fallback are kept from the seat state alone,
+    standing or not (both as extra heads of their coldkey), the fallback
+    right after the holder."""
+    order = order_key(rules)
     seen: dict[str, Contender] = {}
-    for c in sorted(contenders, key=_order):
+    for c in sorted(contenders, key=order):
         if c.head in seen and seen[c.head] != c:
             raise ValueError(f"head {c.head[:16]} given twice with different facts")
         seen[c.head] = c
-    ok = [c for c in seen.values() if c.standing and not c.memo_refused and not c.copy]
+    kept = {holder, fallback} - {None} if rules.v51 else {holder} - {None}
+
+    def eligible(c: Contender) -> bool:
+        if c.memo_refused or c.copy:
+            return False
+        return c.standing or (rules.v51 and c.head in kept)
+    ok = [c for c in seen.values() if eligible(c)]
     newest: dict[str, Contender] = {}
-    for c in sorted(ok, key=_order):
-        if c.head != holder:
+    for c in sorted(ok, key=order):
+        if c.head not in kept:
             newest[c.coldkey] = c          # sorted ascending: the last is the newest
     chosen = list(newest.values())
-    held = next((c for c in ok if c.head == holder), None)
-    chosen.sort(key=_order)
-    if held is not None:
-        chosen = [held] + chosen[: CONTENDERS_MAX - 1]
-    else:
-        chosen = chosen[:CONTENDERS_MAX]
-    return sorted(chosen, key=_order)
+    chosen.sort(key=order)
+    extra = [next((c for c in ok if c.head == h), None)
+             for h in ((holder, fallback) if rules.v51 else (holder,))]
+    extra = [c for c in extra if c is not None]
+    chosen = extra + chosen[: max(0, CONTENDERS_MAX - len(extra))]
+    return sorted(chosen, key=order)
 
 
 def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
            items: Callable[[str, str], Items],
-           baseline_items: Callable[[str], Items]) -> SeatDecisionV5:
+           baseline_items: Callable[[str], Items], *,
+           rules: SeatRules = RULES_V5) -> SeatDecisionV5:
     """The epoch's seat. `items(x, y)` gives the paired items of x over y
-    (S-point units, by stratum); `baseline_items(x)` those of x over B*."""
+    (S-point units, by stratum); `baseline_items(x)` those of x over B*.
+    `rules` says whether v5's or v5.1's seat rules decide it (`rules_for`)."""
     if type(epoch) is not int:
         raise TypeError("epoch must be an int")
-    pool = select(contenders, state.holder)
+    v51 = rules.v51
+    order = order_key(rules)
+    fallback = state.fallback if v51 else None
+    reverted = tuple(state.reverted) if v51 else ()
+    pool = select(contenders, state.holder, fallback=fallback, rules=rules)
     by_head = {c.head: c for c in contenders}
     cache: dict[tuple, seat_bound.Bound] = {}
+    n_min = int(N_MIN_V5_1 if v51 else N_MIN)    # read here: N_MIN (v5) or N_MIN_V5_1
 
     def bound(key: tuple, fn: Callable[[], Items], margin: int) -> seat_bound.Bound:
         k = key + (margin,)
         if k not in cache:
-            cache[k] = seat_bound.lower_bound(fn(), margin_units=margin, n_min=N_MIN, n0=N0)
+            cache[k] = seat_bound.lower_bound(fn(), margin_units=margin, n_min=n_min, n0=N0)
         return cache[k]
 
     def over_b(h: str) -> seat_bound.Bound:
@@ -212,7 +308,7 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
             d["reasons"].append("an exact copy of a head another coldkey owns")
         elif c.memo_refused:
             d["reasons"].append("refused by the memorisation check")
-        elif not c.standing:
+        elif not c.standing and not (v51 and c.head in (state.holder, fallback)):
             d["reasons"].append("not standing")
         elif c not in pool:
             d["reasons"].append("not a contender (an older head of its coldkey, or over the cap)")
@@ -221,39 +317,90 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
     history = list(state.history)
     since = state.holder_since
     in_pool = {c.head for c in pool}
+    if fallback is not None and fallback not in in_pool:
+        doc(fallback)["reasons"].append("fallback is not held: dropped")
+        fallback = None
+    reverted_now: list[str] = []
+    event = None
+
+    def revert(h: str, why: str) -> str | None:
+        """v5.1: the seat goes back to the fallback from `h`."""
+        nonlocal fallback
+        doc(h)["reasons"].append(f"reverted from: {why}")
+        reverted_now.append(h)
+        back, fallback = fallback, None
+        return back
 
     # 1. the incumbent
     incumbent = holder if holder in in_pool else None
     if holder is not None and incumbent is None:
-        doc(holder)["reasons"].append("holder does not stand: no incumbent")
-    if incumbent is not None:
+        if v51 and fallback is not None:
+            incumbent, event = revert(holder, "the holder is not a contender"), "revert"
+        else:
+            doc(holder)["reasons"].append("holder does not stand: no incumbent")
+    if incumbent is not None and event is None:
         worse = b_over(incumbent)
         doc(incumbent)["b_over_holder"] = _bound_doc(worse)
         if worse.passes:
-            doc(incumbent)["reasons"].append("shown worse than the best single model: no incumbent")
-            incumbent = None
+            if fallback is not None:
+                incumbent, event = revert(incumbent, "shown worse than the best single model"), \
+                    "revert"
+            else:
+                doc(incumbent)["reasons"].append(
+                    "shown worse than the best single model: no incumbent")
+                incumbent = None
+    # v5.1: the fallback against the holder it backs
+    if v51 and incumbent is not None and fallback is not None and event is None:
+        fb_over = beats(fallback, incumbent, -UPGRADE_UNITS)
+        doc(incumbent)["fallback_over_holder"] = _bound_doc(fb_over)
+        if fb_over.passes:
+            incumbent, event = revert(incumbent, "shown worse than its fallback"), "revert"
+        elif fb_over.n >= n_min and over_b(incumbent).passes:
+            doc(fallback)["reasons"].append("fallback dropped: the holder is proven")
+            fallback = None
     start = incumbent
-    event = None
 
     # 2. upgrade: the holder's own coldkey, newer head, not shown worse
-    if incumbent is not None:
+    if incumbent is not None and event is None:
         own = by_head[incumbent].coldkey
         succ = [c for c in pool if c.coldkey == own and c.head != incumbent
-                and _order(c) > _order(by_head[incumbent])
+                and c.head != fallback and order(c) > order(by_head[incumbent])
                 and (c.predecessor is None or c.predecessor == incumbent)]
-        for c in sorted(succ, key=_order, reverse=True)[:1]:
+        for c in sorted(succ, key=order, reverse=True)[:1]:
             # shown worse: the holder's bound over the successor passes the
             # upgrade margin's magnitude (+1/4); before N_MIN it never passes
             worse = beats(incumbent, c.head, -UPGRADE_UNITS)
-            vb = over_b(c.head)
+            if not v51:
+                vb = over_b(c.head)
+                doc(c.head).update({"holder_over_upgrade": _bound_doc(worse),
+                                    "vs_baseline": _bound_doc(vb)})
+                if worse.passes:
+                    doc(c.head)["reasons"].append("upgrade refused: shown worse than the holder")
+                elif not vb.passes:
+                    doc(c.head)["reasons"].append(
+                        "upgrade refused: does not beat the best single model")
+                else:
+                    doc(c.head)["reasons"].append(
+                        "upgraded the holder (same coldkey, not shown worse)")
+                    incumbent, event = c.head, "upgrade"
+                continue
+            bw = b_over(c.head)
             doc(c.head).update({"holder_over_upgrade": _bound_doc(worse),
-                                "vs_baseline": _bound_doc(vb)})
-            if worse.passes:
+                                "b_over_upgrade": _bound_doc(bw)})
+            if c.head in reverted:
+                doc(c.head)["reasons"].append("upgrade refused: the seat reverted from it")
+            elif not c.live:
+                doc(c.head)["reasons"].append("upgrade refused: not served this epoch")
+            elif worse.passes:
                 doc(c.head)["reasons"].append("upgrade refused: shown worse than the holder")
-            elif not vb.passes:
-                doc(c.head)["reasons"].append("upgrade refused: does not beat the best single model")
+            elif bw.passes:
+                doc(c.head)["reasons"].append(
+                    "upgrade refused: shown worse than the best single model")
             else:
-                doc(c.head)["reasons"].append("upgraded the holder (same coldkey, not shown worse)")
+                doc(c.head)["reasons"].append(
+                    "upgraded the holder (same coldkey, live, not shown worse)")
+                if over_b(incumbent).passes:
+                    fallback = incumbent
                 incumbent, event = c.head, "upgrade"
 
     # 3. the walk, earliest first commit first
@@ -262,6 +409,8 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
     for c in pool:
         if c.head == incumbent or (event == "upgrade" and c.head == start):
             continue
+        if v51 and (c.head == fallback or c.head == holder):
+            continue
         d = doc(c.head)
         vb = over_b(c.head)
         d["vs_baseline"] = _bound_doc(vb)
@@ -269,6 +418,11 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
             vs = beats(c.head, incumbent, TAKE_UNITS)
             d["vs_holder"] = _bound_doc(vs)
             d["vs_holder_head"] = incumbent
+            if not vs.passes and v51 and fallback is not None:
+                vf = beats(c.head, fallback, TAKE_UNITS)
+                d["vs_fallback"] = _bound_doc(vf)
+                if vf.passes:
+                    vs = vf
             if not vs.passes:
                 d["reasons"].append(f"does not beat {incumbent[:16]} by the margin")
                 continue
@@ -279,20 +433,29 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
         incumbent, took = c.head, True
     if took:
         event = "fill" if before_walk is None else "take"
+        fallback = None
 
     # 4. the new state: a replaced or demoted holder goes to the history; an
-    # upgraded one does not (its successor keeps the place and the since)
+    # upgraded one does not (its successor keeps the place and the since), nor
+    # does a head the seat reverted from (v5.1)
     if took and before_walk is not None:
         history = [before_walk] + history
-    elif holder is not None and before_walk is None:
+    elif holder is not None and before_walk is None and holder not in reverted_now:
         history = [holder] + history
     seen_h: set[str] = set()
-    history = [h for h in history if h != incumbent and not (h in seen_h or seen_h.add(h))]
+    history = [h for h in history if h != incumbent and h not in reverted_now
+               and not (h in seen_h or seen_h.add(h))]
     if incumbent is None:
         since = None
     elif took:
         since = epoch
     history = tuple(history[:HISTORY_MAX])
+    if fallback == incumbent:
+        fallback = None
+    if v51:
+        seen_r: set[str] = set()
+        reverted = tuple(h for h in [*reverted_now, *reverted]
+                         if h != incumbent and not (h in seen_r or seen_r.add(h)))[:REVERTED_MAX]
 
     # 5. pay
     def paid(h: str | None) -> bool:
@@ -301,7 +464,13 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
             return False
         ok = over_b(h)
         doc(h)["paid_vs_baseline"] = _bound_doc(ok)
-        return ok.passes
+        if ok.passes:
+            return True
+        if v51 and h == incumbent and fallback is not None and ok.n < n_min:
+            fb = over_b(fallback)
+            doc(h)["paid_through_fallback"] = _bound_doc(fb)
+            return fb.passes
+        return False
 
     payable = tuple(h for h in (incumbent, *history) if h is not None and paid(h))
     if event is None:
@@ -314,10 +483,15 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
         "order": [c.head for c in pool],
         "burned": incumbent not in payable,
         "constants": {"take_margin": str(TAKE_MARGIN), "upgrade_margin": str(UPGRADE_MARGIN),
-                      "n_min": N_MIN, "n0": N0, "contenders_max": CONTENDERS_MAX},
+                      "n_min": n_min, "n0": N0, "contenders_max": CONTENDERS_MAX},
         "heads": {h: heads_doc[h] for h in sorted(heads_doc)},
     }
-    return SeatDecisionV5(epoch, event, incumbent, since, history, payable, evidence)
+    if v51:
+        evidence["rules"] = "v5.1"
+        evidence["fallback"] = fallback
+        evidence["reverted"] = list(reverted)
+    return SeatDecisionV5(epoch, event, incumbent, since, history, payable, evidence,
+                          fallback if v51 else None, reverted if v51 else ())
 
 
 def weights(decision: SeatDecisionV5, serving_uid: Mapping[str, int], *,

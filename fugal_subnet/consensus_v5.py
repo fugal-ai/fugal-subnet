@@ -1,8 +1,10 @@
-"""Protocol v5's part of the consensus digest (skeleton).
+"""Protocol v5's part of the consensus digest.
 
 Like consensus_v4: v5's constants and pinned files form a separate `v5`
-section of the fingerprint, present only for an epoch at or after the v5
-activation block, so a v1-v4 epoch's digest is byte for byte what it was.
+section of the fingerprint. It is live from protocol v5.1 (v0.11.0): an epoch
+at or after config.v5_1_block carries it in its record and its digest
+(fingerprint.environment_fingerprint(v51=True)); every earlier epoch's record
+and digest are byte for byte what they were.
 
     activation  the compiled finney block and the variable other chains read
     constants   every name in REGISTERED, read off its module, canonical JSON
@@ -48,6 +50,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         # v0.11.0: protocol v5.1 from this block (v5_rules)
         "FINNEY_V5_1_BLOCK",
+        # v5.1's seat: the minimum paired questions and the reverted heads kept
+        "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         # the protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): where the
         # fold starts, its lead and the switches it may set
         "FINNEY_SCHEDULE_FROM_BLOCK", "SCHEDULE_LEAD_EPOCHS", "SCHEDULE_SWITCHES",
@@ -64,9 +68,12 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     "fugal_subnet.seat_v5": (
         "TAKE_MARGIN", "UPGRADE_MARGIN", "N_MIN", "N0", "CONTENDERS_MAX", "SEAT_SHARES",
         "HISTORY_MAX", "TAKE_UNITS", "UPGRADE_UNITS", "PAID_FRACTION",
+        # v5.1 (from FINNEY_V5_1_BLOCK)
+        "N_MIN_V5_1", "REVERTED_MAX",
     ),
-    # The v5 menu step's one category (validator._v5_menu_category_of).
-    "neurons.validator": ("V5_MENU_CATEGORY",),
+    # A cell whose usable votes all failed counts as a wrong answer at no cost
+    # only with this many coldkeys among them.
+    "fugal_subnet.exam_v5": ("FAILED_CELL_MIN_VOTERS",),
     # v0.11.0: the v5.1 switch (its block is FINNEY_V5_1_BLOCK, above).
     "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
     "fugal_subnet.v5_epoch": (
@@ -74,6 +81,10 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "NANO", "EPOCH_INTERVAL",
         "FRESH_RESERVE_EPOCHS", "BLOCKS_PER_EPOCH", "SENIORITY_BASE",
         "SPEC_KEY", "COSTS_KEY", "RECORD_KEY", "SEAT_KEY", "BASELINE_KEY", "HEADS_KEY",
+        # the v5 menu step's one category (validator._v5_menu_category_of)
+        "MENU_CATEGORY",
+        # v5.1: the tie key's domains (tie_key, backfill_tie)
+        "TIE_DOMAIN", "TIE_BACKFILL_DOMAIN",
     ),
 }
 

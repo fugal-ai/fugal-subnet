@@ -2085,6 +2085,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     coldkey_of=coldkey_of, v5_inputs=v5_inputs,
                     commit_blocks=v5_blocks, raw_commit_blocks=raw_blocks,
                     v51_block=v51_block,
+                    boundary_hash_of=_v5_boundary_hash_reader(
+                        subtensor, blocks_per_epoch, {epoch_index: str(block_hash)}),
+                    head_fetch=_v4_head_publication(netuid),
                     burn_uid=burn_uid,
                     published=v4_view,
                     pooled=_v4_pool(v4_menu.state, verified_proofs=verified_proofs,
@@ -2319,6 +2322,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 exploration=exploration_for_reveal,
                 frame_excluded_coldkeys=sorted({coldkey_of[uid] for uid in suspicious}),
                 protocol_version=protocol_version,
+                v51=_v51_epoch(protocol_version, epoch_index, v51_block),
                 v2_fields=(
                     {**v2_result.reveal,
                      "frame_mix_weights": dict(sorted(mix.items())),
@@ -4186,7 +4190,9 @@ def _v5_category_of(v5_inputs: _V5Inputs | None) -> dict:
     return {q: arena_sets.dataset_key(g) for q, g in v5_inputs.gold.items()}
 
 
-V5_MENU_CATEGORY = "arena"
+# v5's one menu-step category, defined in v5_epoch (MENU_CATEGORY) so the v5
+# consensus section reads it without importing this script.
+from fugal_subnet.v5_epoch import MENU_CATEGORY as V5_MENU_CATEGORY  # noqa: E402
 
 
 def _v5_menu_category_of(v5_inputs: _V5Inputs | None) -> dict:
@@ -4236,18 +4242,53 @@ def _v5_commit_blocks(boundary_block: int, fix_block: int | None, *, seniority: 
     return (raw if raw_blocks else seniority), raw_blocks
 
 
+def _v51_epoch(protocol_version: int, epoch_index: int, v51_block: int | None) -> bool:
+    """Whether this epoch is protocol v5.1 (v5_rules.active on a v5 epoch)."""
+    from fugal_subnet import v5_rules
+
+    return int(protocol_version) >= 5 and v5_rules.active(epoch_index, v51_block)
+
+
+class V5HeadsMissing(RuntimeError):
+    """v5.1: a seat head's bytes are not held and cannot be fetched, so this
+    node cannot build the exam spec the root builds: the epoch is not scored
+    here (the loop retries; a node that stays behind resyncs from the root)."""
+
+
+def _v5_boundary_hash_reader(subtensor, blocks_per_epoch: int, known: dict[int, str]):
+    """epoch index -> the block hash of its boundary (subtensor.get_block_hash),
+    cached in `known` ({epoch index: hash}). Raises when the chain gives none."""
+    def read(epoch: int) -> str:
+        e = int(epoch)
+        if e not in known:
+            h = subtensor.get_block_hash(e * int(blocks_per_epoch))
+            if not h:
+                raise LookupError(f"no block hash for the boundary of epoch {e}")
+            known[e] = str(h)
+        return known[e]
+    return read
+
+
 def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_proofs: dict,
               verified_heads: dict, head_hashes: dict, coldkey_of: dict, commit_blocks: dict,
               raw_commit_blocks: bool = True, v51_block: int | None = None,
+              boundary_hash_of=None, head_fetch=None,
               v5_inputs: _V5Inputs | None, burn_uid: int, pooled, published):
     """Protocol v5's scoring of one epoch (v5_epoch): the votes of the
     verified proofs, the seat and weights, and the spec of epoch + SPEC_LAG.
     `published` is the epoch's published set (memo_v4.Published, the view
     its plan drew on): the memorisation rule reads it (v5_epoch).
     Returns (result, uids, weights, commit): `commit` advances `node` (called
-    at the loop's commit point, after the reveal and the weights)."""
+    at the loop's commit point, after the reveal and the weights).
+
+    v5.1 (from `v51_block`): `boundary_hash_of(epoch index)` gives an epoch
+    boundary's block hash (the heads' tie keys, v5_epoch.tie_key), and
+    `head_fetch(sha256)` the root's published bytes of a seat head this node
+    does not hold; when the holder's or fallback's bytes cannot be had the
+    epoch is not scored here (V5HeadsMissing) rather than scored on a spec
+    the root's would not match."""
     from fugal_subnet import menu_state as ms
-    from fugal_subnet import v5_epoch
+    from fugal_subnet import v5_epoch, v5_rules
     from fugal_subnet.head_eval import load_head_v4
 
     if v5_inputs is None:
@@ -4281,11 +4322,30 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     bench = _v5_category_of(v5_inputs)
     full = [e.id for e in state.entries if ms.is_full(e)]
     first_published = v5_epoch.published_reader(published)
+    v51 = v5_rules.active(epoch_index, v51_block)
+    tie_of = None
+    if v51:
+        if boundary_hash_of is None:
+            raise RuntimeError(f"epoch {epoch_index} is protocol v5.1 but no reader of "
+                               "boundary block hashes was given")
+
+        def tie_of(head, hotkey, block):
+            return v5_epoch.tie_key(boundary_hash_of(v5_epoch.tie_epoch(block)), head, hotkey)
     result = v5_epoch.score_epoch(
         epoch=epoch_index, state=node.seat, heads=node.heads, record=record,
         window=node.records, served=served, full_entries=full,
         stratum_of=lambda q: bench.get(q, ""), burn_uid=burn_uid,
-        first_published=first_published, raw_commit_blocks=raw_commit_blocks)
+        first_published=first_published, raw_commit_blocks=raw_commit_blocks,
+        v51_block=v51_block, nonce=nonce, tie_of=tie_of)
+    if v51:
+        # The seat follows the file: the holder's and fallback's picks are
+        # needed whether or not their miners served this epoch.
+        d0 = result.decision
+        missing = node.ensure_heads([h for h in (d0.holder, d0.fallback) if h], head_fetch)
+        if missing:
+            raise V5HeadsMissing(f"epoch {epoch_index}: the bytes of seat head(s) "
+                                 f"{[h[:16] for h in missing]} are not held here and could not "
+                                 "be fetched from the head publication; not scored here")
     # The next exam, from the heads verified by now.
     loaded = {}
     for h, data in node.head_bytes.items():
@@ -4304,7 +4364,8 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             baseline=result.baseline,
             first_published=first_published,
             used=v5_epoch.spec_questions([*(s for s, _c in node.specs.values()),
-                                          *(r.spec for r in node.records), spec]))
+                                          *(r.spec for r in node.records), spec]),
+            v51_block=v51_block)
     except Exception as e:  # noqa: BLE001 - no exam then; never the epoch
         logger.error("Epoch %d: the exam spec of epoch %d could not be built (%s: %s); that "
                      "epoch is coverage only", epoch_index, epoch_index + v5_epoch.SPEC_LAG,

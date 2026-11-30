@@ -44,6 +44,7 @@ are canonical JSON-able values.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -74,6 +75,9 @@ RECORD_KEY = "votes_v5"            # this epoch's EpochRecord
 SEAT_KEY = "seat_v5"               # the decision's evidence and the new seat state
 BASELINE_KEY = "baseline_v5"       # B* and the single-entry table
 HEADS_KEY = "heads_v5"             # what the seat knows of every head
+# v5's one menu-step category (neurons.validator.V5_MENU_CATEGORY, its
+# _v5_menu_category_of): every v5 question's token means pool in it.
+MENU_CATEGORY = "arena"
 
 
 # --- votes ----------------------------------------------------------------------------------
@@ -275,26 +279,76 @@ def baseline_entry(records: Sequence[EpochRecord], full: Iterable[str]) -> tuple
 @dataclass(frozen=True)
 class HeadFacts:
     """What the seat knows of a head: its owner (the coldkey of its first
-    commitment), the hotkey that committed it then, that block, and the last
-    epoch it was verified in."""
+    commitment), the hotkey that committed it then, that block, the last
+    epoch it was verified in, and (v5.1) its tie key (`tie_key`; None before
+    v5.1)."""
 
     head: str
     coldkey: str
     hotkey: str
     first_commit_block: int
     last_seen: int
+    tie: str | None = None
 
     def to_reveal(self) -> list:
-        return [self.coldkey, self.hotkey, int(self.first_commit_block), int(self.last_seen)]
+        row = [self.coldkey, self.hotkey, int(self.first_commit_block), int(self.last_seen)]
+        return row if self.tie is None else [*row, self.tie]
 
 
 def heads_from_reveal(doc: Mapping | None) -> dict[str, HeadFacts]:
+    """The head book a reveal published: rows of 4 fields (v5) or 5 (v5.1,
+    with the tie key)."""
     out = {}
-    for h, (ck, hk, b, seen) in sorted((doc or {}).items()):
+    for h, row in sorted((doc or {}).items()):
+        if not isinstance(row, (list, tuple)) or len(row) not in (4, 5):
+            raise ValueError("a published head is [coldkey, hotkey, block, last_seen(, tie)]")
+        ck, hk, b, seen = row[:4]
+        tie = row[4] if len(row) == 5 else None
         if type(b) is not int or type(seen) is not int:
             raise ValueError("a published head's blocks and epochs are ints")
-        out[str(h)] = HeadFacts(str(h), str(ck), str(hk), b, seen)
+        if tie is not None and (type(tie) is not str or not _HEX64.fullmatch(tie)):
+            raise ValueError("a published head's tie key is 64 lowercase hex characters")
+        out[str(h)] = HeadFacts(str(h), str(ck), str(hk), b, seen, tie)
     return out
+
+
+# --- v5.1: the tie key -----------------------------------------------------------------------
+#
+# Heads whose first commitments share a block are ordered (seat_v5's walk and
+# cap, and who owns a head committed twice in one block) by a key no
+# committer could have known when it committed: a hash over the block hash of
+# the first epoch boundary at or after the commitment's block. Heads already
+# in the book when v5.1 starts get the key from that epoch's nonce instead
+# (`backfill_tie`). The key is published with the head (heads_v5's fifth
+# field), so a node rebuilding from reveals reads it rather than recomputing.
+
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+TIE_DOMAIN = "fugal-v5.1-tie"
+TIE_BACKFILL_DOMAIN = "fugal-v5.1-tie-backfill"
+
+
+def tie_epoch(block: int) -> int:
+    """The epoch whose boundary block hash keys a commitment at `block`: the
+    first boundary at or after it."""
+    b = int(block)
+    if b < 0:
+        raise ValueError("a block is not negative")
+    return -(-b // BLOCKS_PER_EPOCH)
+
+
+def tie_key(boundary_hash: str, head: str, hotkey: str) -> str:
+    """The tie key of `head` first committed by `hotkey`, from the block hash
+    of `tie_epoch(its block)`'s boundary."""
+    h = str(boundary_hash).lower()
+    h = h[2:] if h.startswith("0x") else h
+    return hashlib.sha256(f"{TIE_DOMAIN}:{h}:{head}:{hotkey}".encode()).hexdigest()
+
+
+def backfill_tie(nonce: bytes, head: str, hotkey: str) -> str:
+    """The tie key of a head already in the book at v5.1's first epoch, from
+    that epoch's nonce."""
+    return hashlib.sha256(
+        f"{TIE_BACKFILL_DOMAIN}:{bytes(nonce).hex()}:{head}:{hotkey}".encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -310,20 +364,35 @@ class Served:
 
 
 def observe(heads: Mapping[str, HeadFacts], served: Sequence[Served],
-            epoch: int) -> dict[str, HeadFacts]:
+            epoch: int, *, keep: Iterable[str] = (),
+            tie_of: Callable[[str, str, int], str] | None = None) -> dict[str, HeadFacts]:
     """The head book after epoch `epoch`: a head first committed by the
     earliest commitment seen of it (its owner); `last_seen` moves on when the
     owner's coldkey served it this epoch (a copy served by another coldkey
-    does not keep it standing). Heads unseen for the whole window are dropped."""
+    does not keep it standing). Heads unseen for the whole window are dropped.
+
+    v5.1: `tie_of(head, hotkey, block)` gives a commitment's tie key; claims
+    in one block are taken in tie-key order (the first owns the head), and a
+    new owner's facts carry its key. Heads in `keep` (the seat's holder and
+    fallback) are never dropped."""
     out = dict(heads)
-    for s in sorted(served, key=lambda s: (s.commit_block, s.head, s.hotkey)):
+    if tie_of is None:
+        claims = [(s, None) for s in sorted(served, key=lambda s: (s.commit_block, s.head,
+                                                                    s.hotkey))]
+    else:
+        keyed = [(s, str(tie_of(s.head, s.hotkey, s.commit_block))) for s in served]
+        claims = sorted(keyed, key=lambda t: (t[0].commit_block, t[1], t[0].head, t[0].hotkey))
+    for s, tie in claims:
         h = out.get(s.head)
         if h is None or s.commit_block < h.first_commit_block:
-            out[s.head] = HeadFacts(s.head, s.coldkey, s.hotkey, s.commit_block, epoch)
+            out[s.head] = HeadFacts(s.head, s.coldkey, s.hotkey, s.commit_block, epoch, tie)
             continue
         if s.coldkey == h.coldkey:
-            out[s.head] = HeadFacts(h.head, h.coldkey, h.hotkey, h.first_commit_block, epoch)
-    return {h: f for h, f in sorted(out.items()) if f.last_seen > epoch - WINDOW_EPOCHS}
+            out[s.head] = HeadFacts(h.head, h.coldkey, h.hotkey, h.first_commit_block, epoch,
+                                    h.tie)
+    kept = set(keep)
+    return {h: f for h, f in sorted(out.items())
+            if f.last_seen > epoch - WINDOW_EPOCHS or h in kept}
 
 
 def contenders(heads: Mapping[str, HeadFacts], served: Sequence[Served],
@@ -338,7 +407,7 @@ def contenders(heads: Mapping[str, HeadFacts], served: Sequence[Served],
     for h, f in sorted(heads.items()):
         out.append(seat_v5.Contender(
             head=h, coldkey=f.coldkey, hotkey=f.hotkey, first_commit_block=f.first_commit_block,
-            standing=f.last_seen > epoch - STANDING_EPOCHS, live=h in live))
+            standing=f.last_seen > epoch - STANDING_EPOCHS, live=h in live, tie=f.tie or ""))
     return out
 
 
@@ -373,7 +442,7 @@ def raw_commit_book(heads: Mapping[str, HeadFacts]) -> dict[str, HeadFacts]:
     seniority key recorded by v0.8.0 becomes its commit block (key %
     SENIORITY_BASE); a raw block is unchanged."""
     return {h: f if f.first_commit_block < SENIORITY_BASE else HeadFacts(
-        f.head, f.coldkey, f.hotkey, f.first_commit_block % SENIORITY_BASE, f.last_seen)
+        f.head, f.coldkey, f.hotkey, f.first_commit_block % SENIORITY_BASE, f.last_seen, f.tie)
         for h, f in heads.items()}
 
 
@@ -476,7 +545,9 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
                 record: EpochRecord, window: Sequence[EpochRecord], served: Sequence[Served],
                 full_entries: Iterable[str], stratum_of: Callable[[str], str], burn_uid: int,
                 first_published: Callable[[str], int | None],
-                raw_commit_blocks: bool = True) -> V5Result:
+                raw_commit_blocks: bool = True, v51_block: int | None = None,
+                nonce: bytes | None = None,
+                tie_of: Callable[[str, str, int], str] | None = None) -> V5Result:
     """Epoch `epoch`'s seat and weights. `window` is the earlier epochs'
     records (this epoch's `record` is added); `heads` the book before this
     epoch; `first_published` the published set as of this epoch
@@ -485,15 +556,31 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
 
     `raw_commit_blocks` (v0.8.1, from config.v5_commit_fix_block): `served`
     carries raw commitment blocks, the book's v0.8.0 seniority keys are read
-    as their blocks, and a block's epoch is slicer's. False replays v0.8.0."""
+    as their blocks, and a block's epoch is slicer's. False replays v0.8.0.
+
+    v5.1 (deciding epoch at or after `v51_block`, seat_v5.rules_for): the
+    holder and fallback stay in the book; heads already in it get their tie
+    key from `nonce` (`backfill_tie`) and new ones from `tie_of(head,
+    hotkey, block)` (`tie_key` on the boundary hash of `tie_epoch(block)`);
+    the seat is decided by v5.1's rules."""
+    rules = seat_v5.rules_for(epoch, v51_block)
     if raw_commit_blocks:
         heads = raw_commit_book(heads)
-    book = observe(heads, served, epoch)
+    keep: tuple[str, ...] = ()
+    if rules.v51:
+        if tie_of is None or nonce is None:
+            raise ValueError(f"epoch {epoch} is under v5.1: the tie keys need tie_of and nonce")
+        heads = {h: f if f.tie is not None else HeadFacts(
+            f.head, f.coldkey, f.hotkey, f.first_commit_block, f.last_seen,
+            backfill_tie(nonce, f.head, f.hotkey)) for h, f in heads.items()}
+        keep = tuple(h for h in (state.holder, state.fallback) if h is not None)
+    book = observe(heads, served, epoch, keep=keep, tie_of=tie_of if rules.v51 else None)
     recs = window_of([*[r for r in window if r.epoch != record.epoch], record], epoch)
     base, table = baseline_entry(recs, full_entries)
     items, base_items = item_sources(recs, book, stratum_of, first_published,
                                      commit_epoch if raw_commit_blocks else commit_epoch_v080)
-    decision = seat_v5.decide(state, epoch, contenders(book, served, epoch), items, base_items)
+    decision = seat_v5.decide(state, epoch, contenders(book, served, epoch), items, base_items,
+                              rules=rules)
     uids, weights = seat_v5.weights(decision, serving_uids(book, served), burn_uid=burn_uid)
     reveal = {
         SEAT_KEY: {"state": decision.state.to_reveal(), "evidence": _jsonable(decision.evidence)},
@@ -531,7 +618,8 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
               loaded: Mapping[str, object], state_menu, hidden_of: Callable[[Sequence[str]], object],
               by_dataset: Mapping[str, Sequence[str]], weights_ppm: Mapping[str, int],
               baseline: str, first_published: Callable[[str], int | None],
-              used: Iterable[str] = ()) -> tuple[ExamSpec, dict]:
+              used: Iterable[str] = (), v51_block: int | None = None
+              ) -> tuple[ExamSpec, dict]:
     """(the spec of epoch + SPEC_LAG, its pick costs in nanodollars).
 
     The candidate questions are the reserve's (`reserve`: unpublished by
@@ -541,15 +629,23 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     candidate questions with its own lam on this epoch's menu
     (`exam_v5.exam_picks`); a contender whose bytes are not at hand
     (`loaded`) is left out. The ring is this epoch's verified (hotkey,
-    coldkey) pairs."""
+    coldkey) pairs.
+
+    v5.1 (the deciding epoch `epoch` at or after `v51_block`): the contenders
+    are v5.1's (the holder and its fallback kept from the seat state), and a
+    pick of a PROVISIONAL menu entry is a pick too (v5: only full entries),
+    so a head's row for a new entry is scored from its first exam."""
     from fugal_subnet import menu_state as _ms
+
+    rules = seat_v5.rules_for(epoch, v51_block)
 
     spec_epoch = int(epoch) + SPEC_LAG
     key = spec_nonce(nonce, spec_epoch)
     fresh = reserve(by_dataset, first_published, used)
     pool = exam_v5.draw_exam(key, fresh, weights_ppm,
                              exam_size(sum(len(v) for v in fresh.values())))
-    chosen = seat_v5.select(contenders(heads, served, epoch), decision.holder)
+    chosen = seat_v5.select(contenders(heads, served, epoch), decision.holder,
+                            fallback=decision.fallback, rules=rules)
     picks: dict[str, tuple[str, ...]] = {}
     if pool:
         hidden = hidden_of(pool)
@@ -561,7 +657,7 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
                 picks[c.head] = exam_v5.exam_picks(head, state_menu, hidden)
             except ValueError:
                 continue
-    entries = [e.id for e in state_menu.entries if _ms.is_full(e)]
+    entries = [e.id for e in state_menu.entries if rules.v51 or _ms.is_full(e)]
     ring = sorted({(s.hotkey, s.coldkey) for s in served})
     spec = exam_v5.build_spec(spec_epoch, key, picks, entries, pool, ring, baseline)
     costs = {e: int(c * NANO) for e, c in sorted(_ms.pick_costs(state_menu).items())}

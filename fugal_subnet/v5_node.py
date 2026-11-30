@@ -95,6 +95,30 @@ class V5Node:
             f.write(bytes(data))
         os.replace(tmp, path)
 
+    def ensure_heads(self, hashes, fetch: Callable[[str], bytes | None] | None) -> list[str]:
+        """Make sure the bytes of each head in `hashes` are held: a head not
+        held is fetched (`fetch(sha256)`, the root's head publication) and
+        kept when its bytes hash to its name and are not too big. Returns the
+        hashes still not held (v5.1: the epoch is then not scored here)."""
+        missing = []
+        for h in sorted({str(x) for x in hashes if x}):
+            if h in self.head_bytes:
+                continue
+            data = None
+            if fetch is not None and _SHA.match(h):
+                try:
+                    data = fetch(h)
+                except Exception as e:  # noqa: BLE001 - reported as missing
+                    logger.warning("Head %s: the publication could not be read (%s: %s)",
+                                   h[:16], type(e).__name__, e)
+            if (data is not None and len(data) <= MAX_HEAD_BYTES
+                    and hashlib.sha256(bytes(data)).hexdigest() == h):
+                self.keep_head(h, bytes(data))
+                logger.info("Head %s: bytes fetched from the head publication", h[:16])
+            else:
+                missing.append(h)
+        return missing
+
     def _load_heads(self) -> None:
         """Read back the kept bytes of the heads in the book: a file whose
         bytes do not hash to its name, or too big, is ignored."""

@@ -269,8 +269,10 @@ def test_no_relay_compose_is_in_the_miners_directory():
     # docker-compose.yaml byte for byte, so a miner who follows the README
     # reproduces the compose hash the approved entry names.
     frozen = sorted(DEPLOY.glob("*.json"))
-    assert [p.name for p in frozen] == ["app-compose.frozen-2026-11-29-finney.json"], (
-        "a frozen relay compose arrives with a release, by the release procedure")
+    assert [p.name for p in frozen] == [
+        "app-compose.frozen-2026-11-29-finney.json",
+        "app-compose.frozen-2026-12-01-finney.json",
+    ], "a frozen relay compose arrives with a release, by the release procedure"
     for path in frozen:
         app = json.loads(path.read_bytes())
         assert app["name"] == "fugal-relay" and app["key_provider"] == "tpm"
@@ -280,19 +282,27 @@ def test_no_relay_compose_is_in_the_miners_directory():
     assert json.loads(frozen[-1].read_bytes())["docker_compose_file"] == COMPOSE
 
 
-def test_the_first_release_is_the_measured_one():
-    """The digest, compose hash and providers of inference-image-v2026.11.29,
-    as measured on a live TD on 2026-11-29 (deploy/relay/README.md)."""
+def test_the_released_relay_images_are_the_measured_ones():
+    """Each released image's frozen compose hash and the digest it pins, as
+    measured on a live TD: image 1 (inference-image-v2026.11.29, 2026-11-29)
+    and image 2 (inference-image-v2026.12.01, 2026-11-30). The checkout's
+    compose and upstream list are image 2's."""
     import hashlib
 
-    frozen = DEPLOY / "app-compose.frozen-2026-11-29-finney.json"
-    assert hashlib.sha256(frozen.read_bytes()).hexdigest() == (
-        "f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d")
+    def sha(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    image1 = DEPLOY / "app-compose.frozen-2026-11-29-finney.json"
+    assert sha(image1) == "f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d"
     assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
-            "a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159") in COMPOSE
+            "a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159"
+            ) in json.loads(image1.read_bytes())["docker_compose_file"]
+    image2 = DEPLOY / "app-compose.frozen-2026-12-01-finney.json"
+    assert sha(image2) == "95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1"
+    assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
+            "51b413534edc5bdd58f5826a06a6af75f93d35a3a3b47c27ea360bde8377c47e") in COMPOSE
     upstreams = ROOT / "fugal_subnet" / "inference" / "relay" / "upstreams.json"
-    assert hashlib.sha256(upstreams.read_bytes()).hexdigest() == (
-        "349473a3afd6bea6db7e9a76e44154753ac293530c73c1fde019efe39a2b7835")
+    assert sha(upstreams) == "c4f2497bbb63e1dcff253d69883c78348cfe36767e06219dd54271360134d036"
 
 
 def test_the_readme_documents_only_flags_the_scripts_have():
@@ -357,13 +367,16 @@ def test_the_entrypoint_starts_answers_health_and_stops_on_sigterm():
 
 def test_the_image_ships_exactly_the_providers_that_passed_a_real_test():
     """The release image lists only the providers that passed a real request
-    through a real attested relay (owner's decision, 2026-11-29): OpenRouter,
-    OpenAI, Anthropic and Google. Each shipped row is its reference row
-    unchanged, so every rule the request-path tests hold for that row holds for
-    the image. Adding a provider is copying its reference row back after its
-    own real test: a new image and a new approved entry."""
+    through a real attested relay: image 1's four (OpenRouter, OpenAI,
+    Anthropic, Google) and the four added in image 2 (Engy, Chutes, SayGM,
+    Cheaper Inference). Each shipped row is its reference row unchanged, so
+    every rule the request-path tests hold for that row holds for the image,
+    and each row's class is the supply label it gives. Adding a provider is
+    copying its reference row back after its own real test: a new image and a
+    new approved entry."""
     from fugal_subnet.inference.relay import upstreams
     from tests.inference_upstreams_reference import (
+        R1_PROVIDERS,
         REFERENCE_FILE,
         RELEASE_PROVIDERS,
         load_reference,
@@ -372,13 +385,24 @@ def test_the_image_ships_exactly_the_providers_that_passed_a_real_test():
     shipped_doc = json.loads(upstreams.UPSTREAMS_FILE.read_text(encoding="utf-8"))
     assert [row["provider"] for row in shipped_doc["upstreams"]] == list(RELEASE_PROVIDERS)
     assert tuple(upstreams.load()) == RELEASE_PROVIDERS == (
-        "anthropic", "openai", "google", "openrouter")
+        "anthropic", "openai", "google", "engy", "chutes", "openrouter",
+        "cheaperinference", "saygm")
+    assert set(R1_PROVIDERS) < set(RELEASE_PROVIDERS), "image 2 keeps every image-1 provider"
     reference_doc = json.loads(REFERENCE_FILE.read_text(encoding="utf-8"))
     assert shipped_doc["schema"] == reference_doc["schema"]
     reference_rows = {row["provider"]: row for row in reference_doc["upstreams"]}
     for row in shipped_doc["upstreams"]:
         assert row == reference_rows[row["provider"]], row["provider"]
+    # the shipped order is the reference list's order
+    reference_order = [row["provider"] for row in reference_doc["upstreams"]]
+    assert sorted(RELEASE_PROVIDERS, key=reference_order.index) == list(RELEASE_PROVIDERS)
+    # the supply label each class gives: a maker is Direct only behind a
+    # miner; a reseller or marketplace is Best price
+    assert {p: u.cls for p, u in upstreams.load().items()} == {
+        "anthropic": "maker", "openai": "maker", "google": "maker",
+        "engy": "marketplace", "chutes": "marketplace", "openrouter": "marketplace",
+        "cheaperinference": "reseller", "saygm": "marketplace"}
     # nothing templated, no cloud token host, no logging check: the Vertex
-    # rows are not in this image
+    # and Bedrock rows are not in this image
     assert all(u.template is None and not u.token_host for u in upstreams.load().values())
     assert set(upstreams.load()) < set(load_reference())

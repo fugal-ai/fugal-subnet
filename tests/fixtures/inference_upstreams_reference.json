@@ -284,9 +284,9 @@
       "wire": "openai"
     },
     {
-      "provider": "examplereseller",
+      "provider": "cheaperinference",
       "class": "reseller",
-      "host": "api.reseller.example",
+      "host": "api.cheaperinference.com",
       "paths": ["/v1/chat/completions"],
       "auth": "bearer",
       "wire": "openai",

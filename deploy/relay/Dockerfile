@@ -2,9 +2,10 @@
 #
 #     docker build -f deploy/relay/Dockerfile .
 #
-# STATUS: the first release image (sha256:a7fda581...0159) was built from this
-# file at commit 7be3d53, whose text differs from this one only in these
-# comment lines. See deploy/relay/README.md, "Release".
+# STATUS: relay image 1 (sha256:a7fda581...0159) and image 2
+# (sha256:51b41353...c47e) were each built from this file at a commit whose
+# text differs from this one only in these comment lines. See
+# deploy/relay/README.md, "Release".
 #
 # Same base, by the same digest, as the miner image (the repository's
 # Dockerfile): one base to review, and a trust store and Python already known

@@ -40,6 +40,10 @@ class Head:
     live: bool = True
     copy: bool = False
     predecessor: str | None = None
+    # v5.1: how many exam questions carry this head's picks (None: all of
+    # them; 0: a head with no items yet), and its tie key.
+    questions: int | None = None
+    tie: str = ""
 
     @property
     def hash(self) -> str:
@@ -50,7 +54,7 @@ class Head:
             head=self.hash, coldkey=self.coldkey, hotkey=f"hk-{self.name}",
             first_commit_block=self.block, standing=self.standing,
             memo_refused=self.memo_refused, predecessor=self.predecessor,
-            live=self.live, copy=self.copy)
+            live=self.live, copy=self.copy, tie=self.tie)
 
 
 class World:
@@ -81,9 +85,11 @@ class World:
         return self.baseline if h == self.baseline.hash else self.heads[h]
 
     def items(self, x: str, y: str) -> dict[str, list[int]]:
-        d = (self.correct(self._head(x)) - self.correct(self._head(y))) * 100 * UNIT
+        hx, hy = self._head(x), self._head(y)
+        d = (self.correct(hx) - self.correct(hy)) * 100 * UNIT
+        k = min(self.n if h.questions is None else int(h.questions) for h in (hx, hy))
         out: dict[str, list[int]] = {s: [] for s in STRATA}
-        for s, v in zip(self.stratum, d.tolist()):
+        for s, v in zip(self.stratum[:k], d.tolist()[:k]):
             out[s].append(int(v))
         return out
 
@@ -91,7 +97,8 @@ class World:
         return self.items(x, self.baseline.hash)
 
     def decide(self, state: seat_v5.SeatStateV5, epoch: int = 100,
-               order: list[str] | None = None) -> seat_v5.SeatDecisionV5:
+               order: list[str] | None = None,
+               rules: seat_v5.SeatRules = seat_v5.RULES_V5) -> seat_v5.SeatDecisionV5:
         heads = [self.heads[h] for h in (order or list(self.heads))]
         return seat_v5.decide(state, epoch, [h.contender() for h in heads],
-                              self.items, self.baseline_items)
+                              self.items, self.baseline_items, rules=rules)

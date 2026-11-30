@@ -1520,6 +1520,102 @@ SEAT_ATTACKS = [
 ]
 
 
+# --- protocol v5.1: the seat (seat_v5.RULES_V5_1) --------------------------------------------
+#
+# On the v5 seat's synthetic world (fugal_subnet/attacks/seat_v5_world.py),
+# at v5.1's rules. Each case returns (held, detail).
+
+
+def _v51(world, state, epoch=100):
+    from fugal_subnet import seat_v5
+
+    return world.decide(state, epoch, rules=seat_v5.RULES_V5_1)
+
+
+def atk_v51_holder_offline_near_copy_refill():
+    """The holder's miner is unreachable for several epochs while a
+    near-copy of its head (another operator, a little luckier) is served."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    w = World()
+    h = w.add(Head("holder", "ck-h", 10, 0.88, standing=False, live=False))
+    w.add(Head("near-copy", "ck-x", 30, 0.89, seed=7))
+    state, held = seat_v5.SeatStateV5(h.hash, 90, ()), []
+    for e in range(100, 106):
+        d = _v51(w, state, e)
+        state = d.state
+        held.append(d.holder == h.hash)
+    return all(held), f"the holder kept the seat in {sum(held)}/{len(held)} epochs"
+
+
+def atk_v51_updates_every_epoch_freeze_takes():
+    """The holder publishes a fresh update every epoch (each with no exam
+    items yet) while a clearly better challenger waits."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    w = World()
+    proven = w.add(Head("proven", "ck-h", 10, 0.82))
+    c = w.add(Head("challenger", "ck-c", 20, 0.94))
+    state = seat_v5.SeatStateV5(proven.hash, 90, ())
+    took = None
+    for i, e in enumerate(range(100, 106)):
+        w.add(Head(f"update{i}", "ck-h", 30 + i, 0.83, questions=0))
+        d = _v51(w, state, e)
+        state = d.state
+        if d.holder == c.hash:
+            took = e
+            break
+    return took == 100, f"the challenger took the seat at {took}"
+
+
+def atk_v51_same_block_order_by_head_hash():
+    """Two heads first committed in one block; one was chosen so that its
+    hash sorts first, which orders v5's walk."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    w = World()
+    a, b = Head("a", "ck-a", 10, 0.88), Head("b", "ck-b", 10, 0.88)
+    ground, other = sorted((a, b), key=lambda x: x.hash)    # `ground` sorts first by hash
+    ground.tie, other.tie = "f" * 64, "0" * 64              # its tie key comes last
+    w.add(ground)
+    w.add(other)
+    d = _v51(w, seat_v5.SeatStateV5())
+    return d.holder == other.hash, (f"filled by {d.holder[:8]}, not the head whose hash sorts "
+                                    f"first ({ground.hash[:8]})")
+
+
+def atk_v51_worse_update_keeps_the_seat():
+    """The holder swaps in a worse head through the update path."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    w = World()
+    proven = w.add(Head("proven", "ck-h", 10, 0.88))
+    worse = w.add(Head("worse", "ck-h", 30, 0.75, questions=0))
+    d1 = _v51(w, seat_v5.SeatStateV5(proven.hash, 90, ()), 100)
+    w.heads[worse.hash].questions = None             # its exam items arrive
+    d2 = _v51(w, d1.state, 101)
+    d3 = _v51(w, d2.state, 102)
+    return (d1.holder == worse.hash and d2.event == "revert" and d2.holder == proven.hash
+            and d3.holder == proven.hash), f"{d1.event}, {d2.event}, {d3.event}"
+
+
+SEAT_V51_ATTACKS = [
+    ("v5.1 seat: the holder offline, a near-copy served",
+     atk_v51_holder_offline_near_copy_refill,
+     "take the seat while its holder's miner cannot be reached", "I3"),
+    ("v5.1 seat: a fresh update every epoch", atk_v51_updates_every_epoch_freeze_takes,
+     "keep a better challenger out by never letting the holder be measured", "I3"),
+    ("v5.1 seat: same-block order by head hash", atk_v51_same_block_order_by_head_hash,
+     "order first in a block by choosing the head's bytes", "I3"),
+    ("v5.1 seat: a worse head through the update path", atk_v51_worse_update_keeps_the_seat,
+     "hold the seat with a worse head", "I3"),
+]
+
+
 # --- protocol v4: the published set's snapshot (fugal_subnet/memo_sync.py) ------------------
 #
 # A TD, and a validator without history, read the published set from bytes
@@ -1827,6 +1923,7 @@ def main() -> int:
     results += [_run_input(n, f, g, i) for n, f, g, i in V4_INPUT_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in PICKS_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_ATTACKS]
+    results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_V51_ATTACKS]
     logging.getLogger("fugal_subnet.memo_sync").setLevel(logging.CRITICAL)
     results += [_run_input(n, f, g, i) for n, f, g, i in PUBLISHED_ATTACKS]
     for r in results:

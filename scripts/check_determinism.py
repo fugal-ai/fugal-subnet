@@ -82,6 +82,8 @@ STAGES = (
     "arena_items_v5",
     "seat_v5",
     "v5_epoch",
+    "seat_v51",
+    "v51_epoch",
     "protocol_schedule",
 )
 
@@ -434,6 +436,8 @@ def run_pipeline(seed: int) -> dict:
         **{stage: _digest(value) for stage, value in _exam_v5(seed).items()},
         "seat_v5": _digest(_seat_v5(seed)),
         "v5_epoch": _digest(_v5_epoch(seed)),
+        "seat_v51": _digest(_seat_v51(seed)),
+        "v51_epoch": _digest(_v51_epoch(seed)),
         "protocol_schedule": _digest(_protocol_schedule(seed)),
     }
 
@@ -671,6 +675,148 @@ def _seat_v5(seed: int) -> list:
     if events[:10] != want or events[10][1] == "best":
         raise SystemExit(f"the seat_v5 stage no longer burns, fills, upgrades, holds off a "
                          f"farm, takes and lapses: {events}")
+    return out
+
+
+def _seat_v51(seed: int) -> list:
+    """Protocol v5.1's seat (seat_v5.RULES_V5_1) over ten epochs of the
+    synthetic world: a same-block pair ordered by its tie keys fills, a fresh
+    update takes the seat at once with the proven holder as its fallback, a
+    worse update reverts to it and is refused afterwards, the holder goes
+    offline and keeps the seat unpaid, and a better head takes it. Under
+    --perturb the contenders and the item strata are fed in reverse."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+
+    def fed(items):
+        return list(reversed(items)) if perturb else list(items)
+
+    w = World(questions=3000, baseline_accuracy=0.80, seed=seed)
+    w.add(Head("p", "ck-p", 10, 0.90, noise=0.0, seed=1, tie="f" * 64))
+    w.add(Head("q", "ck-q", 10, 0.90, noise=0.0, seed=2, tie="0" * 64))
+    state, out, events = seat_v5.SeatStateV5(), [], []
+    for e in range(1, 11):
+        if e == 3:
+            w.add(Head("q2", "ck-q", 20, 0.91, noise=0.0, seed=3, questions=0))
+        if e == 4:
+            w.heads[next(h for h in w.heads if w.heads[h].name == "q2")].questions = 3000
+            w.add(Head("q3", "ck-q", 30, 0.60, noise=0.0, seed=4, questions=0))
+        if e == 5:
+            w.heads[next(h for h in w.heads if w.heads[h].name == "q3")].questions = 3000
+        if e == 6:
+            for h in w.heads.values():
+                if h.name == "q2":
+                    h.standing = h.live = False
+        if e == 8:
+            w.add(Head("best", "ck-b", 40, 0.99, noise=0.2, seed=5))
+        heads = fed([h.contender() for h in w.heads.values()])
+
+        def items(x, y):
+            return dict(fed(w.items(x, y).items()))
+
+        def base(x):
+            return dict(fed(w.baseline_items(x).items()))
+
+        d = seat_v5.decide(state, e, heads, items, base, rules=seat_v5.RULES_V5_1)
+        state = d.state
+        uids, weights = seat_v5.weights(
+            d, {h: i + 1 for i, h in enumerate(sorted(w.heads))}, burn_uid=0)
+        names = {h: w.heads[h].name for h in w.heads}
+        events.append((d.event, names.get(d.holder), names.get(d.fallback)))
+        out.append({"event": d.event, "state": state.to_reveal(), "payable": list(d.payable),
+                    "evidence": d.evidence,
+                    "weights": [list(map(int, uids)), [repr(float(x)) for x in weights]]})
+    want = [("fill", "q", None), ("hold", "q", None), ("upgrade", "q2", "q"),
+            ("upgrade", "q3", "q2"), ("revert", "q2", None), ("burn", "q2", None),
+            ("burn", "q2", None), ("take", "best", None)]
+    if events[:8] != want:
+        raise SystemExit(f"the seat_v51 stage no longer fills by tie key, updates at once, "
+                         f"reverts, keeps an offline holder and takes: {events}")
+    return out
+
+
+def _v51_epoch(seed: int) -> list:
+    """Protocol v5.1's epoch (v5_epoch.score_epoch from its block): the book
+    backfilled with tie keys at the switch, new heads keyed by their
+    boundary hash, the holder kept in the book and the seat while offline,
+    and the rebuild from the reveals (five-field head rows, the seat state's
+    v5.1 fields). Under --perturb served heads, votes and window are fed in
+    reverse."""
+    import hashlib as _h
+
+    from fugal_subnet import exam_v5, seat_v5, v5_epoch, v5_rules
+    from fugal_subnet.exam_v5 import Vote
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+
+    def fed(xs):
+        return list(reversed(list(xs))) if perturb else list(xs)
+
+    bpe = v5_rules.BLOCKS_PER_EPOCH
+    entries = ("m/base", "m/good", "m/best")
+    acc = {"m/base": 50, "m/good": 90, "m/best": 97}
+    cost = {"m/base": 1500, "m/good": 2000, "m/best": 2100}
+    heads = {"a": ("ck-a", 1, 10, "m/good"), "c": ("ck-c", 3, 103 * bpe - 5, "m/best")}
+    voters = [(f"hk-v{i}", f"ck-v{i}") for i in range(5)]
+
+    def right(q, e):
+        d = _h.sha256(f"{seed}|{q}|{e}".encode()).digest()
+        return int.from_bytes(d[:2], "big") % 100 < acc[e]
+
+    def tie_of(head, hotkey, block):
+        bh = _h.sha256(f"{seed}|boundary|{v5_epoch.tie_epoch(block)}".encode()).hexdigest()
+        return v5_epoch.tie_key(bh, head, hotkey)
+
+    v51_block = 102 * bpe
+    state, book, records, reveals, out = seat_v5.SeatStateV5(), {}, [], {}, []
+    for i in range(8):
+        epoch = 100 + i
+        names = (["a"] if i < 5 else []) + (["c"] if i >= 3 else [])
+        ring = voters + [(f"hk-{n}", heads[n][0]) for n in names]
+        hk_ck = dict(ring)
+        pool = [f"q{epoch}-{j}" for j in range(80)]
+        spec = exam_v5.build_spec(epoch, bytes([seed % 256, epoch % 256]),
+                                  {n: [heads[n][3]] * len(pool) for n in ("a", "c")
+                                   if n in names or n == state.holder}, entries, pool, ring,
+                                  "m/base")
+        votes = []
+        for (q, e), hks in spec.assignment.items():
+            for hk in hks:
+                votes.append(Vote(epoch, q, e, hk, hk_ck[hk], 10000 if right(q, e) else 0,
+                                  cost[e], False))
+        cover = [Vote(epoch, f"c{epoch}-{k}-{e}", e, hk, ck,
+                      10000 if right(f"c{epoch}-{k}", e) else 0, cost[e], False)
+                 for e in entries for k in range(10) for hk, ck in voters[1:3]]
+        rec = v5_epoch.EpochRecord(epoch, spec, dict(cost), tuple(fed(votes)),
+                                   tuple(fed(cover)), frozenset())
+        served = fed([v5_epoch.Served(n, heads[n][1], f"hk-{n}", heads[n][0], heads[n][2])
+                      for n in names])
+        old = (seat_v5.N_MIN, seat_v5.N_MIN_V5_1, seat_v5.N0, v5_epoch.BASELINE_MIN_PAIRS)
+        seat_v5.N_MIN = seat_v5.N_MIN_V5_1 = seat_v5.N0 = 100
+        v5_epoch.BASELINE_MIN_PAIRS = 10
+        try:
+            res = v5_epoch.score_epoch(epoch=epoch, state=state, heads=book, record=rec,
+                                       window=fed(records), served=served,
+                                       full_entries=entries, stratum_of=lambda q: q[-1],
+                                       burn_uid=0, first_published=lambda q: None,
+                                       v51_block=v51_block,
+                                       nonce=bytes([seed % 256, epoch % 256]), tie_of=tie_of)
+        finally:
+            (seat_v5.N_MIN, seat_v5.N_MIN_V5_1, seat_v5.N0, v5_epoch.BASELINE_MIN_PAIRS) = old
+        state, book = res.decision.state, res.heads
+        records.append(rec)
+        reveals[epoch] = res.reveal
+        reveals[epoch - v5_epoch.SPEC_LAG] = {**reveals.get(epoch - v5_epoch.SPEC_LAG, {}),
+                                              **v5_epoch.spec_reveal(spec, cost)}
+        out.append({"epoch": epoch, "reveal": res.reveal,
+                    "weights": [list(res.uids), [repr(w) for w in res.weights]]})
+    seat, rebuilt, recs = v5_epoch.rebuild(reveals, 107)
+    if seat != state or rebuilt != book:
+        raise SystemExit("the v51_epoch stage's rebuild from reveals is not the live state")
+    out.append({"rebuilt": [seat.to_reveal(), {h: f.to_reveal() for h, f in rebuilt.items()},
+                            [r.to_reveal() for r in recs]]})
     return out
 
 

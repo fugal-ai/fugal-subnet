@@ -26,7 +26,7 @@ here, and a check that enforces it.**
 
 | | Invariant | Enforced by |
 |---|---|---|
-| **I1** | **Determinism.** Same epoch inputs ⟹ byte-identical scores on any honest validator. | `scripts/check_determinism.py` (both modes, in CI — 35 stages: the live path, and `menu_derivation`, `seat_v4`, `explore_shares_v4`, `endpoint_vote`, `token_means`, `provisional_gates`, `retirement`, `menu_publication`, `head_odds_v4`, `pool_mix_v4`, `bound_v4`, `pick_cost_v4`, `picks_v4`, `memo_v4`, `v4_replay` and `published_v4` for the v4 menu state, the labels, odds and seat, exploration, the menu step's inputs, the menu's publication, heads, the question mix, the seat's one bound, the pick-cost table, the real-picks check, the memorisation check, a re-anchor's replay of its own epochs and the published set as nodes move it, built ahead of v4; `protocol_schedule` for the signed schedule's fold), `fugal_subnet/determinism.py`, `check_safety_invariants.check_epoch_id_single_source`, `slicer.protocol_version_for_boundary` (`tests/test_v2_activation.py`), TEE proof verification (all validators verify the same attested proof) |
+| **I1** | **Determinism.** Same epoch inputs ⟹ byte-identical scores on any honest validator. | `scripts/check_determinism.py` (both modes, in CI — 42 stages: the live path, and `menu_derivation`, `seat_v4`, `explore_shares_v4`, `endpoint_vote`, `token_means`, `provisional_gates`, `retirement`, `menu_publication`, `head_odds_v4`, `pool_mix_v4`, `bound_v4`, `pick_cost_v4`, `picks_v4`, `memo_v4`, `v4_replay` and `published_v4` for the v4 menu state, the labels, odds and seat, exploration, the menu step's inputs, the menu's publication, heads, the question mix, the seat's one bound, the pick-cost table, the real-picks check, the memorisation check, a re-anchor's replay of its own epochs and the published set as nodes move it, built ahead of v4; `protocol_schedule` for the signed schedule's fold; the v5 stages, with `seat_v51` and `v51_epoch` for v5.1's seat and epoch), `fugal_subnet/determinism.py`, `check_safety_invariants.check_epoch_id_single_source`, `slicer.protocol_version_for_boundary` (`tests/test_v2_activation.py`), TEE proof verification (all validators verify the same attested proof) |
 | **I2** | **Bounded ingestion.** No miner-supplied bytes reach deserialization, allocation, or execution without size, shape, and value bounds. | `run_miner_attacks.py`, `tests/test_head_properties.py`, `tests/test_head_v4.py`, `check_safety_invariants.py` (no-pickle) |
 | **I3** | **Monotonic incentive.** A miner cannot raise its score except by routing better or more cheaply, and **no policy that does not read the question can score above zero**. Artifact-keyed evidence with miss=0 prevents selective publication; the burn-in ramp prevents penalty-washing by reset. | Constant-policy frontier (`frontier.py`, `tests/test_frontier.py`, `tests/test_degenerate_constant_policy.py`), the v2 copy rule (`copy_rule.py`, `tests/test_copy_rule.py`), the v2 champion rule (`champion.py`, `tests/test_champion.py`; constant policies are no longer zero by construction in v2, see its entry), commit-reveal, behavioural dedup (global model index), evidence accumulation, `run_attacks.py`, `run_tee_attacks.py` |
 | **I4** | **Non-interference.** A miner cannot lower another miner's score, prevent them being scored, or move the reference they are scored against — including by being present or absent. | `tests/test_non_interference.py`, TEE architecture (no shared model pool), nonce-derived exploration targets, reference frame pooled over time, coldkey-median shared grades from v2 (`tests/test_shared_grades.py`) |
@@ -6804,6 +6804,70 @@ called from the epoch loop): a fresh follower holds the root's state. The
 bytes of the heads in the book are kept beside the state, each checked
 against its sha256 when read back, so a restart still gives the holder and
 the contenders their picks. Check: `tests/test_v5_memo_resync.py`.
+
+### I3 — v5.1: the seat follows the router file (from `FINNEY_V5_1_BLOCK`)
+
+Owner decisions of 2026-11-29 (`docs/decisions/OWNER_DECISIONS.md`): the
+best router as soon as possible after a new model, whoever builds it. From
+the first epoch whose boundary is at or after `config.v5_1_block` (deciding
+epochs, `seat_v5.rules_for`; `fugal_subnet/v5_rules.py`), `seat_v5.decide`
+runs with `RULES_V5_1`. Before it every v5 epoch decides, reveals and digests
+exactly as published (the rules are passed in, never read from a global).
+
+- **The file, not the miner.** The holder and its fallback are contenders
+  from the seat state alone, standing or not, and the head book never drops
+  them (`v5_epoch.observe(keep=...)`). Only a take, B* or the fallback moves
+  the seat. Pay still needs the head live this epoch: an offline holder's
+  share burns.
+- **The holder's update.** A newer head of the holder's coldkey takes the
+  seat in the epoch it is first verified when it is live (served by its
+  owner's coldkey this epoch), not shown worse than the holder (+1/4) nor than
+  B*, and not a head the seat reverted from. Its own bound over B* is no
+  longer required to take: that bound only decides pay.
+- **The fallback** (`seat_v5.state.fallback`). The holder an update replaces
+  becomes the fallback when its own bound over B* passes (an unproven holder
+  keeps the fallback it had; an itemless head never becomes one). Every epoch
+  the fallback is compared with the holder: shown worse than the fallback
+  (+1/4) or than B*, the holder is reverted from (`event` "revert"; it joins
+  `seat_v5.state.reverted`, at most `SEAT_REVERTED_MAX_V5_1`, and never takes
+  the seat again by the update path). The fallback is dropped once the holder,
+  on N_MIN paired questions with it, is not shown worse and its own bound over
+  B* passes. A challenger also takes the seat by beating the fallback by
+  TAKE_MARGIN_V5, so updates that are never measured cannot shut it out.
+- **Pay through the fallback.** The holder is paid while its bound over B*
+  passes, or, while it has fewer than N_MIN baseline questions, while its
+  fallback's does. An update never costs the seat its pay; a worse one is
+  reverted.
+- **N_MIN.** `N_MIN_V5_1` = 1000 paired questions (v5: 2000); N0 unchanged.
+- **Order.** First commit block, then the head's tie key, then the head hash
+  (`seat_v5.order_key`). The tie key (`v5_epoch.tie_key`) is a sha256 over the
+  block hash of the first epoch boundary at or after the commitment's block
+  (`tie_epoch`), the head and the committing hotkey; heads in the book when
+  v5.1 starts take theirs from that epoch's nonce (`backfill_tie`). The same
+  key orders same-block claims of one head (`observe(tie_of=...)`). It is
+  published as `heads_v5`'s fifth field, so a rebuild reads it.
+- **Provisional entries.** `next_spec` counts a pick of a provisional menu
+  entry as a pick (v5: only full entries), so a head's row for a new model is
+  scored from its first exam.
+- **Seat bytes.** A validator that does not hold the holder's or fallback's
+  bytes fetches them from the head publication by hash
+  (`V5Node.ensure_heads`); without them it does not score the epoch
+  (`validator.V5HeadsMissing`) rather than build a spec the root's would not
+  match. The head publisher publishes the v5 seat heads with the reveal that
+  names them, served or not (`head_publisher._reveal_hashes`).
+- **Reveal shapes from the block.** `heads_v5` rows `[coldkey, hotkey,
+  first_commit_block, last_seen, tie]`; `seat_v5.state` adds `fallback` (a
+  head hash, only when set) and `reverted` (a list, only when non-empty);
+  `seat_v5.evidence` adds `rules` "v5.1", `fallback`, `reverted`. Before the
+  block both are exactly v5's.
+- **Digest.** From the block the reveal's `environment` carries the `v5`
+  section (`consensus_v5.section()`) and `consensus_digest` covers it
+  (`fingerprint.environment_fingerprint(v51=True)`). `consensus_v5` no longer
+  imports the validator script (`v5_epoch.MENU_CATEGORY`).
+
+Check: `tests/test_seat_v51.py`, `tests/test_v51_epoch.py`, the `seat_v51` and
+`v51_epoch` determinism stages, `SEAT_V51_ATTACKS` in
+`fugal_subnet/attacks/run_miner_attacks.py`.
 
 ## The protocol schedule (built; off until a release compiles `FINNEY_SCHEDULE_FROM_BLOCK`)
 

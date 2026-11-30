@@ -583,6 +583,7 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         "FINNEY_V5_1_BLOCK", "V5_1_BLOCK_ENV", "V5_1_BLOCK_MALFORMED",
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
+        "IMPLAUSIBLE_VAR_FACTOR_V5_1",
         "ARENA_A_REF_V5", "EXAM_QUESTIONS_V5", "EXAM_BASELINE_QUESTIONS_V5", "EXAM_VOTES_V5",
         "EXAM_CALLS_PER_HOTKEY_V5", "COVERAGE_CALLS_V5", "WINDOW_EPOCHS_V5", "N_MIN_V5", "N0_V5",
         "TAKE_MARGIN_V5", "UPGRADE_MARGIN_V5", "MINER_PAID_FRACTION_V5", "CONTENDERS_MAX_V5",
@@ -814,7 +815,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and (v0.11.0) FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, V5_1_BLOCK_MALFORMED
     # (protocol v5.1's block: v5 only, registered by consensus_v5)
     # and (v0.11.0, v5.1's seat) N_MIN_V5_1, SEAT_REVERTED_MAX_V5_1 (v5 only)
-    "fugal_subnet.config": ("5c489e9b7d2157ed", "2b9b61905b4c5c4f"),
+    # and (v5.1) IMPLAUSIBLE_VAR_FACTOR_V5_1 (the plausibility test's noise
+    # floor: v5 only, registered by consensus_v5)
+    "fugal_subnet.config": ("5d675a9e8ae6eb95", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),

@@ -189,8 +189,16 @@ def axon_gate_notice(stake: float, permit: bool, threshold: float) -> str | None
     miners apply before answering a query (`neurons/miner.py`, `caller_allowed`).
     A refused query is indistinguishable from an absent miner on this side, so
     the one place it can be said is here, before the first epoch."""
-    if stake >= threshold:
+    if stake >= threshold and permit:
         return None
+    if stake >= threshold:
+        return (
+            f"This hotkey has stake {stake:.0f} on the subnet but no validator permit. "
+            "Live miners (v0.11.0 and later) answer only hotkeys that hold a permit and "
+            f"at least {threshold:.0f} stake, so until the chain grants one you receive "
+            "no proofs and see 'No valid proofs received' every epoch with no error on "
+            "either side."
+        )
     permit_note = (" A validator permit does not substitute for it."
                    if permit else "")
     return (
@@ -4294,12 +4302,18 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     if v5_inputs is None:
         raise RuntimeError(f"epoch {epoch_index} is protocol v5 but the v5 pool and embeddings "
                            "were not loaded at startup")
+
     spec, costs, void = exam
+    # v5.1 (v5_rules, keyed on this epoch, the votes' epoch): a vote's cost is
+    # the menu price of its attested tokens, and the plausibility test has a
+    # noise floor.
+    v51 = v5_rules.active(epoch_index, v51_block)
+    prices = v5_epoch.menu_prices(state) if v51 else None
     votes, cover = [], []
     served = []
     for uid in sorted(verified_proofs):
         proof, ck = verified_proofs[uid], coldkey_of.get(uid, "")
-        ex, co = v5_epoch.votes_from_proof(epoch_index, proof, ck)
+        ex, co = v5_epoch.votes_from_proof(epoch_index, proof, ck, prices=prices)
         votes += ex
         cover += co
         h = head_hashes.get(uid)
@@ -4316,13 +4330,13 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     record = v5_epoch.EpochRecord(
         epoch=epoch_index, spec=spec if counts else None, costs_nd=dict(costs) if counts else {},
         votes=tuple(votes), coverage=tuple(cover),
-        flagged=frozenset(v5_epoch.implausible(votes)),
+        flagged=frozenset(v5_epoch.implausible(
+            votes, var_factor=v5_epoch.IMPLAUSIBLE_VAR_FACTOR_V5_1 if v51 else 1)),
         void=None if counts or spec is None else void)
     # The stratum of a question is its RouterArena dataset (arena_sets.dataset_key).
     bench = _v5_category_of(v5_inputs)
     full = [e.id for e in state.entries if ms.is_full(e)]
     first_published = v5_epoch.published_reader(published)
-    v51 = v5_rules.active(epoch_index, v51_block)
     tie_of = None
     if v51:
         if boundary_hash_of is None:
@@ -4331,12 +4345,16 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
 
         def tie_of(head, hotkey, block):
             return v5_epoch.tie_key(boundary_hash_of(v5_epoch.tie_epoch(block)), head, hotkey)
+    # v5.1's reading of the window (None while no v5.1 block is set: v5's).
+    window_rules = None if v51_block is None else v5_epoch.WindowRules(
+        deciding_epoch=epoch_index, v51_block=v51_block,
+        old_gold=_v5_old_gold(v5_inputs))
     result = v5_epoch.score_epoch(
         epoch=epoch_index, state=node.seat, heads=node.heads, record=record,
         window=node.records, served=served, full_entries=full,
         stratum_of=lambda q: bench.get(q, ""), burn_uid=burn_uid,
         first_published=first_published, raw_commit_blocks=raw_commit_blocks,
-        v51_block=v51_block, nonce=nonce, tie_of=tie_of)
+        v51_block=v51_block, nonce=nonce, tie_of=tie_of, window_rules=window_rules)
     if v51:
         # The seat follows the file: the holder's and fallback's picks are
         # needed whether or not their miners served this epoch.
@@ -4382,6 +4400,20 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     def commit():
         node.commit(epoch_index, result, record, next_spec, next_costs)
     return scored, result.uids, result.weights, commit
+
+
+# v5.1 corrects these subsets' gold; defined in v5_epoch (REGRADED_SUBSETS_V5_1),
+# as MENU_CATEGORY is, so consensus_v5 registers it without importing this script.
+from fugal_subnet.v5_epoch import REGRADED_SUBSETS_V5_1 as V51_REGRADED_SUBSETS  # noqa: E402
+
+
+def _v5_old_gold(v5_inputs) -> frozenset:
+    """The pool's question ids whose gold v5.1 corrects (by the pool item's
+    metadata ra_name, V51_REGRADED_SUBSETS)."""
+    gold = getattr(v5_inputs, "gold", None) or {}
+    return frozenset(q for q, item in gold.items()
+                     if str(((item or {}).get("metadata") or {}).get("ra_name", ""))
+                     in V51_REGRADED_SUBSETS)
 
 
 def _v4_gold(slice_gold: dict, gold_answers: dict, expected) -> dict:

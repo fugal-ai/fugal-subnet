@@ -52,9 +52,9 @@ validator:
 - TAO for subnet registration
 - **At least `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet,
   as the chain reports it for your UID: alpha on this subnet plus root TAO
-  at the 0.18 root weight, after childkey inheritance.** A validator permit
-  alone does not qualify. In `--live` a miner's axon answers only hotkeys at
-  or above that floor; below it you receive no proofs and see "No valid
+  at the 0.18 root weight, after childkey inheritance, and a validator
+  permit.** Neither alone qualifies. In `--live` a miner's axon (v0.11.0 and
+  later) answers only hotkeys with a permit and at or above that floor; below it you receive no proofs and see "No valid
   proofs received" every epoch with no error on either side. The validator
   warns at startup when its own stake is below the floor
 - Reliable server with good uptime
@@ -1214,7 +1214,7 @@ finishes in minutes, and prints the overrides it used.
 verification. The epoch is skipped and logged. If it happens every epoch,
 check your stake first: in `--live` miners answer only hotkeys with at least
 `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet as the chain
-reports it, a permit alone does not qualify, and a refused query looks exactly
+reports it and a validator permit (neither alone qualifies), and a refused query looks exactly
 like an absent miner from your side. The startup log says so when it applies.
 
 **Refused at startup on finney** — the message names the cause:

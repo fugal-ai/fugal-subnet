@@ -2175,8 +2175,12 @@ collected close to N shares for one TDX VM each. Diligence 2026-10, finding 5.
    `MIN_VALIDATOR_STAKE` (default 50, in the chain's `total_stake` units for
    the UID: alpha plus 0.18 × root TAO, childkey-inherited) and nothing else;
    a validator permit alone was dropped 2026-11-03 because the chain grants one
-   to any nonzero stake on a young subnet. It refuses to start with the
-   threshold at zero (`neurons/miner.py`, `caller_allowed`). Mock stays open.
+   to any nonzero stake on a young subnet. From v0.11.0 a permit is required
+   as well: only validators read proofs, so stake alone admits no one (the
+   "active validator" notion of `axon_allowlist`, less its recent-weights test,
+   which a new validator cannot pass before it first queries). It refuses to
+   start with the threshold at zero (`neurons/miner.py`, `caller_allowed`).
+   Mock stays open.
 2. **Parameter clause.** `head_distance.relative_distance`, rows aligned by
    model id; below `DEDUP_PARAM_DISTANCE` (0.2) two heads are one. Measured
    (`docs/decisions/HEAD_EFFICACY.md`, experiment 3): independent heads sit at 0.42+,
@@ -4419,7 +4423,9 @@ protocol 4, and the v1-v3 path imports none of the v4 menu modules
 4. **Billed cost is read exactly** (I1). `usage.cost` is read from the
    reply's own text, not through a float, as integer nanodollars rounded half
    up (`runtime.billed_nanodollars`); the serving host is the provider the
-   reply names, bounded. Both are attested per result; neither decides a score.
+   reply names, bounded. Both are attested per result. Protocol v5 read the
+   billed cost as a vote's cost; from v5.1 a vote costs the menu price of its
+   attested tokens and the bill decides nothing ("v5.1: a vote's cost").
 5. **A TD measures no proposal; a provisional entry's calls are bounded**
    (I3, I5, I6). There is no measurement in a v4 proof and no spending
    ceiling: a proof that carries a proposal, or a result with
@@ -6788,12 +6794,84 @@ that comparison no item and never counts as a failure.
 So no operator's re-runs, withheld calls or own grading can move its own
 comparisons. Check: `tests/test_exam_v5.py`.
 
+**From v5.1** (`config.v5_1_block`; each rule keyed on the exam's epoch,
+`v5_rules`):
+
+- **Sized by referees.** A question joins the exam only while every cell so
+  far, its own included, still gets EXAM_VOTES_V5 referees of distinct
+  coldkeys within each hotkey's budget (`exam_v5.build_spec(v51=True)` runs
+  the assignment as the cells grow). Several hotkeys on one coldkey count
+  once per cell, so no exam holds a cell short of referees.
+- **Referees off their own picks, as a preference.** A cell is filled first
+  from coldkeys whose own contender did not pick that entry on that question
+  (owners from the head book, never a spec field: the spec's canonical JSON
+  is v5's), then from pickers if still short (`exam_v5._assign(pickers=)`).
+  The exclusion above already keeps a picker's vote out of its own
+  comparisons, so few coldkeys never empty the exam. The referee draw stays
+  keyed by the boundary-hash nonce.
+- **All-failed means every referee.** A cell is a wrong answer at no cost
+  only when EVERY assigned referee left after the comparison's exclusion
+  returned a failed call, at least FAILED_CELL_MIN_VOTERS of them
+  (`exam_v5._cell_label(assigned=)`); a referee that sent no vote leaves the
+  comparison without an item on that question. Two operators can no longer
+  turn a rival's answer into a wrong one by failing while the third referee
+  is missing.
+
+Check: `tests/test_v51_votes.py`, the v5.1 part of the `exam_spec_v5` and
+`arena_items_v5` stages, `run_miner_attacks` ("v5.1: …").
+
 ### I8 — v5: a TD labels only the cells assigned to it
 
 A v5 TD answers the cells the exam spec assigns to its hotkey (checked
 against the root's committed spec hash) and its coverage share, nothing
 else; a vote for a cell not assigned to the voting hotkey is refused by
 verification. Check: `tests/test_td_v5.py`.
+
+v5.1 changes how the root and every validator BUILD the assignment (sizing
+by referees, referees off their own picks); the TD and verification read it
+from the spec as before (`exam_v5.assigned_cells`), so they need no change
+and a v5 TD answers a v5.1 spec exactly.
+
+### v5.1: a vote's cost is the menu price of its attested tokens
+
+From v5.1 (keyed on the vote's epoch) every exam and coverage vote costs
+floor((prompt_tokens × price_in + completion_tokens × price_out) × 10^9 /
+10^12) nanodollars: the proof's attested token counts (in its hash payload)
+at the entry's price on the menu of the vote's epoch (`menu_state.Entry`
+price_in / price_out, picodollars per token; `v5_epoch.menu_prices`,
+`_cost_nd(prices=)`). Completion tokens include reasoning tokens as the
+provider reports them; retried attempts are summed as the TD records them;
+no cache discount. What a provider or an operator's account billed
+(`provider_cost`) never enters, so a $0 bring-your-own-key account, a
+provider's time-of-day price or the draw of which referee answered no longer
+moves an item; the median of the cell's priced votes is its cost. B* is
+scored on the same priced coverage votes. The row a reveal publishes keeps
+its seven fields with the priced cost, so a follower reads what the root
+read. An entry the epoch's menu does not price (never expected: cells and
+coverage come from the menu) falls back to v5's reading.
+
+**The window across the switch** (`v5_epoch.WindowRules`): when the
+deciding epoch is v5.1, a record of an earlier epoch also drops its
+non-failed votes that cost 0 (billed costs a row cannot re-price) and its
+votes on questions whose gold v5.1 corrects (`validator._v5_old_gold`:
+Ethics_justice, by the pool item's `ra_name`). Before the switch nothing is
+dropped, so every earlier epoch replays as published. Check:
+`tests/test_v51_votes.py`.
+
+### v5.1: the plausibility check has a noise floor and drops only what disagrees
+
+`v5_epoch.implausible` flags a coldkey whose exam labels stray from the
+other coldkeys' on shared cells: (Σy − Σp)² > z² · f · max(Σp(1 − p), 1/(4n)).
+In v5, f = 1. On the published v5 votes (e26600–e26706, 537 coldkey-epochs
+with at least 8 shared cells) the statistic's sd is about 1.23, not 1, and
+at z = 4 four coldkey-epochs that look honest were flagged (largest |z|
+5.97). From v5.1 (keyed on the vote's epoch) f = IMPLAUSIBLE_VAR_FACTOR_V5_1
+= 5/2 (z_eff ≈ 6.3), which flags none of them. A flag in a v5.1 record drops
+only that coldkey's non-failed exam votes whose label is at least half the
+scale from the others' mean on that cell (`v5_epoch.disagreeing`) and its
+coverage votes (a coverage cell has nothing to check it against); its other
+exam votes still count. A v5 record keeps v5's reading (a flag drops the
+coldkey's every vote that epoch). Check: `tests/test_v51_votes.py`.
 
 ### v5 state: rebuilt from the root's reveals
 

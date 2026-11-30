@@ -49,7 +49,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 
-from fugal_subnet import arena_score, config, exam_v5, seat_v5
+from fugal_subnet import arena_score, config, exam_v5, seat_v5, v5_rules
 from fugal_subnet.benchmarks.slicer import blocks_per_epoch
 from fugal_subnet.exam_v5 import ExamSpec, Vote
 
@@ -66,7 +66,12 @@ Y_SCALE = int(config.Y_SCALE_V5)
 BASELINE_MIN_PAIRS = int(getattr(config, "BASELINE_MIN_PAIRS_V5", 100))
 IMPLAUSIBLE_Z = int(config.EXPLORE_PRIVATE_Z)
 IMPLAUSIBLE_MIN_SAMPLES = int(config.EXPLORE_PRIVATE_MIN_SAMPLES_V4)
+# v5.1: the plausibility test's variance is multiplied by this (a noise floor
+# for over-dispersed labels: published v5 votes give the per-coldkey statistic
+# an sd of about 1.23, not 1; INVARIANTS, "v5.1: the plausibility check").
+IMPLAUSIBLE_VAR_FACTOR_V5_1 = Fraction(config.IMPLAUSIBLE_VAR_FACTOR_V5_1)
 NANO = 1_000_000_000
+PICO = 1_000_000_000_000
 
 # Reveal keys.
 SPEC_KEY = "exam_spec_v5"          # {"epoch", "spec", "spec_hash"}: the spec of E + SPEC_LAG
@@ -83,10 +88,23 @@ MENU_CATEGORY = "arena"
 # --- votes ----------------------------------------------------------------------------------
 
 
-def _cost_nd(result) -> int:
-    """A call's cost in nanodollars: what the provider billed when the proof
-    carries it, else the proxy-metered dollars (exact from the attested
-    float), floored."""
+def _cost_nd(result, prices: Mapping[str, tuple[int, int]] | None = None) -> int:
+    """A call's cost in nanodollars.
+
+    v5 (`prices` None): what the provider billed when the proof carries it,
+    else the proxy-metered dollars (exact from the attested float), floored.
+    v5.1 (`prices`, {entry id: (price_in, price_out)} in picodollars per
+    token, the menu of the vote's epoch): the menu price of the call's
+    attested tokens, floor((prompt x price_in + completion x price_out) x
+    10^9 / 10^12). What a provider or an account billed never enters; an
+    entry the menu does not price falls back to v5's reading."""
+    if prices is not None:
+        entry = str(getattr(result, "routed_model", ""))
+        if entry in prices:
+            p_in, p_out = prices[entry]
+            pt = int(getattr(result, "prompt_tokens", 0) or 0)
+            ct = int(getattr(result, "completion_tokens", 0) or 0)
+            return max(0, (pt * int(p_in) + ct * int(p_out)) * NANO // PICO)
     pc = getattr(result, "provider_cost", None)
     if type(pc) is int and pc >= 0:
         return pc
@@ -94,8 +112,18 @@ def _cost_nd(result) -> int:
     return max(0, int(usd * NANO))
 
 
-def votes_from_proof(epoch: int, proof, coldkey: str) -> tuple[list[Vote], list[Vote]]:
-    """(exam votes, coverage votes) of one verified v5 proof."""
+def menu_prices(state) -> dict[str, tuple[int, int]]:
+    """{entry id: (price_in, price_out)}, picodollars per token, of a menu
+    state (menu_state.MenuState): what v5.1 prices a vote at."""
+    return {str(e.id): (int(e.price_in), int(e.price_out)) for e in state.entries}
+
+
+def votes_from_proof(epoch: int, proof, coldkey: str, *,
+                     prices: Mapping[str, tuple[int, int]] | None = None
+                     ) -> tuple[list[Vote], list[Vote]]:
+    """(exam votes, coverage votes) of one verified v5 proof. `prices`
+    (v5.1: the epoch's menu prices, `menu_prices`) prices each call from its
+    attested tokens; None is v5 (`_cost_nd`)."""
     exam: list[Vote] = []
     cover: list[Vote] = []
     hk = str(getattr(proof, "hotkey", ""))
@@ -105,26 +133,22 @@ def votes_from_proof(epoch: int, proof, coldkey: str) -> tuple[list[Vote], list[
         y = int(r.y) if r.y is not None else 0
         v = Vote(epoch=int(epoch), qid=str(r.question_id), entry=str(r.routed_model),
                  hotkey=hk, coldkey=str(coldkey), y=0 if r.failed else y,
-                 cost_nd=_cost_nd(r), failed=bool(r.failed))
+                 cost_nd=_cost_nd(r, prices), failed=bool(r.failed))
         (exam if r.exam else cover).append(v)
     return exam, cover
 
 
-def implausible(votes: Iterable[Vote], *, z: int = IMPLAUSIBLE_Z,
-                min_samples: int = IMPLAUSIBLE_MIN_SAMPLES) -> dict[str, str]:
-    """{coldkey: why} for operators whose exam votes disagree with the other
-    coldkeys' on the same cells by more than z standard deviations.
-
-    For each of a coldkey's non-failed votes on a cell other coldkeys also
-    answered, p is the others' mean label (in [0, 1]) and y its own. It is
-    flagged when (sum y - sum p)^2 > z^2 sum p(1 - p) over at least
-    `min_samples` such votes (explore_pool.private_implausible's test, the
-    reference being the cell's other votes). Exact Fractions."""
+def _plausibility_stats(votes: Iterable[Vote]):
+    """({coldkey: [sum y, sum p, sum p(1-p), n]}, {vote key: p}) over the
+    non-failed votes on cells at least two coldkeys answered; p is the
+    other coldkeys' mean label in [0, 1]. A vote key is (epoch, qid,
+    entry, hotkey)."""
     by_cell: dict[tuple, list[Vote]] = {}
     for v in votes:
         if not v.failed:
             by_cell.setdefault((v.epoch, v.qid, v.entry), []).append(v)
     stats: dict[str, list[Fraction]] = {}
+    ps: dict[tuple, Fraction] = {}
     for vs in by_cell.values():
         if len({v.coldkey for v in vs}) < 2:
             continue
@@ -133,20 +157,92 @@ def implausible(votes: Iterable[Vote], *, z: int = IMPLAUSIBLE_Z,
             if not others:
                 continue
             p = sum(others, Fraction(0)) / len(others)
+            ps[(v.epoch, v.qid, v.entry, v.hotkey)] = p
             s = stats.setdefault(v.coldkey, [Fraction(0), Fraction(0), Fraction(0), Fraction(0)])
             s[0] += Fraction(v.y, Y_SCALE)
             s[1] += p
             s[2] += p * (1 - p)
             s[3] += 1
+    return stats, ps
+
+
+def implausible(votes: Iterable[Vote], *, z: int = IMPLAUSIBLE_Z,
+                min_samples: int = IMPLAUSIBLE_MIN_SAMPLES,
+                var_factor: Fraction = Fraction(1)) -> dict[str, str]:
+    """{coldkey: why} for operators whose exam votes disagree with the other
+    coldkeys' on the same cells by more than z standard deviations.
+
+    For each of a coldkey's non-failed votes on a cell other coldkeys also
+    answered, p is the others' mean label (in [0, 1]) and y its own. It is
+    flagged when (sum y - sum p)^2 > z^2 var_factor max(sum p(1 - p), 1/(4n))
+    over at least `min_samples` such votes (explore_pool.private_implausible's
+    test, the reference being the cell's other votes). `var_factor` is 1 in
+    v5 and IMPLAUSIBLE_VAR_FACTOR_V5_1 from v5.1 (the noise floor). Exact
+    Fractions."""
+    stats, _ps = _plausibility_stats(votes)
+    vf = Fraction(var_factor)
     out: dict[str, str] = {}
     for ck in sorted(stats):
         sy, sp, var, n = stats[ck]
         if n < min_samples:
             continue
-        if (sy - sp) ** 2 > z * z * max(var, Fraction(1, 4 * int(n))):
+        if (sy - sp) ** 2 > z * z * vf * max(var, Fraction(1, 4 * int(n))):
             out[ck] = (f"exam votes disagree with the other coldkeys' on {int(n)} cells "
                        f"by more than {z} standard deviations")
     return out
+
+
+def disagreeing(votes: Iterable[Vote], flagged: Iterable[str]) -> set[tuple]:
+    """v5.1: the vote keys (epoch, qid, entry, hotkey) a flag drops: a flagged
+    coldkey's non-failed votes on cells other coldkeys answered whose label
+    is at least half the scale from the others' mean (|y - p| >= 1/2). Its
+    other votes still count."""
+    flagged = set(flagged)
+    if not flagged:
+        return set()
+    votes = list(votes)
+    _stats, ps = _plausibility_stats(votes)
+    out: set[tuple] = set()
+    for v in votes:
+        if v.coldkey not in flagged or v.failed:
+            continue
+        k = (v.epoch, v.qid, v.entry, v.hotkey)
+        p = ps.get(k)
+        if p is not None and abs(Fraction(v.y, Y_SCALE) - p) >= Fraction(1, 2):
+            out.add(k)
+    return out
+
+
+@dataclass(frozen=True)
+class WindowRules:
+    """How the window's records are read for the epoch being decided
+    (`deciding_epoch`) under protocol v5.1 (v5_rules; `v51_block` None: v5).
+
+    - A record of a v5.1 epoch drops only its flagged coldkeys' DISAGREEING
+      exam votes (`disagreeing`), and a flagged coldkey's coverage votes; a
+      v5 record drops a flagged coldkey's every vote (v5's reading).
+    - When the deciding epoch is v5.1, a record of an earlier (v5) epoch
+      also loses its non-failed votes that cost 0 (billed costs, which v5.1
+      no longer reads: a $0 bill could not be re-priced from a row) and its
+      votes on `old_gold` questions (graded on a gold v5.1 corrects:
+      Ethics_justice)."""
+
+    deciding_epoch: int
+    v51_block: int | None = None
+    old_gold: frozenset[str] = frozenset()
+
+    def v51(self, epoch: int) -> bool:
+        return v5_rules.active(int(epoch), self.v51_block)
+
+    def keep_old(self, v: Vote) -> bool:
+        """Whether a vote of a record survives the deciding epoch's reading
+        of earlier records (always, unless the deciding epoch is v5.1 and
+        the vote's epoch is not)."""
+        if not self.v51(self.deciding_epoch) or self.v51(v.epoch):
+            return True
+        if v.qid in self.old_gold:
+            return False
+        return v.failed or v.cost_nd != 0
 
 
 # --- the epoch record ------------------------------------------------------------------------
@@ -178,11 +274,21 @@ class EpochRecord:
     flagged: frozenset[str] = frozenset()
     void: str | None = None
 
-    def counted_votes(self) -> list[Vote]:
-        return [v for v in self.votes if v.coldkey not in self.flagged]
+    def counted_votes(self, rules: WindowRules | None = None) -> list[Vote]:
+        """The exam votes that count (`rules` None: v5's reading, a flagged
+        coldkey's votes dropped)."""
+        if rules is None or not rules.v51(self.epoch):
+            out = [v for v in self.votes if v.coldkey not in self.flagged]
+        else:
+            drop = disagreeing(self.votes, self.flagged)
+            out = [v for v in self.votes if (v.epoch, v.qid, v.entry, v.hotkey) not in drop]
+        return out if rules is None else [v for v in out if rules.keep_old(v)]
 
-    def counted_coverage(self) -> list[Vote]:
-        return [v for v in self.coverage if v.coldkey not in self.flagged]
+    def counted_coverage(self, rules: WindowRules | None = None) -> list[Vote]:
+        """The coverage votes that count (a flagged coldkey's are dropped: a
+        coverage cell has no other vote to check it against)."""
+        out = [v for v in self.coverage if v.coldkey not in self.flagged]
+        return out if rules is None else [v for v in out if rules.keep_old(v)]
 
     def to_reveal(self) -> dict:
         return {
@@ -237,15 +343,16 @@ def _arena_exact(acc: Fraction, cost_nd: int) -> Fraction:
     return (1 + b) * acc * c / den if den > 0 else Fraction(0)
 
 
-def baseline_table(records: Sequence[EpochRecord], full: Iterable[str]) -> dict[str, dict]:
+def baseline_table(records: Sequence[EpochRecord], full: Iterable[str],
+                   rules: WindowRules | None = None) -> dict[str, dict]:
     """{entry: {"n", "accuracy", "cost_nd", "arena"}} over the window's
     coverage votes of FULL entries: one vote per (epoch, question, entry,
-    coldkey), failed calls left out."""
+    coldkey), failed calls left out; `rules` the deciding epoch's reading."""
     full = set(full)
     seen: set[tuple] = set()
     acc: dict[str, list[int]] = {}
     for r in records:
-        for v in r.counted_coverage():
+        for v in r.counted_coverage(rules):
             if v.failed or v.entry not in full:
                 continue
             k = (v.epoch, v.qid, v.entry, v.coldkey)
@@ -265,10 +372,11 @@ def baseline_table(records: Sequence[EpochRecord], full: Iterable[str]) -> dict[
     return out
 
 
-def baseline_entry(records: Sequence[EpochRecord], full: Iterable[str]) -> tuple[str, dict]:
+def baseline_entry(records: Sequence[EpochRecord], full: Iterable[str],
+                   rules: WindowRules | None = None) -> tuple[str, dict]:
     """(B*, the table): the full entry with the highest RouterArena score on
     at least BASELINE_MIN_PAIRS coverage votes (ties: the lower id), or ""."""
-    table = baseline_table(records, full)
+    table = baseline_table(records, full, rules)
     ok = [(-t["arena"], e) for e, t in table.items() if t["n"] >= BASELINE_MIN_PAIRS]
     return (min(ok)[1] if ok else ""), table
 
@@ -325,6 +433,10 @@ def heads_from_reveal(doc: Mapping | None) -> dict[str, HeadFacts]:
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 TIE_DOMAIN = "fugal-v5.1-tie"
 TIE_BACKFILL_DOMAIN = "fugal-v5.1-tie-backfill"
+# v5.1 corrects these subsets' gold (benchmarks.arena_sets.ethics, era-keyed): a
+# deciding epoch under v5.1 drops their votes from earlier (v5) records, which were
+# graded on the old gold (WindowRules.old_gold; validator._v5_old_gold).
+REGRADED_SUBSETS_V5_1 = ("Ethics_justice",)
 
 
 def tie_epoch(block: int) -> int:
@@ -496,11 +608,15 @@ def _baseline_cost(records: Sequence[EpochRecord]) -> dict[str, int]:
 def item_sources(records: Sequence[EpochRecord], heads: Mapping[str, HeadFacts],
                  stratum_of: Callable[[str], str],
                  first_published: Callable[[str], int | None],
-                 epoch_of: Callable[[int], int] = commit_epoch):
+                 epoch_of: Callable[[int], int] = commit_epoch,
+                 rules: WindowRules | None = None):
     """(items(x, y), baseline_items(x)) for seat_v5.decide over the window,
-    each on the questions eligible for that comparison (`eligible_after`)."""
+    each on the questions eligible for that comparison (`eligible_after`).
+    `rules` (v5.1): the deciding epoch's reading of the records and the
+    exam epochs under v5.1's all-failed rule; None is v5."""
     specs = [r.spec for r in records if r.spec is not None]
-    votes = [v for r in records for v in r.counted_votes()]
+    votes = [v for r in records for v in r.counted_votes(rules)]
+    v51_epoch = rules.v51 if rules is not None and rules.v51_block is not None else None
     costs: dict[str, int] = {}
 
     def mean(h: str) -> int:
@@ -517,13 +633,13 @@ def item_sources(records: Sequence[EpochRecord], heads: Mapping[str, HeadFacts],
         ex = frozenset({heads[x].coldkey, heads[y].coldkey})
         ok = eligible_after(first_published, max(committed(x), committed(y)))
         return exam_v5.comparison_items(specs, votes, x, y, ex, {x: mean(x), y: mean(y)},
-                                        stratum_of, ok)
+                                        stratum_of, ok, v51_epoch)
 
     def base(x: str):
         ex = frozenset({heads[x].coldkey})
         ok = eligible_after(first_published, committed(x))
         return exam_v5.baseline_items(specs, votes, x, ex, {x: mean(x), **base_cost},
-                                      stratum_of, ok)
+                                      stratum_of, ok, v51_epoch)
 
     return items, base
 
@@ -547,7 +663,8 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
                 first_published: Callable[[str], int | None],
                 raw_commit_blocks: bool = True, v51_block: int | None = None,
                 nonce: bytes | None = None,
-                tie_of: Callable[[str, str, int], str] | None = None) -> V5Result:
+                tie_of: Callable[[str, str, int], str] | None = None,
+                window_rules: WindowRules | None = None) -> V5Result:
     """Epoch `epoch`'s seat and weights. `window` is the earlier epochs'
     records (this epoch's `record` is added); `heads` the book before this
     epoch; `first_published` the published set as of this epoch
@@ -562,7 +679,8 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
     holder and fallback stay in the book; heads already in it get their tie
     key from `nonce` (`backfill_tie`) and new ones from `tie_of(head,
     hotkey, block)` (`tie_key` on the boundary hash of `tie_epoch(block)`);
-    the seat is decided by v5.1's rules."""
+    the seat is decided by v5.1's rules. `window_rules` (WindowRules; None:
+    v5's) says how the window's records are read: v5.1's vote rules."""
     rules = seat_v5.rules_for(epoch, v51_block)
     if raw_commit_blocks:
         heads = raw_commit_book(heads)
@@ -576,9 +694,10 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
         keep = tuple(h for h in (state.holder, state.fallback) if h is not None)
     book = observe(heads, served, epoch, keep=keep, tie_of=tie_of if rules.v51 else None)
     recs = window_of([*[r for r in window if r.epoch != record.epoch], record], epoch)
-    base, table = baseline_entry(recs, full_entries)
+    base, table = baseline_entry(recs, full_entries, window_rules)
     items, base_items = item_sources(recs, book, stratum_of, first_published,
-                                     commit_epoch if raw_commit_blocks else commit_epoch_v080)
+                                     commit_epoch if raw_commit_blocks else commit_epoch_v080,
+                                     window_rules)
     decision = seat_v5.decide(state, epoch, contenders(book, served, epoch), items, base_items,
                               rules=rules)
     uids, weights = seat_v5.weights(decision, serving_uids(book, served), burn_uid=burn_uid)
@@ -659,7 +778,10 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
                 continue
     entries = [e.id for e in state_menu.entries if rules.v51 or _ms.is_full(e)]
     ring = sorted({(s.hotkey, s.coldkey) for s in served})
-    spec = exam_v5.build_spec(spec_epoch, key, picks, entries, pool, ring, baseline)
+    v51 = v5_rules.active(spec_epoch, v51_block)
+    owners = {h: heads[h].coldkey for h in picks if h in heads} if v51 else None
+    spec = exam_v5.build_spec(spec_epoch, key, picks, entries, pool, ring, baseline,
+                              owners=owners, v51=v51)
     costs = {e: int(c * NANO) for e, c in sorted(_ms.pick_costs(state_menu).items())}
     return spec, costs
 

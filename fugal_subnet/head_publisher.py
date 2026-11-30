@@ -35,8 +35,9 @@ WHICH HEADS, WHEN. Two cases, decided from the published reveal and from the
 epoch a head first verified in on this validator:
 
 - A head that holds or has held a seat (the reveal's seat: the champion, the
-  former champions in its history, a champion's ghost) is published with the
-  reveal that says so.
+  former champions in its history, a champion's ghost; under v5 the seat
+  state's holder, fallback and history) is published with the reveal that
+  says so, whether or not it served that epoch.
 - Any other verified head is published once it is `hold_epochs` epochs past
   the epoch it first verified in (`FUGAL_PUBLISH_HEADS_AFTER_EPOCHS`, default
   32): with the reveal of that epoch, or the first one published after it. It
@@ -348,8 +349,29 @@ def _published_reveal(folder: str, epoch_id: str) -> tuple[dict, str] | None:
     return reveal, digest
 
 
+def _v5_seat_state(reveal: dict) -> dict:
+    seat = reveal.get("seat_v5")
+    state = seat.get("state") if isinstance(seat, dict) else None
+    return state if isinstance(state, dict) else {}
+
+
+def _v5_seat_heads(reveal: dict) -> list[str]:
+    """The heads a v5 reveal's seat state names, holder first: the holder,
+    its fallback (v5.1) and the former holders in its history."""
+    state = _v5_seat_state(reveal)
+    history = state.get("history")
+    out = [state.get("holder"), state.get("fallback"),
+           *(history if isinstance(history, list) else [])]
+    seen: set = set()
+    return [h for h in out if isinstance(h, str) and _HEX64.fullmatch(h)
+            and not (h in seen or seen.add(h))]
+
+
 def _reveal_hashes(reveal: dict) -> list[str]:
-    """The reveal's head hashes: the champion's first, then in sorted order."""
+    """The reveal's head hashes: the champion's first, then in sorted order.
+    A v5 reveal's seat heads (holder, fallback, history) are listed too, the
+    holder first, whether or not they served this epoch: the seat follows
+    the file, so its head is published with the reveal that names it."""
     listed = reveal.get("head_hashes")
     hashes = sorted({h for h in (listed.values() if isinstance(listed, dict) else [])
                      if isinstance(h, str) and _HEX64.fullmatch(h)})
@@ -358,6 +380,9 @@ def _reveal_hashes(reveal: dict) -> list[str]:
     if champion in hashes:
         hashes.remove(champion)
         hashes.insert(0, champion)
+    v5_seats = _v5_seat_heads(reveal)
+    if v5_seats:
+        hashes = v5_seats + [h for h in hashes if h not in v5_seats]
     return hashes
 
 
@@ -383,6 +408,7 @@ def _seat_hashes(reveal: dict) -> set[str]:
         ghosts = seat.get("ghosts")
         out.update(g.get("head_hash") for g in (ghosts if isinstance(ghosts, list) else [])
                    if isinstance(g, dict))
+    out.update(_v5_seat_heads(reveal))
     return {h for h in out if isinstance(h, str) and _HEX64.fullmatch(h)}
 
 

@@ -582,6 +582,7 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_ACTIVATION_BLOCK", "V5_ACTIVATION_BLOCK_ENV", "V5_ACTIVATION_BLOCK_MALFORMED",
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         "FINNEY_V5_1_BLOCK", "V5_1_BLOCK_ENV", "V5_1_BLOCK_MALFORMED",
+        "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         "ARENA_A_REF_V5", "EXAM_QUESTIONS_V5", "EXAM_BASELINE_QUESTIONS_V5", "EXAM_VOTES_V5",
         "EXAM_CALLS_PER_HOTKEY_V5", "COVERAGE_CALLS_V5", "WINDOW_EPOCHS_V5", "N_MIN_V5", "N0_V5",
         "TAKE_MARGIN_V5", "UPGRADE_MARGIN_V5", "MINER_PAID_FRACTION_V5", "CONTENDERS_MAX_V5",
@@ -601,7 +602,6 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
     "fugal_subnet.exam_v5": (
         "EXAM_QUESTIONS", "EXAM_BASELINE_QUESTIONS", "EXAM_VOTES", "EXAM_CALLS_PER_HOTKEY",
         "HEAD_LAM_MAX", "Y_SCALE", "FAILED_CELL_MIN_VOTERS", "_NO_PICK"),
-    "neurons.validator": ("V5_MENU_CATEGORY",),
 }
 for _module, _names in _V5_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _V5_ONLY))
@@ -813,7 +813,8 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # mechanism 1 only, in no digest)
     # and (v0.11.0) FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, V5_1_BLOCK_MALFORMED
     # (protocol v5.1's block: v5 only, registered by consensus_v5)
-    "fugal_subnet.config": ("d7c3c4aa495a444c", "2b9b61905b4c5c4f"),
+    # and (v0.11.0, v5.1's seat) N_MIN_V5_1, SEAT_REVERTED_MAX_V5_1 (v5 only)
+    "fugal_subnet.config": ("5c489e9b7d2157ed", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
@@ -883,7 +884,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.validator_setup": ("9af859d9fe09d19f", "4f53cda18c2baa0c"),
     "neurons.miner": ("cd54bd02c0ef3108", "4f53cda18c2baa0c"),
     # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
-    "neurons.validator": ("4eae4af7339adc1d", "4f53cda18c2baa0c"),
+    # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,
+    # registered by consensus_v5 there, so the v5 section never imports this script)
+    "neurons.validator": ("fc0d1bd92ad244c9", "4f53cda18c2baa0c"),
 }
 
 # Every module whose constants are classified above: the v4 modules, and the

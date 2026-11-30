@@ -1904,6 +1904,14 @@ if _v5_1:
     else:
         V5_1_BLOCK_MALFORMED = _v5_1
 # --- v5.1 seat constants (seat_v5) ---
+# v5.1 (owner, 2026-11-29; docs/decisions/OWNER_DECISIONS.md): every seat
+# comparison (a take, a holder's update, its fallback, the bound over B*) is
+# decided on at least this many paired questions (v5: N_MIN_V5 = 2000), so a
+# clearly better router wins about twice as soon. N0 is unchanged.
+N_MIN_V5_1 = 1000
+# How many heads the seat remembers having reverted from (most recent first):
+# a reverted head cannot come back by the holder's update path.
+SEAT_REVERTED_MAX_V5_1 = 8
 # --- v5.1 exam, vote and cost constants (exam_v5, v5_epoch) ---
 # --- v5.1 pool constants (benchmarks.arena_sets) ---
 _v5_activation = os.getenv("FUGAL_V5_ACTIVATION_BLOCK", "").strip()

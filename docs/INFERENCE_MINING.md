@@ -3,14 +3,17 @@
 > **Payment starts at a block release 0.10.0 compiles**
 > (`FINNEY_INFERENCE_LEDGER_ON_BLOCK` in `fugal_subnet/config.py`; the
 > release notice gives it with its date). Until then validators burn
-> mechanism 1's whole share. Entry is by invitation. The first relay image is
-> released: its digest is pinned in `deploy/relay/docker-compose.yaml`, its
-> frozen compose is `deploy/relay/app-compose.frozen-2026-11-29-finney.json`,
-> and its approved entry is in the signed tag `inference-image-v2026.11.29`
-> (measured on one live GCP TD on 2026-11-29). It ships four providers:
-> `openai`, `anthropic`, `google` and `openrouter`. Items marked **(to be
-> confirmed)** are not final. Push a real key only once you are invited, and
-> only to a relay whose attestation matches that entry.
+> mechanism 1's whole share. Entry is by invitation. The current relay image
+> is image 2: its digest is pinned in `deploy/relay/docker-compose.yaml`, its
+> frozen compose is `deploy/relay/app-compose.frozen-2026-12-01-finney.json`,
+> and its approved entry is in the signed tag `inference-image-v2026.12.01`
+> (measured on one live GCP TD on 2026-11-30). It ships eight providers:
+> `openai`, `anthropic`, `google`, `openrouter`, `saygm`, `engy`,
+> `cheaperinference` and `chutes`. Image 1 (`inference-image-v2026.11.29`,
+> frozen compose `deploy/relay/app-compose.frozen-2026-11-29-finney.json`)
+> ships the first four. Items marked **(to be confirmed)** are not final.
+> Push a real key only once you are invited, and only to a relay whose
+> attestation matches that entry.
 
 Serve model requests from your own provider accounts and, once payment
 starts, earn alpha for it.
@@ -87,15 +90,20 @@ The relay can call only the providers built into its image
 it. The class is fixed by the image, per provider: you cannot choose or change
 it, and you must offer each model under the provider that actually serves it.
 
-| Provider id | Class | Notes |
-|---|---|---|
-| `anthropic`, `openai`, `google` | maker | the model's own maker; `openai` requests always carry `store: false`; `google` is the Gemini API (not Vertex AI) |
-| `openrouter` | marketplace | requests go through other people's keys and account configuration; they always carry `provider.data_collection: "deny"`, and replies served with an account's own provider key are refused |
+| Provider id | Class | Supply label | Notes |
+|---|---|---|---|
+| `anthropic`, `openai`, `google` | maker | Direct only | the model's own maker; `openai` requests always carry `store: false`; `google` is the Gemini API (not Vertex AI) |
+| `saygm`, `engy`, `chutes` | marketplace | Best price | the model is run by independent operators, by an operator the provider does not name, or through other people's keys; `engy` requests always carry `provider.zdr: true` |
+| `cheaperinference` | reseller | Best price | requests always carry `zdr: true` |
+| `openrouter` | marketplace | not accepted from miners at present | in the image; requests always carry `provider.data_collection: "deny"`, and replies served with an account's own provider key are refused |
+
+"Direct only" supply can serve both kinds of buyer (below); "Best price"
+supply serves only buyers who chose Best price.
 
 This image ships only the providers that passed a real request through a real
 attested relay. The relay code supports more (DeepSeek, Mistral, xAI, Z.ai,
 Moonshot, MiniMax, Amazon Bedrock, Google Vertex AI, DeepInfra, Tinfoil,
-RedPill, NEAR AI, Engy, Chutes, MoonMath, SayGM),
+RedPill, NEAR AI, MoonMath),
 and they are added in tested batches, each batch a new image and a new approved
 entry. Models a provider documents as a customer's own (OpenAI `ft:`
 fine-tunes, for example) are refused by the relay; offer only the provider's
@@ -115,7 +123,7 @@ reseller or a marketplace is shown to the buyer as such. Supply offered under a
 class it does not have is mislabelled supply, and the operator may suspend the
 worker for it ([miner terms](INFERENCE_MINER_TERMS.md), sections 3 and 6).
 
-Vertex AI and the other providers the relay code knows are not in the first
+Vertex AI and the other providers the relay code knows are not in the current
 image; their setup is documented when an image ships them
 ([INFERENCE_UPSTREAMS.md](INFERENCE_UPSTREAMS.md)).
 
@@ -178,8 +186,9 @@ the router miner's list (`image-v<date>` tags, `FUGAL_TEE_MEASUREMENTS`) is
 separate, and one image is never on both. The gateway, not a validator, checks
 your relay's attestation against the relay list: the gateway operator keeps
 the approved entries in a file the gateway reads. Validators need nothing for
-this. The first relay's frozen compose is
-`deploy/relay/app-compose.frozen-2026-11-29-finney.json`. See
+this. Image 2's frozen compose is
+`deploy/relay/app-compose.frozen-2026-12-01-finney.json` (image 1's,
+`app-compose.frozen-2026-11-29-finney.json`, stays beside it). See
 [APPROVED_ENTRY_ROTATION.md](APPROVED_ENTRY_ROTATION.md), "Relay image list".
 You can read the entry a tag approves yourself:
 
@@ -188,10 +197,11 @@ python scripts/fetch_approved_entries.py --list inference \
     --tag inference-image-v<date> --network finney
 ```
 
-The first tag is `inference-image-v2026.11.29`. Its finney entry is
-`f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`;
+Image 2's tag is `inference-image-v2026.12.01`. Its finney entry is
+`f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1`;
 `sha256sum shared/app-compose.json` after `prepare` must print the part after
-the colon.
+the colon. (Image 1's tag, `inference-image-v2026.11.29`, approves
+`f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`.)
 
 ### Step 2: Check its attestation
 
@@ -471,10 +481,11 @@ be confirmed.*
 
 ## Not Yet Available
 
-- **Clouds other than GCP.** Only GCP is supported for the first image (its
+- **Clouds other than GCP.** Only GCP is supported for images 1 and 2 (their
   base measurement is the only one approved).
-- **Providers other than the first image's four** (`openai`, `anthropic`,
-  `google`, `openrouter`). The relay code knows more; each joins a later image
+- **Providers other than image 2's eight** (`openai`, `anthropic`, `google`,
+  `openrouter`, `saygm`, `engy`, `cheaperinference`, `chutes`). The relay code
+  knows more; each joins a later image
   only after its own real request through an attested relay.
 - **Azure OpenAI and Microsoft Foundry.** Not offered: a deployment can serve
   a customer's own weights under any name, and the relay cannot bind a

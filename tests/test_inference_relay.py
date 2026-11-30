@@ -413,8 +413,8 @@ SHIPPED_LIST = {
     # sold on: labelled, and only for buyers who chose them
     "otherreseller": ("reseller", "api.other-reseller.example", _OPENAI_CHAT, "bearer",
                       "openai", ()),
-    "examplereseller": ("reseller", "api.reseller.example", _OPENAI_CHAT, "bearer",
-                        "openai", (("zdr", "true"),)),
+    "cheaperinference": ("reseller", "api.cheaperinference.com", _OPENAI_CHAT, "bearer",
+                         "openai", (("zdr", "true"),)),
     # marketplaces: other people's keys, GPUs or endpoints behind one API
     # (Chutes user chutes on independent GPU operators, Engy's open GPU
     # network, SayGM miners' keys)
@@ -499,15 +499,15 @@ def test_every_shipped_host_is_one_fixed_name_of_its_own():
 
 def test_the_retention_flags_the_providers_document_are_forced():
     """Engy restricts a request to zero-retention workers only with
-    provider.zdr; the example reseller (a fictitious reseller row of the reference list) retains content unless zdr is true. Both
+    provider.zdr; Cheaper Inference retains content unless zdr is true. Both
     are forced on every request through the relay."""
     listed = upstreams.load()
     assert listed["engy"].force_body == (("provider", '{"zdr":true}'),)
-    assert listed["examplereseller"].force_body == (("zdr", "true"),)
+    assert listed["cheaperinference"].force_body == (("zdr", "true"),)
     # Vertex's Anthropic entry forces the API version Vertex requires in the
     # body (not a retention flag; tests/test_inference_relay_clouds.py).
     assert [p for p, u in listed.items() if u.force_body] == [
-        "openai", "vertex_anthropic", "engy", "examplereseller"]
+        "openai", "vertex_anthropic", "engy", "cheaperinference"]
     # documented per-request no-store / no-collection switches
     assert listed["openai"].force_body == (("store", "false"),)
     # one key inside OpenRouter's routing object, its documented siblings kept
@@ -1193,12 +1193,12 @@ def test_a_forced_field_is_added_and_the_rest_goes_on_byte_for_byte(make_world):
         b'  {"provider":{"zdr":true},"model" : "m-test",\n "messages":[{"role":"user",' \
         b'"content":"caf\\u00e9"}]}'
     raw = b'{"model":"m-test","messages":[]}'
-    assert w.call("/v1/chat/completions", headers=_headers_for("examplereseller"),
+    assert w.call("/v1/chat/completions", headers=_headers_for("cheaperinference"),
                   body=raw)[0] == 200
     assert w.upstream.calls[-1]["body"] == b'{"zdr":true,"model":"m-test","messages":[]}'
     # a request that already carries the value goes on untouched
     raw = b'{"model":"m-test","zdr": true,"messages":[]}'
-    assert w.call("/v1/chat/completions", headers=_headers_for("examplereseller"),
+    assert w.call("/v1/chat/completions", headers=_headers_for("cheaperinference"),
                   body=raw)[0] == 200
     assert w.upstream.calls[-1]["body"] == raw
     raw = b'{"model":"m-test","provider":{ "zdr" : true }}'
@@ -1214,10 +1214,10 @@ def test_a_request_that_sets_a_forced_field_otherwise_is_refused(make_world):
     w = _all_world(make_world)
     before = len(w.upstream.calls)
     for provider, raw in [
-        ("examplereseller", b'{"model":"m-test","zdr":false}'),
-        ("examplereseller", b'{"model":"m-test","zdr":1}'),
-        ("examplereseller", b'{"model":"m-test","zdr":"true"}'),
-        ("examplereseller", b'{"model":"m-test","zdr":null}'),
+        ("cheaperinference", b'{"model":"m-test","zdr":false}'),
+        ("cheaperinference", b'{"model":"m-test","zdr":1}'),
+        ("cheaperinference", b'{"model":"m-test","zdr":"true"}'),
+        ("cheaperinference", b'{"model":"m-test","zdr":null}'),
         ("engy", b'{"model":"m-test","provider":{"zdr":false}}'),
         ("engy", b'{"model":"m-test","provider":{"zdr":true,"order":["any"]}}'),
         ("engy", b'{"model":"m-test","provider":{}}'),
@@ -1255,12 +1255,12 @@ def test_a_forced_field_under_another_case_is_refused(make_world):
     w = _all_world(make_world)
     before = len(w.upstream.calls)
     for provider, raw, code in [
-        ("examplereseller", b'{"model":"m-test","ZDR":false}', "forced_field"),
-        ("examplereseller", b'{"model":"m-test","Zdr":true}', "forced_field"),
-        ("examplereseller", b'{"model":"m-test","zdr":true,"ZDR":false}', "bad_body"),
-        ("examplereseller", '{"model":"m-test","ｚｄｒ":false}'.encode(),
+        ("cheaperinference", b'{"model":"m-test","ZDR":false}', "forced_field"),
+        ("cheaperinference", b'{"model":"m-test","Zdr":true}', "forced_field"),
+        ("cheaperinference", b'{"model":"m-test","zdr":true,"ZDR":false}', "bad_body"),
+        ("cheaperinference", '{"model":"m-test","ｚｄｒ":false}'.encode(),
          "forced_field"),
-        ("examplereseller", b'{"model":"m-test","\\u005aDR":false}', "forced_field"),
+        ("cheaperinference", b'{"model":"m-test","\\u005aDR":false}', "forced_field"),
         ("engy", b'{"model":"m-test","Provider":{"zdr":false}}', "forced_field"),
         ("engy", b'{"model":"m-test","provider":{"zdr":true,"ZDR":false}}', "forced_field"),
         ("openai", b'{"model":"m-test","STORE":true}', "forced_field"),
@@ -1273,11 +1273,11 @@ def test_a_forced_field_under_another_case_is_refused(make_world):
         assert (status, _error(answer)) == (400, code), raw
     assert len(w.upstream.calls) == before
     # the reviewer's example, at the function: never spliced into a body
-    reseller = upstreams.load()["examplereseller"]
+    cheaper = upstreams.load()["cheaperinference"]
     raw = b'{"model":"m","ZDR":false}'
     with pytest.raises(upstreams.Refused) as e:
-        upstreams.apply_forced_body(reseller, raw, upstreams.check_model(
-            reseller, "/v1/chat/completions", raw, "m"))
+        upstreams.apply_forced_body(cheaper, raw, upstreams.check_model(
+            cheaper, "/v1/chat/completions", raw, "m"))
     assert e.value.code == "forced_field"
 
 
@@ -1462,7 +1462,7 @@ REASONING = {
     "tinfoil": {"reasoning_effort"},
     "openrouter": {"reasoning.effort", "reasoning.max_tokens", "reasoning.exclude",
                    "reasoning.enabled"},
-    "examplereseller": {"reasoning_effort", "reasoning.effort", "reasoning.max_tokens"},
+    "cheaperinference": {"reasoning_effort", "reasoning.effort", "reasoning.max_tokens"},
 }
 CANNOT_CARRY_REASONING = {"chutes", "moonmath", "nearai", "otherreseller", "saygm"}
 

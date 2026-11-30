@@ -195,7 +195,7 @@ KEY_ISSUER_PREFIXES = (
     ("sk-ant-", "anthropic", "anthropic"),
     ("sk-engy-", "engy", "engy"),
     ("cpk_", "chutes", "chutes"),
-    ("ci_live_", "examplereseller", "examplereseller"),
+    ("ci_live_", "cheaperinference", "cheaperinference"),
 )
 
 

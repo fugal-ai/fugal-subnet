@@ -668,11 +668,11 @@ def test_every_documented_key_prefix_is_refused_under_every_other_provider(tmp_p
     any other provider and accepted under its own. A bare "sk-" names no one."""
     from tests.inference_upstreams_reference import load_reference
 
-    # The reference list: some issuers named here (engy, chutes,
-    # examplereseller) are not in the release image, and the guard holds anyway.
+    # The reference list, so the guard is held against every provider the relay
+    # code supports, not only the ones in the release image.
     listed = load_reference()
     pinned = {("sk-or-", "openrouter"), ("sk-ant-", "anthropic"), ("sk-engy-", "engy"),
-              ("cpk_", "chutes"), ("ci_live_", "examplereseller")}
+              ("cpk_", "chutes"), ("ci_live_", "cheaperinference")}
     assert {(prefix, issuer) for prefix, issuer, _n in prov.KEY_ISSUER_PREFIXES} == pinned
     prefixes = [prefix for prefix, _i, _n in prov.KEY_ISSUER_PREFIXES]
     for a in prefixes:

@@ -44,6 +44,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "BOUND_A_ALPHA_V4", "BOUND_LN2_UP_V4", "BOUND_UNITS_PER_POINT_V4",
         # the pool's exam/coverage split and the routing embeddings' pin
         "COVERAGE_PARTITION_V5", "EMBEDDINGS_V5_SHA256",
+        # v0.11.0: the v5.1 pool's embeddings (rows for the v5 pool's questions copied)
+        "EMBEDDINGS_V5_1_SHA256",
         # v0.8.1: raw commitment blocks from this block
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         # v0.11.0: protocol v5.1 from this block (v5_rules)
@@ -60,7 +62,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     ),
     # The v5 pool's keyed order and exam/coverage split (its content is pinned
     # by pool_manifest_v5.json's content hash, below).
-    "fugal_subnet.benchmarks.arena_sets": ("POOL_SALT",),
+    # v0.11.0: the v5.1 caps (the v5 pool is the v5.1 pool cut to CAP_TOTAL's caps).
+    "fugal_subnet.benchmarks.arena_sets": ("POOL_SALT", "CAP_TOTAL", "CAP_TOTAL_V5_1",
+                                           "CAP_FLOOR"),
     "fugal_subnet.seat_v5": (
         "TAKE_MARGIN", "UPGRADE_MARGIN", "N_MIN", "N0", "CONTENDERS_MAX", "SEAT_SHARES",
         "HISTORY_MAX", "TAKE_UNITS", "UPGRADE_UNITS", "PAID_FRACTION",
@@ -85,6 +89,8 @@ PINNED_FILES: dict[str, tuple[str, bool]] = {
     "graders_arena": ("graders_arena.py", True),
     "arena_prompts": ("benchmarks/arena_prompts.json", True),
     "pool_manifest_v5": ("benchmarks/pool_manifest_v5.json", True),
+    # v0.11.0: the v5.1 pool (its v5 view is pool_manifest_v5's pool)
+    "pool_manifest_v5_1": ("benchmarks/pool_manifest_v5_1.json", True),
     "exclusions_routerarena": ("benchmarks/exclusions_routerarena.json", True),
 }
 
@@ -144,4 +150,12 @@ def problems(package: Path | None = None, cfg=None) -> list[str]:
     if not pin or pin == "TBD":
         out.append("config.EMBEDDINGS_V5_SHA256 is not pinned (TBD): build and publish the v5 "
                    "routing embeddings, then pin their sha256 and EMBEDDINGS_V5_URL")
+    # v0.11.0: a release that compiles the v5.1 block must ship the v5.1 embeddings' pin
+    # and URL (a node with the block refuses to start without them).
+    if getattr(cfg, "FINNEY_V5_1_BLOCK", None) is not None:
+        pin51 = getattr(cfg, "EMBEDDINGS_V5_1_SHA256", None)
+        if not pin51 or pin51 == "TBD" or not getattr(cfg, "EMBEDDINGS_V5_1_URL", None):
+            out.append("FINNEY_V5_1_BLOCK is compiled but config.EMBEDDINGS_V5_1_SHA256 / "
+                       "EMBEDDINGS_V5_1_URL are not: build and publish the v5.1 routing "
+                       "embeddings (rows for the v5 pool copied from the v5 file), then pin them")
     return out

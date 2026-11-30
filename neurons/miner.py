@@ -1236,11 +1236,14 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
     if pool is None:
         from fugal_subnet.benchmarks.loader import load_pool
         pool = load_pool(5)
-        logger.info("Protocol v5 pool: %d questions (pool_manifest_v5 content hash verified)",
-                    len(pool))
+        logger.info("Protocol v5 pool: %d questions (pool_manifest_v5_1 and the v5 view's "
+                    "pool_manifest_v5 content hashes verified)", len(pool))
+    # v0.11.0: each epoch's calls read the pool of its era (the v5 view
+    # before the v5.1 block, td_v5.V5Session.pool_for).
     return td_v5.V5Session(v4_session=v4_session, exam=policy, first_epoch=first_epoch,
                            protocol_of=_protocol_of_boundary(genesis),
-                           blocks_per_epoch=blocks_per_epoch, pool=pool)
+                           blocks_per_epoch=blocks_per_epoch, pool=pool,
+                           v51_block=cfg.v5_1_block(genesis))
 
 
 def _protocol_of_boundary(genesis):

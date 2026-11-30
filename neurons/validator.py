@@ -1204,7 +1204,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     v5_inputs = None
     if v5_block is not None:
         try:
-            v5_inputs = _v5_load_inputs(_cfg, live=live)
+            v5_inputs = _v5_load_inputs(_cfg, live=live, v51_block=v51_block)
         except Exception as e:  # noqa: BLE001 - any failure here is a startup refusal
             if live:
                 raise click.ClickException(f"protocol v5 inputs could not be loaded: {e}") from e
@@ -1773,8 +1773,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                             raise ValueError("the v5 pool and embeddings are not loaded")
                         exp5 = _v5_expected(
                             v4_menu.state, epoch_index=epoch_index, nonce=nonce,
-                            pool=v5_inputs.pool, hotkey=hotkey_ss58, spec=v5_exam[0],
-                            plan=v4_epoch_plan)
+                            pool=_v5_era(v5_inputs, epoch_index).pool, hotkey=hotkey_ss58,
+                            spec=v5_exam[0], plan=v4_epoch_plan)
                     except Exception as e:  # noqa: BLE001 - our expectation, not the miner's proof
                         logger.error("UID %d: no v5 expectation could be drawn (%s: %s); its "
                                      "proof is unchecked", uid, type(e).__name__, e)
@@ -1782,7 +1782,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                         n_unverifiable += 1
                         continue
                     v4_expected[uid] = exp5.v4
-                    uid_checks = _v5_uid_checks(checks, exp5, slice_gold, v5_inputs.gold)
+                    uid_checks = _v5_uid_checks(checks, exp5, slice_gold,
+                                                _v5_era(v5_inputs, epoch_index).gold)
                 elif protocol_version >= 4 and hotkey_ss58 and _offers_proof(responses[uid]):
                     # v4: this hotkey's exploration and measurement on the
                     # epoch's menu, and the gold for all of them.
@@ -4160,14 +4161,36 @@ class _V5Scored(NamedTuple):
 
 
 class _V5Inputs(NamedTuple):
-    """Protocol v5's pool inputs: the pool (verified against pool_manifest_v5),
-    its gold by question id, its routing embeddings (route_text rows), the
-    exam part by RouterArena dataset (arena_sets.partition) and the mix."""
+    """Protocol v5's pool inputs: the pool (the v5.1 pool, v0.11.0: verified
+    against pool_manifest_v5_1 and its v5 view against pool_manifest_v5), its
+    items by question id (every era's ids: the categories and the published
+    set read these), its routing embeddings (route_text rows), the exam part by
+    RouterArena dataset (arena_sets.partition) and the mix. `eras` serves each
+    epoch the pool of its era (arena_sets.EraPools; _v5_era): an epoch before
+    the v5.1 block draws, grades and reserves on v5's pool."""
     pool: list
     gold: dict
     embeddings: object
     exam_by_dataset: dict
     weights_ppm: dict
+    eras: object = None
+
+
+class _V5Era(NamedTuple):
+    """One era's pool, its items by question id and its exam part."""
+    pool: list
+    gold: dict
+    exam_by_dataset: dict
+
+
+def _v5_era(v5_inputs: _V5Inputs, epoch: int) -> _V5Era:
+    """The pool epoch `epoch`'s calls are drawn, graded and reserved on
+    (arena_sets.era_of): the v5 view before the v5.1 block, the v5.1 pool from
+    it. Without eras (a test's inputs), the inputs' own pool."""
+    eras = v5_inputs.eras
+    if eras is None:
+        return _V5Era(v5_inputs.pool, v5_inputs.gold, v5_inputs.exam_by_dataset)
+    return _V5Era(*eras.view(int(epoch)))
 
 
 def _v5_category_of(v5_inputs: _V5Inputs | None) -> dict:
@@ -4198,31 +4221,43 @@ def _v5_menu_category_of(v5_inputs: _V5Inputs | None) -> dict:
     return {q: V5_MENU_CATEGORY for q in _v5_category_of(v5_inputs)}
 
 
-def _v5_load_inputs(cfg, *, live: bool) -> _V5Inputs:
-    """Load the v5 pool and its pinned routing embeddings (fetched from
-    EMBEDDINGS_V5_URL when missing or wrong). The pin must exist: "TBD" means
-    this release cannot run v5 and is refused."""
+def _v5_load_inputs(cfg, *, live: bool, v51_block: int | None = None) -> _V5Inputs:
+    """Load the v5 pool (the v5.1 pool and its v5 view, arena_sets.EraPools) and
+    its pinned routing embeddings (fetched from their URL when missing or
+    wrong). With no v5.1 block only the v5 view is ever read, on the v5 file
+    (EMBEDDINGS_V5_SHA256); with one, the v5.1 file (EMBEDDINGS_V5_1_SHA256),
+    whose rows for the v5 view's questions are the v5 file's, byte for byte.
+    A pin must exist: "TBD" means this release cannot run that era and is
+    refused."""
     from fugal_subnet import validator_setup
     from fugal_subnet.benchmarks import arena_sets
     from fugal_subnet.benchmarks.loader import load_pool
 
-    pin = getattr(cfg, "EMBEDDINGS_V5_SHA256", "TBD")
+    if v51_block is None:
+        pin_name, url_name = "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL"
+        path = os.getenv("FUGAL_EMBEDDINGS_V5_FILE", "data/embeddings/pool_v5.npz")
+    else:
+        pin_name, url_name = "EMBEDDINGS_V5_1_SHA256", "EMBEDDINGS_V5_1_URL"
+        path = os.getenv("FUGAL_EMBEDDINGS_V5_1_FILE", "data/embeddings/pool_v5_1.npz")
+    pin = getattr(cfg, pin_name, "TBD")
     if not pin or pin == "TBD":
-        raise ValueError("config.EMBEDDINGS_V5_SHA256 is not pinned (TBD): this build cannot "
-                         "run protocol v5")
+        raise ValueError(f"config.{pin_name} is not pinned (TBD): this build cannot run "
+                         "protocol v5" + ("" if v51_block is None else ".1"))
     pool = load_pool(5, strict=live)
-    path = os.getenv("FUGAL_EMBEDDINGS_V5_FILE", "data/embeddings/pool_v5.npz")
-    logger.info(validator_setup.ensure_embeddings(path, pin, getattr(cfg, "EMBEDDINGS_V5_URL", None)))
+    eras = arena_sets.EraPools(pool, v51_block)
+    logger.info(validator_setup.ensure_embeddings(path, pin, getattr(cfg, url_name, None)))
     emb = Embeddings.load(path, pin)
-    missing = emb.covers([q["question_id"] for q in pool])
+    needed = eras.pools[arena_sets.ERA_V5 if v51_block is None else arena_sets.ERA_V5_1]
+    missing = emb.covers([q["question_id"] for q in needed])
     if missing:
         raise ValueError(f"the v5 embeddings file has no row for {len(missing)} pool "
                          f"question(s), e.g. {missing[0]}")
     exam_part, _cover = arena_sets.partition(pool)
-    logger.info("Protocol v5 inputs: pool %d questions (exam part %d), embeddings for %d",
-                len(pool), sum(len(v) for v in exam_part.values()), len(emb.row))
+    logger.info("Protocol v5 inputs: pool %d questions (exam part %d; the v5 view %d), "
+                "embeddings for %d", len(pool), sum(len(v) for v in exam_part.values()),
+                len(eras.pools[arena_sets.ERA_V5]), len(emb.row))
     return _V5Inputs(pool=pool, gold={q["question_id"]: q for q in pool}, embeddings=emb,
-                     exam_by_dataset=exam_part, weights_ppm=arena_sets.weights_ppm())
+                     exam_by_dataset=exam_part, weights_ppm=arena_sets.weights_ppm(), eras=eras)
 
 
 def _v5_commit_blocks(boundary_block: int, fix_block: int | None, *, seniority: dict,
@@ -4300,7 +4335,10 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             epoch=epoch_index, nonce=nonce, decision=result.decision, heads=result.heads,
             served=served, loaded=loaded, state_menu=state,
             hidden_of=lambda qids: v5_inputs.embeddings.aligned(list(qids)),
-            by_dataset=v5_inputs.exam_by_dataset, weights_ppm=dict(v5_inputs.weights_ppm),
+            # the exam of epoch + SPEC_LAG is called and graded on that epoch's
+            # era's pool (v0.11.0: the v5.1 pool from the v5.1 block)
+            by_dataset=_v5_era(v5_inputs, epoch_index + v5_epoch.SPEC_LAG).exam_by_dataset,
+            weights_ppm=dict(v5_inputs.weights_ppm),
             baseline=result.baseline,
             first_published=first_published,
             used=v5_epoch.spec_questions([*(s for s, _c in node.specs.values()),

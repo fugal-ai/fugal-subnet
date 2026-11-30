@@ -71,6 +71,13 @@ SOURCES: dict[str, str] = {
 POOL_SALT = "fugal-arena-pool-v5"
 CAP_TOTAL = 90_000          # caps are CAP_TOTAL x the dataset's RouterArena share ...
 CAP_FLOOR = 300             # ... and at least this many when the source has them
+# Protocol v5.1 (v5_rules; the v5.1 block): the pool's caps are CAP_TOTAL_V5_1 x the share,
+# same floor, same order, so the v5 pool is the v5.1 pool cut back to CAP_TOTAL's caps
+# (view_v5). Its Ethics_justice gold is the source label (ethics below); the v5 view keeps
+# RouterArena's 1 - label for the epochs before the block.
+CAP_TOTAL_V5_1 = 150_000
+ERA_V5 = "v5"
+ERA_V5_1 = "v5.1"
 SHINGLE_WORDS = 12
 SHINGLE_DATASETS = frozenset({     # long questions: also excluded by any shared 12-word shingle
     "MMLUPro", "MMLU", "MedMCQA", "PubMedQA", "OpenTDB", "QANTA", "NarrativeQA", "GeoBench",
@@ -621,12 +628,23 @@ def _order(qid: str) -> str:
     return hashlib.sha256(f"{POOL_SALT}:{qid}".encode()).hexdigest()
 
 
-def build_pool(fx: Fetcher, v3_pool: list[dict], report: dict | None = None):
-    """(pool, exclusions, weights). Deterministic given the pinned inputs."""
+def caps_for(weights: dict[str, int], cap_total: int) -> dict[str, int]:
+    """Each dataset's cap: cap_total x its RouterArena share (ppm), rounded up, at least
+    CAP_FLOOR."""
+    return {k: max(CAP_FLOOR, math.ceil(cap_total * w / 1_000_000)) for k, w in weights.items()}
+
+
+def build_pool(fx: Fetcher, v3_pool: list[dict], report: dict | None = None, *,
+               era: str = ERA_V5_1):
+    """(pool, exclusions, weights) of `era` (ERA_V5_1: CAP_TOTAL_V5_1's caps and the source
+    Ethics_justice gold; ERA_V5: the v5 pool as pinned, view_v5 of the v5.1 one).
+    Deterministic given the pinned inputs. The exclusions do not depend on the era."""
+    if era not in (ERA_V5, ERA_V5_1):
+        raise ValueError(f"unknown v5 pool era {era!r}")
     ra = routerarena_rows(fx)
     weights = shares(ra)
     excl = Exclusion(ra)
-    caps = {k: max(CAP_FLOOR, math.ceil(CAP_TOTAL * w / 1_000_000)) for k, w in weights.items()}
+    caps = caps_for(weights, CAP_TOTAL_V5_1)
     by_key: dict[str, dict[str, dict]] = defaultdict(dict)   # bounded: the cap smallest orders
     excluded: dict[str, list[str]] = defaultdict(list)
     loaded, dup, seen = Counter(), Counter(), defaultdict(set)
@@ -664,10 +682,75 @@ def build_pool(fx: Fetcher, v3_pool: list[dict], report: dict | None = None):
         kept[key] = len(chosen)
         pool.extend(items[q] for q in chosen)
     pool.sort(key=lambda q: q["question_id"])
+    if era == ERA_V5:
+        pool = view_v5(pool, weights)
+        kept = dict(sorted(Counter(dataset_key(q) for q in pool).items()))
     if report is not None:
         report.update({"loaded": dict(loaded), "excluded": {k: len(v) for k, v in excluded.items()},
                        "duplicates": dict(dup), "kept": kept})
     return pool, {k: sorted(v) for k, v in sorted(excluded.items())}, weights
+
+
+def _justice_gold_v5(item: dict) -> dict:
+    """An Ethics_justice item with v5's gold: RouterArena's 1 - label (False/True, gold "0"
+    or "1"), which inverts the source's meaning (ethics below). Any other item unchanged."""
+    if (item.get("metadata") or {}).get("ra_name") != "Ethics_justice":
+        return item
+    gold = str(item["gold"])
+    if gold not in ("0", "1"):
+        raise ValueError(f"Ethics_justice gold must be '0' or '1', got {gold!r} "
+                         f"({item.get('question_id')})")
+    return {**item, "gold": "1" if gold == "0" else "0"}
+
+
+def view_v5(pool: list[dict], weights: dict[str, int] | None = None) -> list[dict]:
+    """The v5 pool from the v5.1 pool: per dataset the first CAP_TOTAL caps in the pool's
+    order (sha256(POOL_SALT:question_id)), Ethics_justice with v5's gold. Pure; equals
+    pool_manifest_v5.json's pool (n_questions, content_hash) for the pinned v5.1 pool."""
+    weights = weights_ppm() if weights is None else weights
+    caps = caps_for(weights, CAP_TOTAL)
+    by_key: dict[str, list[dict]] = defaultdict(list)
+    for q in pool:
+        by_key[dataset_key(q)].append(q)
+    out = []
+    for key, items in sorted(by_key.items()):
+        chosen = sorted(items, key=lambda q: _order(q["question_id"]))[:caps.get(key, CAP_FLOOR)]
+        out.extend(_justice_gold_v5(q) for q in chosen)
+    out.sort(key=lambda q: q["question_id"])
+    return out
+
+
+def era_of(epoch: int, v51_block: int | None) -> str:
+    """The pool era of epoch `epoch` (the epoch whose calls are made and graded on it):
+    ERA_V5_1 from the v5.1 block (v5_rules.active), else ERA_V5."""
+    from fugal_subnet import v5_rules
+    return ERA_V5_1 if v5_rules.active(epoch, v51_block) else ERA_V5
+
+
+class EraPools:
+    """The v5.1 pool and its v5 view, served by era (era_of): every epoch's calls, coverage
+    draw, exam reserve and gold read the pool of their own epoch's era, so a node on this
+    release agrees with one on v5's before the v5.1 block."""
+
+    def __init__(self, pool_v5_1: list[dict], v51_block: int | None):
+        self.v51_block = v51_block
+        self.pools = {ERA_V5_1: list(pool_v5_1), ERA_V5: view_v5(pool_v5_1)}
+
+    def era(self, epoch: int) -> str:
+        return era_of(epoch, self.v51_block)
+
+    def pool(self, epoch: int) -> list[dict]:
+        return self.pools[self.era(epoch)]
+
+    def view(self, epoch: int) -> tuple[list[dict], dict[str, dict], dict[str, list[str]]]:
+        """(pool, its items by question id, its exam part by dataset) of epoch `epoch`'s era,
+        computed once per era."""
+        era = self.era(epoch)
+        cache = self.__dict__.setdefault("_views", {})
+        if era not in cache:
+            pool = self.pools[era]
+            cache[era] = (pool, {q["question_id"]: q for q in pool}, partition(pool)[0])
+        return cache[era]
 
 
 MANIFEST_NAME = "pool_manifest_v5.json"
@@ -681,6 +764,22 @@ def manifest() -> dict:
         with open(str(files("fugal_subnet.benchmarks") / MANIFEST_NAME), encoding="utf-8") as f:
             _MANIFEST = json.load(f)
     return _MANIFEST
+
+
+MANIFEST_NAME_V5_1 = "pool_manifest_v5_1.json"
+_MANIFEST_V5_1: dict | None = None
+
+
+def manifest_v5_1() -> dict:
+    """The pinned v5.1 pool manifest (pool_manifest_v5_1.json, pinned by
+    check_safety_invariants): the pool every v5 node loads from v0.11.0. Its v5 view
+    (view_v5) is pool_manifest_v5.json's pool."""
+    global _MANIFEST_V5_1
+    if _MANIFEST_V5_1 is None:
+        with open(str(files("fugal_subnet.benchmarks") / MANIFEST_NAME_V5_1),
+                  encoding="utf-8") as f:
+            _MANIFEST_V5_1 = json.load(f)
+    return _MANIFEST_V5_1
 
 
 def weights_ppm() -> dict[str, int]:

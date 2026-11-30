@@ -48,9 +48,11 @@ V4_EPOCHS_BEFORE = 2              # A = S + 2
 END = 4                           # through A+4: two exam epochs scored
 MINERS = ("dr_m1", "dr_m2", "dr_m3", "dr_m4")
 NAMES = ("v5f_val1", "v5f_val2")
-# Local copies of the pinned v5 pool and embeddings (the release's own files).
+# Local copies of the pinned pool and embeddings (the release's own files). From v0.11.0
+# loader.load_pool(5) is the v5.1 pool (pool_manifest_v5_1.json; its v5 view is
+# pool_manifest_v5.json's pool), and with no v5.1 block the v5 embeddings serve it.
 V5_POOL = os.path.expanduser(os.getenv(
-    "FUGAL_REHEARSAL_V5_POOL", "~/fugal-deploy/v5-lane-p/pool_v5.json.gz"))
+    "FUGAL_REHEARSAL_V5_POOL", "~/fugal-deploy/v51-lane-l3/pool_v5_1.json.gz"))
 V5_EMBEDDINGS = os.path.expanduser(os.getenv(
     "FUGAL_REHEARSAL_V5_EMBEDDINGS", "~/fugal-deploy/v5-lane-p/embeddings_v5.npz"))
 

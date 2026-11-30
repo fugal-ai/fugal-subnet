@@ -75,6 +75,10 @@ POOL_V5_DATA_SHA256 = {
     # RouterArena's instruction template), so the content hash moved; prompts, golds, ids
     # and exclusions are byte-identical.
     "pool_manifest_v5.json": "5daf2b1aa555fe371d52aea6326b994cc680b56eb8074297813b8c3264474320",
+    # v0.11.0 (lane L3, 2026-11-30): the v5.1 pool, CAP_TOTAL_V5_1 = 150,000 and the source
+    # Ethics_justice gold: 95,464 questions, content hash d99abf08...; its v5 view is
+    # pool_manifest_v5.json's pool to the byte (1b2c853e..., 63,411). Exclusions unchanged.
+    "pool_manifest_v5_1.json": "1fced91c3f27ce7340a7cce09920a2d250814765a32b0df4846bdcf27ad1d8b7",
 }
 # The price table is the consensus cost denominator: every validator prices
 # every proof against it, so an unreviewed edit silently re-scores the whole

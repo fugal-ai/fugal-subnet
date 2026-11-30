@@ -589,6 +589,7 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "HEAD_LAM_MAX_V5", "Y_SCALE_V5", "EXAM_BUDGET_S_V5", "EXAM_CALL_DEADLINE_S_V5",
         "BASELINE_MIN_PAIRS_V5", "FRESH_RESERVE_EPOCHS_V5", "COVERAGE_PARTITION_V5",
         "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL",
+        "EMBEDDINGS_V5_1_SHA256", "EMBEDDINGS_V5_1_URL",
         # v5's own env lists: kept out of CONSENSUS_ENV_INPUTS / OPERATIONAL_ENV_VARS
         # (registered above) so the v4 digest stays the v0.7.0 value.
         "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"),
@@ -813,7 +814,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # mechanism 1 only, in no digest)
     # and (v0.11.0) FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, V5_1_BLOCK_MALFORMED
     # (protocol v5.1's block: v5 only, registered by consensus_v5)
-    "fugal_subnet.config": ("d7c3c4aa495a444c", "2b9b61905b4c5c4f"),
+    # and (v0.11.0, lane L3) EMBEDDINGS_V5_1_SHA256, EMBEDDINGS_V5_1_URL (the v5.1
+    # pool's embeddings: v5 only, registered by consensus_v5)
+    "fugal_subnet.config": ("4effb73ce7c337de", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),

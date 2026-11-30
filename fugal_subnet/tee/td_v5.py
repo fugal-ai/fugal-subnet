@@ -262,13 +262,19 @@ class V5Session:
     accepted, read and checked as under v4) and its exam policy."""
 
     def __init__(self, *, v4_session, exam: ExamPolicy, first_epoch: int,
-                 protocol_of=None, blocks_per_epoch: int | None = None, pool=()):
+                 protocol_of=None, blocks_per_epoch: int | None = None, pool=(),
+                 v51_block: int | None = None):
         self.v4 = v4_session
         self.exam = exam
-        # The v5 pool (loader.load_pool(5), verified against its manifest):
-        # the exam cells' and coverage's questions. The v4 session keeps the
-        # v3 pool its menu plan draws on.
+        # The v5.1 pool (loader.load_pool(5), verified against both manifests):
+        # the exam cells' and coverage's questions. Each epoch reads the pool
+        # of its era (arena_sets.era_of: the v5 view before the v5.1 block,
+        # with v5's gold and caps), so coverage draws and grades are a v5
+        # node's until the block. The v4 session keeps the v3 pool its menu
+        # plan draws on.
         self.pool = tuple(pool)
+        self.v51_block = v51_block
+        self._era_pools: dict[str, tuple] = {}
         self.first_epoch = int(first_epoch)
         # `protocol_of(boundary_block) -> int` is the one source of an epoch's
         # protocol, slicer.protocol_version_for_boundary (the miner binds it
@@ -291,7 +297,20 @@ class V5Session:
         v4_inputs = self.v4.inputs_for(epoch)
         if getattr(v4_inputs, "challenge", None) is not None:
             v4_inputs = dataclasses.replace(v4_inputs, challenge=None)
-        return V5EpochInputs(epoch=epoch, v4=v4_inputs, exam=self.exam(epoch), pool=self.pool)
+        return V5EpochInputs(epoch=epoch, v4=v4_inputs, exam=self.exam(epoch),
+                             pool=self.pool_for(epoch))
+
+    def pool_for(self, epoch: int) -> tuple:
+        """The pool epoch `epoch`'s calls are made and graded on: the v5.1
+        pool from the v5.1 block, its v5 view (arena_sets.view_v5) before."""
+        from fugal_subnet.benchmarks import arena_sets
+
+        era = arena_sets.era_of(int(epoch), self.v51_block)
+        if era == arena_sets.ERA_V5_1 or not self.pool:
+            return self.pool
+        if era not in self._era_pools:
+            self._era_pools[era] = tuple(arena_sets.view_v5(list(self.pool)))
+        return self._era_pools[era]
 
     def ran(self, inputs: V5EpochInputs, proof) -> object:
         """Record the menu `proof` ran on (td_v4.V4Session.ran)."""

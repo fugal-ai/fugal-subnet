@@ -22,10 +22,11 @@ The subnet's output is the champion head, and a continuously refreshed public
 record of which model answered which question correctly and at what cost:
 the data the next router is trained on.
 
-This README describes **protocol v2**. The subnet runs the v1 rules until the
-published activation block (`docs/VALIDATOR_GUIDE.md`, "Protocol v2: flip
-procedure"); the differences a miner must act on are in
-`docs/MINER_GUIDE.md`, "Moving from v1 to v2".
+The subnet runs **protocol v5**, with the v5.1 changes from the block v0.11.0
+sets. **`docs/HOW_IT_WORKS.md` walks through the whole system in plain
+English**; the owner's decisions are in `docs/decisions/OWNER_DECISIONS.md`.
+Parts of this README below "How It Works" (the Benchmarks table) still
+describe the protocol v2 pool.
 
 ## Architecture
 
@@ -97,52 +98,28 @@ the attested provisioning channel; see the [Miner Guide](docs/MINER_GUIDE.md).
 
 ## How It Works
 
-1. **Epochs are aligned to chain blocks.** Every `EPOCH_INTERVAL/12` blocks
-   is an epoch boundary (mainnet: tempo 360, so 360 blocks, 72 minutes). The boundary block's hash
-   seeds a nonce that selects 300 questions from the pinned pool, filling the
-   published category quotas (40% knowledge, 30% hard, 25% math, 5%
-   instruction). Every honest validator derives the identical slice, and
-   neither side can know it in advance.
-2. **Miners run the benchmark themselves, inside an Intel TDX enclave.** The
-   enclave loads the miner's `.npz` head, routes each question, calls the
-   chosen model through a metering proxy, grades the reply with the
-   hash-pinned graders, and produces a hardware-attested `BenchmarkProof`.
-   Miners pay for their own inference. A head is only scoreable if its SHA256
-   was **committed on-chain at or before the boundary block**: a head swapped
-   after the nonce is knowable is rejected.
-3. **Miners also answer a nonce-chosen 5% of extra questions using a model
-   they do not pick.** These are never scored against them; they are the
-   only unbiased samples of how good each model actually is, and a proof
-   missing them is rejected.
-4. **Validators never call a model.** They verify the proof: the Intel DCAP
-   signature, the hardware's own measurement registers against the approved
-   runtime image, the attested content hash, the head against its on-chain
-   commitment, the answers against the assigned slice, the exploration set
-   against the nonce, and the cost figures against each other. Every
-   validator then holds the same per-question grade for every head: the
-   **shared grades**, published in the reveal.
-5. **One champion seat.** Heads are compared pairwise on the questions they
-   both answered over a 48-epoch window: accuracy gained, valued at a pinned
-   dollar rate, minus the extra dollars spent (hard questions count double).
-   A challenger takes the seat only when the lower confidence bound of that
-   net value over the champion is positive by the published margin, after
-   completing burn-in (1,500 scored questions). A live champion keeps the
-   seat with no margin, so two near-equal heads cannot trade it on noise. A
-   copy of the champion is never measurably better than it, so copies earn
-   nothing; the senior head by first on-chain commit wins ties. A champion
-   that goes offline leaves a ghost bar for three epochs and resumes its seat
-   if it returns. Exact rules: `docs/INVARIANTS.md`, "Protocol v2".
-6. **Payout is 85 / 10 / 5.** The champion takes 85% of the miner share, the
-   two champions before it 10% and 5%, provided they are still live and above
-   the accuracy floor; a seat nobody holds burns. Nothing that pays reads the
-   reference frame or any model's estimated accuracy: only the shared grades
-   and the pinned prices.
-7. **Everything is published.** Each epoch the validator commits a hash
-   on-chain and then reveals the full artifact (`reveal.json`: questions,
-   every head's grades and spend, the seat decision and its comparison
-   detail, the weights). A validator that lost its state rebuilds the window
-   from the published reveals. Miners download them, retrain, and commit
-   improved heads.
+In short (the full walk-through is **`docs/HOW_IT_WORKS.md`**):
+
+1. **Miners train routers.** A router is a small head on a fixed public model
+   that scores every model on the menu for a question and picks one. Its hash
+   is committed on chain.
+2. **Every epoch (360 blocks, about 72 minutes) the root sets an exam** of
+   fresh questions from RouterArena-like public datasets. Validators compute
+   each router's picks themselves.
+3. **Miners referee in sealed hardware.** Where routers pick differently, 3
+   miners of different owners call the chosen model and grade it inside an
+   Intel TDX enclave, which signs a proof. Validators never call a model.
+4. **Routers are scored head to head** on RouterArena's formula (accuracy
+   against cost), only on questions where they picked differently, and
+   neither router's owner's votes judge their comparison.
+5. **One router holds the seat.** A challenger must be confidently better by
+   +1/4 point; the holder is paid only while it beats the best single model.
+   From v5.1 the seat follows the router file, and a holder's update takes
+   over when first verified, with the old router kept as a fallback.
+6. **Everything is published** each epoch, so anyone can replay the scores,
+   and fugalai.com serves the seat's router.
+
+Exact rules: `docs/INVARIANTS.md`.
 
 ## Benchmarks
 

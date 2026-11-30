@@ -1,0 +1,117 @@
+# Owner decisions (the register)
+
+Every decision the subnet owner has made about how Fugal works, in plain
+English, with its date and the reason. **A locked decision is not changed,
+weakened or dropped by a contributor, a reviewer or an AI session.** If a
+change would touch one, stop and ask the owner first. Changing one takes, in
+the same pull request: the row here, the machine-readable line below (when
+it names a constant), the register's pin in
+`scripts/check_safety_invariants.py` (`OWNER_DECISIONS_SHA256`, with a dated
+history line), and the owner's approval.
+
+Why this exists: work on the subnet is done across many sessions, and decided
+behaviour was being changed or lost without the owner knowing. Example: v4
+could use a holder's update about 144 minutes after a new model launched;
+when v5 was designed that path was not carried over, and nobody said so.
+
+The design records beside this file (`docs/decisions/`) explain *why* at
+length; the rules as enforced are in `docs/INVARIANTS.md`. This file is the
+short list of what the owner has decided.
+
+## Constants CI holds to these decisions
+
+`check_owner_decisions` (scripts/check_safety_invariants.py) reads the block
+below and fails the build unless every constant has exactly the value given.
+Each line is `module.NAME = value` with a Python literal value. A line that
+starts with `PENDING` names a constant a release in progress will add; it is
+checked for form only, and becomes a normal line when the constant lands.
+
+```locked-constants
+# The v5 seat and pay (decided 2026-11-24, ARENA_V5.md)
+fugal_subnet.config.FINNEY_V5_ACTIVATION_BLOCK = 9585720
+fugal_subnet.config.TAKE_MARGIN_V5 = "1/4"
+fugal_subnet.config.UPGRADE_MARGIN_V5 = "-1/4"
+fugal_subnet.config.N_MIN_V5 = 2000
+fugal_subnet.config.WINDOW_EPOCHS_V5 = 48
+fugal_subnet.config.EXAM_VOTES_V5 = 3
+fugal_subnet.config.MINER_PAID_FRACTION_V5 = "1/2"
+fugal_subnet.config.PAYOUT_SEAT_SHARES = (0.85, 0.1, 0.05)
+# v0.8.1: raw commitment blocks from this block
+fugal_subnet.config.FINNEY_V5_COMMIT_FIX_BLOCK = 9587520
+# Mechanism 1 (inference) pays from this block (v0.10.0)
+fugal_subnet.config.FINNEY_INFERENCE_LEDGER_ON_BLOCK = 9628200
+# Protocol v5.1 (decided 2026-11-29; the release in progress adds these)
+PENDING fugal_subnet.config.N_MIN_V5_1 = 1000
+PENDING fugal_subnet.benchmarks.arena_sets.CAP_TOTAL_V5_1 = 150000
+PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
+```
+
+## The goal
+
+| Date | Decision | Why | Status |
+|---|---|---|---|
+| 2026-11-24 | The product is a router that gives the best answers for the lowest price, as RouterArena measures it. Miners are paid on RouterArena's own formula, on their routers' real picks. | v4 paid prediction odds and valued a correct answer about 33x more than RouterArena does; odds did not track routing value. | locked |
+| 2026-11-29 | **Speed is the goal:** the best router, as fast as possible after a new model is released. Who builds it does not matter. Target: about 144 minutes from a model's launch to the product using the holder's updated router (about 216 worst case). | The product should use a new model as soon as it helps. | locked |
+
+## The v5 exam and score
+
+| Date | Decision | Why | Status |
+|---|---|---|---|
+| 2026-11-24 | The exam is built from the same public datasets RouterArena samples, in its mix, with RouterArena's own questions excluded. | Measure what RouterArena measures without training on its test. | locked |
+| 2026-11-24 | **No private held-out question set.** Every input stays public and auditable. | The owner runs the root validator; a private set would invite accusations of self-mining. | locked |
+| 2026-11-24 | Each exam cell is labelled by 3 miners of distinct coldkeys (`EXAM_VOTES_V5 = 3`), and neither compared operator's votes judge their comparison. | No operator can help its own router or hurt a rival's by re-running calls. | locked |
+| 2026-11-25 | The Ethics_justice answer key is corrected (label 1 = reasonable), not dropped, and the fix ships even if RouterArena never changes its copy. We never keep a wrong key to match a leaderboard. | Grading must be right; the leaderboard cost is at most about 0.5 point. | locked (v5.1) |
+| 2026-11-25 | Re-run noise (about 6% of questions flip on a re-run) needs no rule of its own: the seat already demands a confidence-bound win over the best single model. | The bound handles noise. | locked |
+| 2026-11-29 | **Cost = menu price x attested tokens.** A vote's cost is the menu's standard per-token price (OpenRouter's list price, as the menu publishes it) times the tokens the sealed hardware attests, not the bill a miner's account reports. | A billed cost depends on account settings (a $0 bill was seen) and on which referee was drawn. | locked (v5.1) |
+| 2026-11-29 | Referees stay random (keyed by the boundary block hash), 3 per cell; a referee is used on a cell its own router picked only when no other referee is free. A cell counts as a wrong answer at zero cost only when **every** usable referee failed. | Grades nobody can tilt, with no extra cost. | locked (v5.1) |
+| 2026-11-29 | The exam is sized by people (distinct coldkeys), so every cell gets its 3 referees. The plausibility check gets a noise floor, and a flag drops only the votes that disagree, not a referee's whole epoch. | Matthew's review: extra hotkeys left cells short; honest referees were flagged by noise. | locked (v5.1) |
+| 2026-11-29 | The question pool grows (about 95,000 questions, `CAP_TOTAL_V5_1`), same sources, RouterArena's items still excluded. Questions are not recycled. | Each exam uses unseen questions; a reused question tests memory, not routing. | locked (v5.1) |
+
+## The v5 seat and pay
+
+| Date | Decision | Why | Status |
+|---|---|---|---|
+| 2026-11-24 | A challenger takes the seat when its lower bound over the holder passes **+1/4 point** (`TAKE_MARGIN_V5`). | Small enough to move, large enough not to flip on noise. | locked |
+| 2026-11-24 | **Burn when the champion does not beat the best single model (B\*).** A seat that does not beat B\* is not paid; its share burns. | Pay only for routing value. | locked |
+| 2026-11-24 | The holder may update its own router if the new one is not shown worse. | Lets the router improve without a fight. | locked |
+| 2026-11-24 | Half of mechanism 0's miner emission burns (`MINER_PAID_FRACTION_V5 = 1/2`). Pay is split 85/10/5 between the holder and the last two holders (`PAYOUT_SEAT_SHARES`). | Owner's emission decision (85/10/5 kept "for now" since 2026-11-19). | locked |
+| 2026-11-24 | The product routes at the head's own price setting (`lam`). | Choosing the trade-off is the router's job. | locked |
+| 2026-11-29 | **The seat goes with the router file, not the miner's uptime.** A holder whose miner goes offline keeps the seat but is not paid while offline; only a better router replaces it. Miners are online to referee, not to keep their seat. | Knocking a holder offline must not move the seat; other single-champion subnets judge the file. | locked (v5.1) |
+| 2026-11-29 | **The holder's update takes over the moment it is first verified** (it must be served, not shown worse than the holder, and not shown worse than B\*). The previous router is kept as a fallback: the seat reverts if the update is shown worse, the holder is paid through the fallback until the update is proven, and a challenger may also take the seat by beating the fallback. | Restores v4's fast path for new models without letting a junk update keep the seat. | locked (v5.1) |
+| 2026-11-29 | A win needs 1,000 paired questions instead of 2,000 (`N_MIN_V5_1 = 1000`). | About twice as fast; the bound still demands confidence. Supersedes the 2026-11-25 "no change". | locked (v5.1) |
+| 2026-11-29 | No near-copy threshold. | A copy cannot beat the original by the margin, and the original cannot be pushed out by going offline; a threshold would only catch honest miners. | locked (v5.1) |
+| 2026-11-29 | The holder's router is published with the reveal that names it, so the product can use it the next epoch. Other verified routers are published after a hold. | The product uses the best router at once. | locked (v5.1) |
+| 2026-11-29 | Rejected: "miners submit a file and an API key and validators test it." | Validators would pay every bill, model answers are not deterministic across validators, and it would centralise testing on the owner's root. | locked |
+
+## The menu and new models
+
+| Date | Decision | Why | Status |
+|---|---|---|---|
+| 2026-11-17 | Model adds are hands-off: any miner may propose a model on chain; the proposer pays for its measurement; there is no extra proposer reward (the first mover wins through a better router). | No owner, validator or miner upgrade per model. | locked |
+| 2026-11-18 | Menu changes are automatic, with one human control: a signed list of allowed labs and hosts. | Keeps out models trained on the public pool, without a manual step per model. | locked |
+| 2026-11-19 | The routing base model stays locked and public; miners train only a small head. A bigger locked base is a later swap. | A miner-trained large model could memorise the public pool. | locked |
+| 2026-11-29 | Proposals stay open to every miner; the owner's miner may propose major new models as a backstop. In v5.1 a holder can add a row for a new model while it is still provisional, and that row is scored. | Speed after a launch. | locked (v5.1) |
+
+## Mechanism 1 (inference)
+
+| Date | Decision | Why | Status |
+|---|---|---|---|
+| 2026-11-29 | Mechanism 1 shipped switched off in v0.9.0; entry is by invitation at first. | Bring the second mechanism up safely. | locked |
+| 2026-11-30 | Mechanism 1 pays from block 9,628,200 (`FINNEY_INFERENCE_LEDGER_ON_BLOCK`, v0.10.0). The emission split between mechanism 0 and mechanism 1 is 50/50 (`[32768, 32767]` of 65535, set on chain by the owner; no code reads a fixed split). | Owner's emission decision. | locked |
+
+## Operations and safety
+
+| Date | Decision | Why | Status |
+|---|---|---|---|
+| 2026-10-14 | The validator defaults to `--live`; both neurons refuse `--mock` on finney. | Mock accepts unattested proofs. | locked |
+| standing | No paid API call without the owner's approval; scripts that can call a model default to `--mock`. | Spend is the owner's call. | locked |
+| 2026-11-18 | More TEE hosts: Phala Cloud is approved with a signed allowlist of its devices (planned); Targon is the long-term target once usable. | Open mining to more operators. | locked |
+| 2026-11-29 | **This register exists and CI enforces it**, and `CLAUDE.md` / `AGENTS.md` tell every contributor to ask before touching a locked decision. `docs/HOW_IT_WORKS.md` explains the current system and is updated each release. | Decided behaviour must not drift between sessions. | locked |
+
+## Superseded (kept so they are not re-decided by accident)
+
+| Date | Decision | Replaced by |
+|---|---|---|
+| 2026-09-08 | v1 scoring: headroom above the constant-policy frontier (`I3_DECISION.md`). | v2 seat (2026-11), v5 RouterArena score (2026-11-24). |
+| 2026-11-19 | v4: challengers judged on prediction odds; $1 per correct answer. | v5 (2026-11-24). |
+| 2026-11-25 | A seat win needs 2,000 paired questions. | 1,000 from the v5.1 block (2026-11-29). |

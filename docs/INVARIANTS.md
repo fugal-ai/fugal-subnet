@@ -6966,6 +6966,24 @@ bytes of the heads in the book are kept beside the state, each checked
 against its sha256 when read back, so a restart still gives the holder and
 the contenders their picks. Check: `tests/test_v5_memo_resync.py`.
 
+**v0.11.0: a follower that differs from the root re-anchors.** On a release
+with the v5.1 block set, a follower whose state after epoch E - 1 (its seat
+state or its head book) differs from the one the root published in its
+reveal of E - 1 rebuilds it from the root's reveals before it scores E
+(`V5Node.diverged`, `neurons/validator._v5_resync`), as a stale node does.
+Why: a follower whose exam is void (its spec does not match the root's, for
+instance because it cannot hold a head's bytes) gathers no evidence, and a
+different holder then makes every later spec differ too, so before this it
+kept its own seat for good. On 2026-11-30 the followers kept the old holder
+after the root's upgrade at 26712; replaying the published reveals of
+26706-26722 with the followers' exams void from 26708 reproduces their
+weights exactly, while a single void epoch only delays the upgrade one epoch.
+This also brings every validator back to one state after a pause longer
+than the window: from the second epoch after the pause every follower holds
+the root's state. The root never re-anchors; a follower without the root's
+reveal of E - 1 scores on what it holds (logged). No released behaviour
+changes without a v5.1 block. Check: `tests/test_v5_follower_resync.py`.
+
 ### I3 — v5.1: the seat follows the router file (from `FINNEY_V5_1_BLOCK`)
 
 Owner decisions of 2026-11-29 (`docs/decisions/OWNER_DECISIONS.md`): the

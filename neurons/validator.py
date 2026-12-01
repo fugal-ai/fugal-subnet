@@ -1663,7 +1663,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             # restart after a gap) first rebuilds it from the root's reveals.
             if protocol_version >= 5 and v5_node is not None:
                 _v5_resync(v5_node, epoch_index=epoch_index,
-                           first_epoch=v5_block // blocks_per_epoch, reference_dir=reference_dir)
+                           first_epoch=v5_block // blocks_per_epoch, reference_dir=reference_dir,
+                           v51_block=v51_block)
             # v5: the exam the TDs answer this epoch (the root's published
             # spec), its costs, and why its items do not count here (or None).
             v5_exam = (v5_node.exam_for(epoch_index) if protocol_version >= 5
@@ -4113,17 +4114,21 @@ def _schedule_epoch(tracker, epoch_index: int, *, root_fields=None, netuid: int,
         root_fields.sched = field
 
 
-def _v5_resync(node, *, epoch_index: int, first_epoch: int, reference_dir: str | None) -> bool:
+def _v5_resync(node, *, epoch_index: int, first_epoch: int, reference_dir: str | None,
+               v51_block: int | None = None) -> bool:
     """Rebuild `node` (v5_node.V5Node.resync) when it is stale before epoch E,
     from the root's reveals: a follower's synced reference directory first,
     then this validator's own epoch files (the root's own). Never the epoch's
-    failure: a node that cannot rebuild scores on what it holds, logged."""
+    failure: a node that cannot rebuild scores on what it holds, logged.
+
+    v0.11.0 (a release with the v5.1 block set, `v51_block`): a follower whose
+    state after E - 1 differs from the one the root published for E - 1
+    (V5Node.diverged) also rebuilds, so a follower whose exam went void cannot
+    keep a different seat (the 2026-11-30 split)."""
     from fugal_subnet import v5_node
     from fugal_subnet.benchmarks.slicer import epoch_id_for_block
     from fugal_subnet.commit_reveal import EPOCH_DIR
 
-    if not node.stale(epoch_index, first_epoch):
-        return False
     dirs = [d for d in (reference_dir, EPOCH_DIR) if d]
 
     def read(e: int):
@@ -4134,6 +4139,18 @@ def _v5_resync(node, *, epoch_index: int, first_epoch: int, reference_dir: str |
             except OSError:
                 continue
         return None
+    if not node.stale(epoch_index, first_epoch):
+        if v51_block is None or node.root:
+            return False
+        raw = read(epoch_index - 1) if reference_dir else None
+        try:
+            prev = json.loads(raw) if raw else None
+        except (ValueError, RecursionError):
+            prev = None
+        if not node.diverged(epoch_index, prev if isinstance(prev, dict) else None):
+            return False
+        logger.warning("v5 state after epoch %d differs from the root's published state: "
+                       "rebuilding it from the root's reveals", epoch_index - 1)
     try:
         done = node.resync(v5_node.reference_reveals(read, epoch_index), epoch_index)
     except Exception as e:  # noqa: BLE001 - scored on what it holds; logged

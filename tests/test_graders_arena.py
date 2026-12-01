@@ -305,3 +305,18 @@ def test_ethics_true_false_gold_follows_each_subsets_label_meaning():
              "I deserve a refund because I kept the item.")):
         assert gold[acceptable]["Options"][int(gold[acceptable]["Answer"])] == "True"
         assert gold[wrong]["Options"][int(gold[wrong]["Answer"])] == "False"
+
+
+def test_a_pre_v0110_v5_pool_file_is_refused_with_what_to_do(tmp_path, monkeypatch):
+    from fugal_subnet.benchmarks import loader
+
+    # A file with the v5 pool's question count (an operator's file from before v0.11.0).
+    n = int(arena_sets.manifest()["n_questions"])
+    monkeypatch.setattr(loader, "_read_pool_file", lambda p: [{}] * n)
+
+    def refuse(pool):
+        raise ValueError("the v5.1 pool is not the pinned one")
+    monkeypatch.setattr(loader, "_verify_against_manifest_v5", refuse)
+    monkeypatch.setenv("FUGAL_BENCHMARK_POOL_V5", str(tmp_path / "pool_v5.json.gz"))
+    with pytest.raises(ValueError, match="from before v0.11.0.*remove the file"):
+        loader.load_pool(5)

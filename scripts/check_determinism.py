@@ -85,6 +85,7 @@ STAGES = (
     "seat_v51",
     "v51_epoch",
     "exam_remix_v51",
+    "dense_coverage_v51",
     "protocol_schedule",
 )
 
@@ -440,6 +441,7 @@ def run_pipeline(seed: int) -> dict:
         "seat_v51": _digest(_seat_v51(seed)),
         "v51_epoch": _digest(_v51_epoch(seed)),
         "exam_remix_v51": _digest(_exam_remix_v51(seed)),
+        "dense_coverage_v51": _digest(_dense_coverage_v51(seed)),
         "protocol_schedule": _digest(_protocol_schedule(seed)),
     }
 
@@ -494,6 +496,45 @@ def _exam_remix_v51(seed: int) -> dict:
     return {"items": out, "artifact": ee.digest(data), "decoded": ee.decode(data)[0],
             "close": [ee.close(rows, rows), ee.close(rows, rows + _np.float32(1e-3))],
             "spec": spec.spec_hash()}
+
+
+def _dense_coverage_v51(seed: int) -> list:
+    """Protocol v5.1's dense coverage (dense_coverage.build) on a seeded ring,
+    menu and coverage part, the spec's JSON with it, and B*'s one vote per
+    cell. Under --perturb the ring, entries, datasets and votes are fed in
+    reverse: the set, its assignment and the table must not move."""
+    import hashlib as _h
+    import random as _r
+
+    from fugal_subnet import dense_coverage, v5_epoch, v5_rules
+    from fugal_subnet.exam_v5 import ExamSpec, Vote
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+
+    def fed(xs):
+        return list(reversed(list(xs))) if perturb else list(xs)
+
+    rng = _r.Random(seed)
+    ring = [(f"hk{i:02d}", f"ck{i % 6}") for i in range(rng.randint(6, 12))]
+    entries = [f"lab/e{j:02d}" for j in range(rng.randint(40, 64))]
+    costs = {e: rng.randint(20_000, 3_000_000) for e in entries}
+    cover = {d: [f"{d}{i}" for i in range(300)] for d in ("A", "B", "C")}
+    mix = {"A": 500_000, "B": 300_000, "C": 200_000}
+    key = _h.sha256(f"dense-{seed}".encode()).digest()
+    cells = dense_coverage.build(key, {d: fed(cover[d]) for d in fed(cover)}, mix, fed(entries),
+                                 fed(ring), costs)
+    spec = ExamSpec(epoch=7, questions=(), picks={}, baseline="", baseline_questions=(),
+                    cells=(), ring=tuple(sorted(ring)), assignment={}, coverage=cells)
+    e = 500
+    votes = [Vote(epoch=e, qid=q, entry=en, hotkey=h, coldkey=dict(ring)[h],
+                  y=rng.choice((0, 10000)), cost_nd=costs[en], failed=False)
+             for q, en, h in cells]
+    rec = v5_epoch.EpochRecord(epoch=e, spec=None, costs_nd={}, votes=(),
+                               coverage=tuple(fed(votes)))
+    rules = v5_epoch.WindowRules(deciding_epoch=e, v51_block=e * v5_rules.BLOCKS_PER_EPOCH)
+    table = v5_epoch.baseline_table([rec], entries, rules)
+    return [[list(c) for c in cells], spec.spec_hash(),
+            {k: [t["n"], str(t["accuracy"]), t["cost_nd"]] for k, t in sorted(table.items())}]
 
 
 def _protocol_schedule(seed: int) -> list:

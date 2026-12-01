@@ -6962,6 +6962,56 @@ coverage votes (a coverage cell has nothing to check it against); its other
 exam votes still count. A v5 record keeps v5's reading (a flag drops the
 coldkey's every vote that epoch). Check: `tests/test_v51_votes.py`.
 
+### v5.1: dense coverage (gated by `dense_coverage.active`; today `FINNEY_V5_1_BLOCK`)
+
+Before the gate each hotkey labels COVERAGE_CALLS_V5 = 48 cells of its own
+(`td_v5.coverage_v5`: coverage-part questions drawn under its private nonce,
+each sent to one entry by the menu's coverage shares). From the gate (keyed on
+the SPEC's epoch for the spec, on the vote's epoch for B*) the root's exam spec
+carries the epoch's coverage as a dense set (`ExamSpec.coverage`,
+`dense_coverage.build`), with the same call budget and spend cap:
+
+- **Questions.** K = floor(48 × ring hotkeys / full entries) questions of the
+  coverage part (never the exam part), drawn on the RouterArena mix by
+  `exam_v5.draw_exam` under `dense_coverage.coverage_key(spec key)` (the spec's
+  key, domain separated, so post-commitment as the spec's).
+- **Cells and assignment.** Every drawn question × every FULL entry of the
+  menu the spec is built on, one hotkey per cell: the i-th question's entries,
+  dearest first (the spec's pick cost, then id), go to the sorted ring's
+  hotkeys from offset (base + i), base keyed per epoch, each to the next
+  hotkey under its 48 calls; so who pays for the dear entries rotates. If a
+  hotkey's expected spend (its cells' pick costs) is over
+  EXPLORE_COVERAGE_SPEND_CAP_USD_V4 ($1.10), K drops until none is.
+- **The spec field.** `coverage`: [[question, entry, hotkey], ...] sorted,
+  emitted only from the gate (an empty list still marks a gated spec); a spec
+  without it is v5's JSON byte for byte. `from_json` refuses a cell named twice
+  or a hotkey outside the spec's ring.
+- **TD and checks.** `td_v5.coverage_plan` is the one plan both sides run: with
+  a dense spec, this hotkey's dense cells whose question is in the pool and
+  whose entry is on the epoch's menu (as exam cells), plus `coverage_v5`'s
+  draw kept only on PROVISIONAL entries (a new entry's join labels); without
+  one (before the gate, or a coverage-only epoch) `coverage_v5`'s draw. The
+  validator checks a dense proof's coverage as a set of (question, entry)
+  cells, each once (`verify._v5_coverage_check`), not as a {question: entry}
+  map.
+- **Consumers.** B* (`v5_epoch.baseline_table`) counts a gated record's cell
+  once, at the median label and cost of its coldkeys' votes. The pooled pairs
+  (`validator._v4_pool(dense=True)`) weigh a dense pair WEIGHT_SCALE (every
+  full entry is labelled on a dense question: inclusion probability one) and,
+  being non-private, never fall under the per-operator cap; provisional
+  entries' scattered cells keep the private table. Reveal rows keep their form.
+- **Sizing.** At ~8 hotkeys and ~60 full entries K = 6: ~6 labels per entry per
+  epoch, ~288 in the 48-epoch window, B*'s 100 reached after 17 epochs from an
+  empty window (the window still holds the pre-pause records at a resume).
+  Every entry is labelled on the SAME questions, so a question carries the
+  whole menu's outcomes (training data for "which entry wins on which
+  question").
+
+One gate: `dense_coverage.active(epoch, v51_block)`; moving dense coverage to
+its own block changes that function only. Checks: `tests/test_dense_coverage.py`,
+`tests/test_dense_coverage_e2e.py`, `scripts/check_determinism.py` (stage
+`dense_coverage_v51`).
+
 ### v5 state: rebuilt from the root's reveals
 
 A validator's v5 state (seat, head book, window records, the specs ahead) is

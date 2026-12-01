@@ -6979,6 +6979,30 @@ from it, so the compiled `READER_PARAMS` and the v4 section are unchanged):
 
 Check: `tests/test_repin.py`.
 
+### v5.1 (gated): a signed list may name host service tiers (format 3)
+
+A host's service tier is a different product at a different price
+(`menu_rules.HOST_TIER_SUFFIXES`), so v4 refused any tier in an entry and in a
+list. Gemini 3.8 Flash's `google-ai-studio/flex` is the same model at about
+half the price (measured 2026-12-01: 15/15 calls answered, median 2.8 s against
+2.7 s standard, 54% of the standard cost per call).
+
+- **The list names each tier** (format 3: `tiers`, a non-empty sorted array of
+  `<listed host>/<tier>`; a list without tiers is format 2, byte for byte).
+  `_check_host` admits a tier tag only when the list in force names exactly
+  that host and tier; the host (and the first-party rule) is the tag without
+  its tier. `held_list` hashes the tiers with the rest.
+- **The gate** (ONE helper, `menu_rules.tier_first_epoch`, today protocol
+  v5.1's first epoch; `tier_params` / `menu_params_v51` build every node's
+  `MenuParamsV51.tiers_from`): before it the step holds a newer list that names
+  tiers (event `lab_list_held`; the list in force stays) and the reader refuses
+  a committed menu that adopts one. Closed, no list with tiers is ever in
+  force, so no entry can pin one.
+- An entry moves to a tier by a request update (re-pin, above), filed like any
+  proposal. The owner signs the format-3 list (serial above the one in force).
+
+Check: `tests/test_host_tiers.py`.
+
 ### v5.1: the plausibility check has a noise floor and drops only what disagrees
 
 `v5_epoch.implausible` flags a coldkey whose exam labels stray from the

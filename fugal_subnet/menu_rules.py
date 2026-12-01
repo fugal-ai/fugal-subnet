@@ -129,6 +129,10 @@ class MenuAllowlist:
     first_party: tuple[tuple[str, frozenset[str]], ...] = ()
     sha256: str = ""
     signer: str | None = None
+    # Format 3 (gated: `tier_first_epoch`): the host service tiers an entry may
+    # pin, each "<listed host>/<tier>" (e.g. "google-ai-studio/flex"), named
+    # one by one. Empty in a format-2 list: no tier is ever pinned.
+    tiers: frozenset[str] = frozenset()
 
     def first_party_of(self, lab: str) -> frozenset[str]:
         """The hosts first-party for `lab`'s models."""
@@ -252,15 +256,18 @@ def _check_host(tag, quantization: str, lab: str, allowlist: MenuAllowlist) -> R
         return Refusal("host_shape", f"host {_show(tag)} is not provider[/variant][/quantization]")
     segments = tag.split("/")
     tiers = [s for s in segments[1:] if s in HOST_TIER_SUFFIXES]
-    if tiers:
-        return Refusal("host_tier", f"host {tag!r} names the service tier {tiers[0]!r}")
+    if tiers and host_identity(tag) not in allowlist.tiers:
+        return Refusal("host_tier", f"host {tag!r} names the service tier {tiers[0]!r}, which "
+                                    "the signed list does not name")
     carried = [s for s in segments[1:] if s in QUANTIZATIONS]
     expected = [] if quantization == UNKNOWN_QUANTIZATION else [quantization]
     if carried != expected:
         return Refusal("quantization_mismatch",
                        f"host {tag!r} carries quantization {carried or 'none'}, the entry "
                        f"pins {quantization!r}")
-    identity = host_identity(tag)
+    # A listed tier ("google-ai-studio/flex") is its host's product: the host
+    # is what the list and the first-party rule name.
+    identity = "/".join(x for x in host_identity(tag).split("/") if x not in HOST_TIER_SUFFIXES)
     if identity not in allowlist.hosts:
         return Refusal("host_not_allowed", f"host {identity!r} is not on the signed list")
     if (quantization == UNKNOWN_QUANTIZATION and identity != lab
@@ -537,6 +544,9 @@ LIST_NAMESPACE = "fugal-list@fugalai.com"
 # first-party hosts are listed per lab (`first_party`), where format 1 had
 # one lab-agnostic `first_party_hosts` array. A format-1 allowlist is refused.
 LIST_FORMATS = {"fugal-menu-allowlist": 2, "fugal-device-list": 1}
+# Format 3 of the menu allowlist adds `tiers` (MenuAllowlist.tiers), a
+# non-empty sorted array; a list without tiers is format 2, byte for byte.
+ALLOWLIST_FORMAT_TIERS = 3
 # Both kinds are signed under the one namespace, so the kind is inside the
 # signed bytes: a device list cannot be presented as a menu allowlist.
 KIND_MENU_ALLOWLIST = "fugal-menu-allowlist"
@@ -591,6 +601,14 @@ def _valid_host(item) -> bool:
     return not any(s in HOST_TIER_SUFFIXES or s in QUANTIZATIONS for s in item.split("/"))
 
 
+def _valid_tier(item) -> bool:
+    """A format-3 `tiers` item: a listed-shape host and one service tier."""
+    if type(item) is not str or "/" not in item:
+        return False
+    host, tier = item.rsplit("/", 1)
+    return tier in HOST_TIER_SUFFIXES and _valid_host(host)
+
+
 def _valid_device(item) -> bool:
     return type(item) is str and bool(_DEVICE_RE.fullmatch(item))
 
@@ -606,6 +624,9 @@ def canonical_list_bytes(kind: str, serial: int, **fields) -> bytes:
     `MenuAllowlist.first_party`): an object of sorted labs, each a sorted
     array. (Encoding only: `parse_unsigned_list` is what validates.)"""
     obj = {"format": LIST_FORMATS[kind], "kind": kind, "serial": serial}
+    if kind == KIND_MENU_ALLOWLIST and fields.get("tiers"):
+        obj["format"] = ALLOWLIST_FORMAT_TIERS
+        obj["tiers"] = sorted(fields["tiers"])
     for name in _LIST_FIELDS[kind]:
         if name == "first_party":
             fp = fields[name]
@@ -668,12 +689,21 @@ def parse_unsigned_list(payload: bytes, kind: str) -> MenuAllowlist | DeviceList
     if obj.get("kind") != kind:
         raise ListRefused("wrong_kind", f"kind {_show(obj.get('kind'))}, expected {kind!r}")
     names = _LIST_FIELDS[kind]
-    expected = {"format", "kind", "serial", *names}
+    tiered = kind == KIND_MENU_ALLOWLIST and obj.get("format") == ALLOWLIST_FORMAT_TIERS
+    expected = {"format", "kind", "serial", *names, *(("tiers",) if tiered else ())}
     if set(obj) != expected:
         raise ListRefused("malformed", f"fields {sorted(obj)}, expected {sorted(expected)}")
-    if not _is_int(obj["format"]) or obj["format"] != LIST_FORMATS[kind]:
+    if not _is_int(obj["format"]) or (obj["format"] != LIST_FORMATS[kind] and not tiered):
         raise ListRefused("malformed", f"format {_show(obj['format'])}, expected "
                                        f"{LIST_FORMATS[kind]}")
+    tiers = obj.get("tiers", [])
+    if tiered:
+        if type(tiers) is not list or not tiers or len(tiers) > MAX_LIST_ITEMS:
+            raise ListRefused("malformed", "`tiers` is a non-empty array of host tiers")
+        if not all(_valid_tier(t) for t in tiers):
+            raise ListRefused("malformed", "a `tiers` item is not <host>/<tier>")
+        if len(set(tiers)) != len(tiers):
+            raise ListRefused("duplicate", "`tiers` names an item twice")
     serial = obj["serial"]
     if not _is_int(serial) or not 0 <= serial <= MAX_SERIAL:
         raise ListRefused("malformed", f"serial {_show(serial)} is not an integer in "
@@ -706,7 +736,8 @@ def parse_unsigned_list(payload: bytes, kind: str) -> MenuAllowlist | DeviceList
                                                "with a non-empty array of hosts")
             if len(set(hosts)) != len(hosts):
                 raise ListRefused("duplicate", f"`first_party` names a host twice for {lab!r}")
-    if payload != canonical_list_bytes(kind, serial, **{n: obj[n] for n in names}):
+    if payload != canonical_list_bytes(kind, serial, **{n: obj[n] for n in names},
+                                       **({"tiers": tiers} if tiered else {})):
         raise ListRefused("not_canonical", "the bytes are not the canonical encoding of the list")
     digest = hashlib.sha256(payload).hexdigest()
     if kind == KIND_DEVICE_LIST:
@@ -720,8 +751,12 @@ def parse_unsigned_list(payload: bytes, kind: str) -> MenuAllowlist | DeviceList
     stray = sorted({h for hs in fp.values() for h in hs} - set(obj["hosts"]))
     if stray:
         raise ListRefused("malformed", f"first-party host {stray[0]!r} is not in `hosts`")
+    stray_tier = sorted(t for t in tiers if t.rsplit("/", 1)[0] not in set(obj["hosts"]))
+    if stray_tier:
+        raise ListRefused("malformed", f"tier {stray_tier[0]!r} is not of a host in `hosts`")
     return MenuAllowlist(serial=serial, labs=frozenset(obj["labs"]), hosts=frozenset(obj["hosts"]),
-                         first_party=first_party_map(fp), sha256=digest)
+                         first_party=first_party_map(fp), sha256=digest,
+                         tiers=frozenset(tiers))
 
 
 # ── the signers ─────────────────────────────────────────────────────────────
@@ -1024,3 +1059,37 @@ def repin_params(params, v51_block: int | None):
 
     first = repin_first_epoch(v51_block)
     return params if first is None else menu_state.with_v51(params, request_updates_from=first)
+
+
+# --- v5.1 (gated): host service tiers in the signed list (e.g. Gemini's flex) ----------------
+#
+# ONE gate for the feature: re-gate it by changing `tier_first_epoch` alone.
+
+
+def tier_first_epoch(v51_block: int | None) -> int | None:
+    """The first epoch whose menu may adopt a signed list that names host
+    service tiers (format 3); None while off. Today protocol v5.1's first
+    epoch (v5_rules.first_epoch)."""
+    from fugal_subnet import v5_rules
+
+    return v5_rules.first_epoch(v51_block)
+
+
+def tier_active(epoch: int, v51_block: int | None) -> bool:
+    """Whether epoch `epoch`'s menu may adopt a list naming tiers."""
+    first = tier_first_epoch(v51_block)
+    return first is not None and int(epoch) >= first
+
+
+def tier_params(params, v51_block: int | None):
+    """`params` with tiers open from `tier_first_epoch`
+    (menu_state.MenuParamsV51); `params` itself while off."""
+    from fugal_subnet import menu_state
+
+    first = tier_first_epoch(v51_block)
+    return params if first is None else menu_state.with_v51(params, tiers_from=first)
+
+
+def menu_params_v51(params, v51_block: int | None):
+    """`params` with every v5.1 menu gate (`repin_params`, `tier_params`)."""
+    return tier_params(repin_params(params, v51_block), v51_block)

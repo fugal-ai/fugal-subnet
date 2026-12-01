@@ -3647,10 +3647,10 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
             subtensor, netuid, hotkeys, e, e * blocks_per_epoch),
         fetch_menu=(lambda h: reveal_sync.fetch_menu_bytes(h, bucket=bucket, netuid=netuid))
         if sources else None,
-        step_params=(mr.repin_params(step_params, v51_block)
+        step_params=(mr.menu_params_v51(step_params, v51_block)
                      if step_params is not None else None),
-        # v5.1: request updates in the joins (menu_rules.repin_params).
-        reader_params=mr.repin_params(ms.READER_PARAMS, v51_block),
+        # v5.1: the gated menu rules (request updates, host tiers).
+        reader_params=mr.menu_params_v51(ms.READER_PARAMS, v51_block),
         read_join=lambda e: mp.read_join_pointer(subtensor, netuid, hotkeys, e,
                                                  e * blocks_per_epoch),
         fetch_join=(lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid))

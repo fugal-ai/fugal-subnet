@@ -305,6 +305,12 @@ class MenuParams:
         itself, so READER_PARAMS and every v4 constant stay as they were."""
         return int(epoch) >= getattr(self, "request_updates_from", MAX_INT)
 
+    def tiers(self, epoch: int) -> bool:
+        """Whether the menu of `epoch` may adopt a signed list naming host
+        service tiers (v5.1: `MenuParamsV51`, menu_rules.tier_params). Never on
+        MenuParams itself."""
+        return int(epoch) >= getattr(self, "tiers_from", MAX_INT)
+
     def __post_init__(self):
         cats = [c for c, _ in self.mix]
         if (not self.mix or cats != sorted(set(cats))
@@ -879,7 +885,8 @@ def held_list(allowlist) -> menu_rules.MenuAllowlist:
     try:
         raw = menu_rules.canonical_list_bytes(
             menu_rules.KIND_MENU_ALLOWLIST, allowlist.serial, labs=allowlist.labs,
-            hosts=allowlist.hosts, first_party=allowlist.first_party)
+            hosts=allowlist.hosts, first_party=allowlist.first_party,
+            tiers=getattr(allowlist, "tiers", frozenset()))
     except (TypeError, ValueError):
         raw = b""
     if hashlib.sha256(raw).hexdigest() != allowlist.sha256:
@@ -1017,6 +1024,9 @@ class MenuParamsV51(MenuParams):
     never."""
 
     request_updates_from: int = MAX_INT
+    # The first epoch whose menu may adopt a signed list naming host service
+    # tiers (menu_rules.tier_first_epoch).
+    tiers_from: int = MAX_INT
 
 
 def with_v51(params: MenuParams, **gates) -> MenuParamsV51:
@@ -1145,6 +1155,10 @@ def _check_committed(previous: MenuState, carried: MenuState, published: bytes,
         raise MenuUnavailable(
             f"epoch {carried.epoch}: the committed menu adopts device list serial "
             f"{state.devices.serial} ({state.devices.sha256[:16]}), and that list was not offered")
+    if (state.labs != previous.labs and allowlist.tiers
+            and not (params or READER_PARAMS).tiers(state.epoch)):
+        raise refused(f"the committed menu adopts lab and host list serial {state.labs.serial}, "
+                      "which names host service tiers before they are open")
     why = _list_verdicts(previous, state, allowlist, params)
     if why is not None:
         raise refused(why)
@@ -2210,6 +2224,15 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
         return LIST_REFUSAL_REASONS[refusal.code]
 
     refused_entries = {}
+    if allow.serial > labs.serial and allow.tiers and not params.tiers(new_epoch):
+        # v5.1 (gated): a list naming host service tiers is adopted only from
+        # the tier gate (menu_rules.tier_first_epoch); before it the list in
+        # force stays, as for a list that would leave too few entries.
+        events.append(Event("lab_list_held", str(allow.serial),
+                            "it names host service tiers before they are open"))
+        if inputs.lab_list_in_force is None:
+            raise ValueError("the step holding a newer list needs the list in force")
+        allow = held_list(inputs.lab_list_in_force)
     if allow.serial > labs.serial:
         for eid in sorted(entries):
             refusal = menu_rules.check_entry(_entry_dict(entries[eid]), allow)

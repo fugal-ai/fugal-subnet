@@ -96,6 +96,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
     # v0.11.0: v5.1's dense coverage (per-hotkey call budget, spend cap, key domain).
     "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
+    # v5.1 (gated: menu_rules.tier_first_epoch): a signed list naming host tiers.
+    "fugal_subnet.menu_rules": ("ALLOWLIST_FORMAT_TIERS",),
     "fugal_subnet.v5_epoch": (
         "WINDOW_EPOCHS", "SPEC_LAG", "STANDING_EPOCHS", "Y_SCALE", "BASELINE_MIN_PAIRS",
         "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "IMPLAUSIBLE_VAR_FACTOR_V5_1", "NANO",

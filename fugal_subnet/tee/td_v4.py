@@ -307,7 +307,8 @@ def epoch_menu(epoch: int, *, previous: ms.MenuState | None, committed_hash: str
                join_pointer=None, join_published: bytes | None = None,
                params: ms.MenuParams | None = None) -> ms.MenuState:
     """The menu the TD runs epoch `epoch` on. `params` (v5.1:
-    menu_rules.repin_params) opens request updates in the epoch's joins.
+    menu_rules.menu_params_v51) opens the gated menu rules: request updates in
+    the epoch's joins, a signed list naming host tiers.
 
     `previous` is MenuState(epoch - 1) as this TD holds it, or None for the
     first v4 epoch, whose menu is the pinned seed. Otherwise the menu is
@@ -333,7 +334,7 @@ def epoch_menu(epoch: int, *, previous: ms.MenuState | None, committed_hash: str
     else:
         try:
             state = ms.menu_for_epoch(previous, committed_hash, published, allowlist=allowlist,
-                                      device_list=device_list)
+                                      device_list=device_list, params=params)
         except ms.MenuRefused as e:
             logger.error("ALARM: the menu committed for epoch %d is refused (%s); this epoch "
                          "runs on the carried menu, as on every node", epoch, e)
@@ -619,7 +620,7 @@ class V4Session:
         # The last menu this TD accepted: the one kept on disk, if any; and
         # the few before it, in memory, so an epoch run twice (a restart in
         # the same epoch, a retry) finds the menu it follows.
-        # v5.1: the reader's params for joins (menu_rules.repin_params), or None.
+        # v5.1: the reader's params (menu_rules.menu_params_v51), or None.
         self.menu_params = menu_params
         self.previous: ms.MenuState | None = self._load_menu()
         self._recent: dict[int, ms.MenuState] = (
@@ -957,7 +958,7 @@ class V4EpochInputs:
     # The root's join pointer for the epoch and the delta's bytes, if any.
     join_pointer: object = None
     join_published: bytes | None = None
-    # v5.1: the reader's params for the epoch's joins (menu_rules.repin_params).
+    # v5.1: the reader's params (menu_rules.menu_params_v51).
     params: ms.MenuParams | None = None
 
     def menu(self) -> ms.MenuState:

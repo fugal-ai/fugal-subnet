@@ -1130,8 +1130,9 @@ def _v4_session(subtensor, *, netuid: int, pool, first_epoch: int, blocks_per_ep
         read_join=lambda e: mp.read_join_pointer(subtensor, netuid, root_hk, e,
                                                  e * blocks_per_epoch),
         join_bytes=lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid),
-        # v5.1: request updates in the epoch's joins, as every validator reads them.
-        menu_params=mr.repin_params(ms.READER_PARAMS, cfg.v5_1_block(genesis)))
+        # v5.1: the gated menu rules (request updates, host tiers), as every
+        # validator reads them.
+        menu_params=mr.menu_params_v51(ms.READER_PARAMS, cfg.v5_1_block(genesis)))
 
 
 def _schedule_tracker(subtensor, *, netuid: int, genesis, blocks_per_epoch: int, state_dir):

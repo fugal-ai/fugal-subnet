@@ -598,6 +598,8 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
     "fugal_subnet.benchmarks.loader": ("DEFAULT_POOL_FILE_V5",),
     "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
+    # v5.1 (gated: menu_rules.tier_first_epoch): the allowlist format naming tiers.
+    "fugal_subnet.menu_rules": ("ALLOWLIST_FORMAT_TIERS",),
     "fugal_subnet.arena_score": (
         "Y_SCALE", "UNITS_PER_POINT", "A_REF", "NANO", "ARENA_BETA", "ARENA_COST_MAX_PER_1K",
         "ARENA_COST_MIN_PER_1K", "NANO_PER_QUERY_PER_USD_PER_1K", "COST_MAX_ND", "COST_MIN_ND",
@@ -869,7 +871,8 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.memo_sync": ("cc229d7269dec539", "4f53cda18c2baa0c"),
     "fugal_subnet.memo_v4": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
     "fugal_subnet.menu_publish": ("32ae87c52a8e7157", "4f53cda18c2baa0c"),
-    "fugal_subnet.menu_rules": ("8ea7d2c6618ce6d0", "4f53cda18c2baa0c"),
+    # v0.11.0 (v5.1, gated): ALLOWLIST_FORMAT_TIERS, a v5-only name (consensus_v5)
+    "fugal_subnet.menu_rules": ("6c868779058c48f2", "4f53cda18c2baa0c"),
     "fugal_subnet.menu_state": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
     "fugal_subnet.odds_score": ("0152d266727f25dc", "4f53cda18c2baa0c"),
     "fugal_subnet.payout": ("4f53cda18c2baa0c", "4f53cda18c2baa0c"),

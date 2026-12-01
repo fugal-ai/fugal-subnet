@@ -57,3 +57,25 @@ def test_paused_validator_does_not_pay_after_a_failed_burn(monkeypatch):
                         lambda *a, **kw: calls.append(a[4]) or (False, "rate limit"))
     v._run_paused(_Chain(100), _wallet(), 70, None, True, 360, once=True)
     assert calls == [[0]]
+
+
+# v0.11.0: the pause holds until protocol v5.1's block.
+def test_resume_pending_until_the_v51_block():
+    paused = SimpleNamespace(SUBNET_PAUSED=True)
+    assert v._resume_pending(paused, 3600, 3240) is True       # before the block: burn
+    assert v._resume_pending(paused, 3600, 3600) is False      # the block's epoch pays
+    assert v._resume_pending(paused, 3600, 3960) is False
+    assert v._resume_pending(paused, None, 3960) is True       # no block: still paused
+
+
+def test_resume_pending_never_when_not_paused():
+    assert v._resume_pending(SimpleNamespace(SUBNET_PAUSED=False), 3600, 0) is False
+    assert v._resume_pending(SimpleNamespace(), None, 0) is False
+
+
+def test_a_set_v51_block_runs_the_full_loop_not_the_burn_only_loop():
+    # The gate in main(): the burn-only loop runs only when no v5.1 block is set.
+    import inspect
+    src = inspect.getsource(v)
+    assert 'getattr(_cfg, "SUBNET_PAUSED", False) and v51_block is None and not check' in src
+    assert "if _resume_pending(_cfg, v51_block, boundary_block):" in src

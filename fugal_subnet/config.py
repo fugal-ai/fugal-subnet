@@ -1968,10 +1968,14 @@ UPGRADE_MARGIN_V5 = "-1/4"
 # the rest goes to the burn uid every epoch. 1/2 = miners keep half of their
 # 41%; the other half burns.
 MINER_PAID_FRACTION_V5 = "1/2"
-# The subnet pause (owner decision 2026-11-30). While True, a validator on
-# this release scores nothing: every epoch it sets 100% of mechanism 0 to
-# the burn uid (neurons/validator._run_paused). Not an env
-# variable: a release sets it, and the release that resumes the subnet clears it.
+# The subnet pause (owner decision 2026-11-30). While True and no protocol
+# v5.1 block is set, a validator on this release scores nothing: every epoch it
+# sets 100% of mechanism 0 to the burn uid (neurons/validator._run_paused).
+# v0.11.0 (owner decision 2026-12-01): the pause ends at the v5.1 block. With
+# FINNEY_V5_1_BLOCK set, the validator runs its epochs in full before the block
+# (specs, seat evidence, reveals) and burns the whole miner weight
+# (neurons/validator._resume_pending); from the block it pays under v5.1. Not an
+# env variable: a release sets it.
 SUBNET_PAUSED = True
 # Contenders scored per epoch (the newest standing head per coldkey).
 CONTENDERS_MAX_V5 = 24

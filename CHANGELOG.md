@@ -13,6 +13,43 @@ All notable changes to this project will be documented here. Releases follow [Se
   image 1's frozen compose stays. Miners only: validators need nothing, and
   mechanism 0 is unchanged.
 
+## [0.11.0] - unreleased
+
+### Upgrade before block TBD-v51-block (epoch TBD-v51-epoch): protocol v5.1, and the subnet resumes
+- **The pause ends at the v5.1 block.** `SUBNET_PAUSED` stays set in this
+  release, but with the v5.1 block compiled a validator runs its epochs in
+  full before the block (collection, exam specs, seat evidence, reveals) and
+  burns the whole miner weight of mechanism 0. From the block it pays under
+  protocol v5.1. A validator that never upgrades keeps burning (v0.10.1).
+- **Protocol v5.1** (the seat and exam fixes decided 2026-11-29): the seat
+  goes with the router file; the holder's update takes over at its first
+  verification with a fallback; a win needs 1,000 paired questions; vote cost
+  is the menu price times attested tokens; random referees with the
+  all-failed rule; the exam sized by coldkeys with a calmer plausibility
+  check; the ~95k question pool; the Ethics_justice answer key corrected; the
+  holder's router published with its reveal.
+- **Remixed exam items.** From the block, each multiple-choice exam item's
+  options are shuffled (its answer key remapped) with randomness that exists
+  only after the routers it judges were committed, so routers are scored on
+  unseen variants.
+- **Live exam embeddings.** From the block, the root validator computes the
+  epoch's exam embeddings and publishes them; every other validator
+  recomputes them, verifies them within a tolerance and uses the root's bytes.
+  **Validators now load the pinned Qwen3-0.6B backbone** (about 3.2 GB of RAM
+  while embedding, a few minutes per epoch on one thread).
+- **Task profiles, honest cost, re-hosting, service tiers and dense
+  coverage:** see `docs/HOW_IT_WORKS.md`.
+- `scripts/set_v5_1_block.py` sets the block (also through `scripts/release.py
+  blocks v5_1=BLOCK`). The miner's TD reads the block from its image, so the
+  image is built after the block is set.
+
+## [0.10.1] - 2026-11-30
+
+### The subnet is paused
+- `config.SUBNET_PAUSED = True`: a validator on this release collects and
+  scores nothing, and every epoch sets the whole weight of mechanism 0 to the
+  burn UID (`neurons/validator._run_paused`). Mechanism 1 is unchanged.
+
 ## [0.10.0] - 2026-11-30
 
 ### Upgrade before block 9,628,200 (about 16:27 UTC on 2026-12-01): mechanism 1 (inference) starts paying

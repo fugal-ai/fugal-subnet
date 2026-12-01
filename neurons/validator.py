@@ -988,7 +988,12 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         )
     my_uid = metagraph.hotkeys.index(my_hotkey)
     logger.info("Validator UID %d on %s netuid %d", my_uid, network, netuid)
-    if getattr(_cfg, "SUBNET_PAUSED", False) and not check:
+    # v0.11.0: the pause holds until protocol v5.1's block. With no v5.1 block
+    # set, a paused validator only burns (_run_paused). With the block set, it
+    # runs its epochs in full (collection, specs, seat evidence, its reveal) so
+    # the first v5.1 epochs have their specs and evidence, and burns the whole
+    # miner weight until the block (_resume_pending); from the block it pays.
+    if getattr(_cfg, "SUBNET_PAUSED", False) and v51_block is None and not check:
         from fugal_subnet.benchmarks.slicer import blocks_per_epoch as _bpe
         _run_paused(subtensor, wallet, netuid, metagraph, live, _bpe(EPOCH_INTERVAL),
                     once=once)
@@ -2263,6 +2268,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                                             else _capped(uids, weights, prev_uids, prev_weights))
             if weight_capped:
                 logger.info("Weights capped vs previous epoch")
+            if _resume_pending(_cfg, v51_block, boundary_block):
+                logger.info("Paused until the v5.1 block %s: this epoch burns the whole miner "
+                            "weight", v51_block)
+                uids, weights = [burn_uid], [1.0]
 
             # --- REVEAL ---
             timer.start_phase("reveal")
@@ -5398,6 +5407,15 @@ def _burn_epoch_weights(subtensor, wallet, netuid, my_uid, boundary_block, metag
     except Exception as e:  # noqa: BLE001 - an epoch with no proofs must still end cleanly
         logger.error("No valid proofs: could not set the burn vector: %s", e)
     return prev_uids, prev_weights
+
+
+def _resume_pending(cfg, v51_block, boundary_block) -> bool:
+    """Whether this epoch still burns the whole miner weight under the pause:
+    SUBNET_PAUSED is set and the epoch's boundary is before protocol v5.1's
+    block (or no block is set; that case never reaches the epoch loop)."""
+    if not getattr(cfg, "SUBNET_PAUSED", False):
+        return False
+    return v51_block is None or int(boundary_block) < int(v51_block)
 
 
 def _run_paused(subtensor, wallet, netuid: int, metagraph, live: bool, blocks_per_epoch: int,

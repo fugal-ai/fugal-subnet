@@ -66,6 +66,11 @@ PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
 | 2026-11-29 | Referees stay random (keyed by the boundary block hash), 3 per cell; a referee is used on a cell its own router picked only when no other referee is free. A cell counts as a wrong answer at zero cost only when **every** usable referee failed. | Grades nobody can tilt, with no extra cost. | locked (v5.1) |
 | 2026-11-29 | The exam is sized by people (distinct coldkeys), so every cell gets its 3 referees. The plausibility check gets a noise floor, and a flag drops only the votes that disagree, not a referee's whole epoch. | Matthew's review: extra hotkeys left cells short; honest referees were flagged by noise. | locked (v5.1) |
 | 2026-11-29 | The question pool grows (about 95,000 questions, `CAP_TOTAL_V5_1`), same sources, RouterArena's items still excluded. Questions are not recycled. | Each exam uses unseen questions; a reused question tests memory, not routing. | locked (v5.1) |
+| 2026-12-01 | **Exam items are remixed after commitment.** From the v5.1 block, each multiple-choice exam item's options are shuffled (its answer key remapped) with randomness that exists only after the routers it judges were committed. Rewording and new question sources come later. | Routers are scored on variants nobody could prepare for, so the seat rewards routing that generalises. | locked (v5.1) |
+| 2026-12-01 | **Exam embeddings are computed live each epoch.** The root validator computes and publishes them; every other validator recomputes them, checks they match within a tolerance, and uses the root's bytes. A validator that cannot verify them does not score that epoch. | Remixed items are new text each epoch; identical bytes on every validator keep consensus exact across CPU types. | locked (v5.1) |
+| 2026-12-01 | **Task profiles.** The exam's question source, remix, grader, answer budget and call deadline are settings of a swappable task profile; today's values are unchanged (each model's own answer limit, 600 s). There is no global answer cap. | Composability: new task types (e.g. agentic) bring their own settings. | locked (v5.1) |
+| 2026-12-01 | **Honest cost for long calls.** A call that times out or runs away counts in the menu's cost means at a realistic cost, not at $0. | A model that sometimes rambles must show its real price to routers. | locked (v5.1) |
+| 2026-12-01 | **Dense coverage.** Coverage calls are laid out so every menu model answers the same few questions each epoch, and all grades are published; the per-miner call budget is unchanged. New models keep extra coverage for their join gates. | Complete, comparable training data for every miner at the same cost. | locked (v5.1) |
 
 ## The v5 seat and pay
 
@@ -91,6 +96,8 @@ PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
 | 2026-11-18 | Menu changes are automatic, with one human control: a signed list of allowed labs and hosts. | Keeps out models trained on the public pool, without a manual step per model. | locked |
 | 2026-11-19 | The routing base model stays locked and public; miners train only a small head. A bigger locked base is a later swap. | A miner-trained large model could memorise the public pool. | locked |
 | 2026-11-29 | Proposals stay open to every miner; the owner's miner may propose major new models as a backstop. In v5.1 a holder can add a row for a new model while it is still provisional, and that row is scored. | Speed after a launch. | locked (v5.1) |
+| 2026-12-01 | **Re-hosting by proposal.** A proposal may change the hosts of a model already on the menu (or retired for health within 48 epochs) without delisting it; the model keeps its id. | A model whose hosts disappear should move hosts, not vanish. | locked (v5.1) |
+| 2026-12-01 | A provider's cheaper service tier (e.g. Google's flex) may be used only when the signed allowlist names that tier for that host. | Cheaper calls, with the owner's signature as the control. | locked (v5.1) |
 
 ## Mechanism 1 (inference)
 
@@ -107,6 +114,8 @@ PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
 | standing | No paid API call without the owner's approval; scripts that can call a model default to `--mock`. | Spend is the owner's call. | locked |
 | 2026-11-18 | More TEE hosts: Phala Cloud is approved with a signed allowlist of its devices (planned); Targon is the long-term target once usable. | Open mining to more operators. | locked |
 | 2026-11-29 | **This register exists and CI enforces it**, and `CLAUDE.md` / `AGENTS.md` tell every contributor to ask before touching a locked decision. `docs/HOW_IT_WORKS.md` explains the current system and is updated each release. | Decided behaviour must not drift between sessions. | locked |
+| 2026-11-30 | **The subnet is paused** (`SUBNET_PAUSED`, v0.10.1): every validator on the release burns the whole miner weight of mechanism 0. | Stop paying miner emission while the next protocol is prepared. | locked |
+| 2026-12-01 | **The pause ends at the v5.1 block** (v0.11.0). Before the block a validator runs its epochs in full (specs, seat evidence, reveals) and burns the miner weight; from the block it pays under v5.1. | Miners resume on the remixed exam, never on the old one; the first v5.1 epochs already have their specs. | locked (v5.1) |
 
 ## Superseded (kept so they are not re-decided by accident)
 

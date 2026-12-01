@@ -37,8 +37,8 @@ All notable changes to this project will be documented here. Releases follow [Se
   recomputes them, verifies them within a tolerance and uses the root's bytes.
   **Validators now load the pinned Qwen3-0.6B backbone** (about 3.2 GB of RAM
   while embedding, a few minutes per epoch on one thread).
-- **Task profiles, honest cost, re-hosting, service tiers and dense
-  coverage:** see `docs/HOW_IT_WORKS.md`.
+- **Task profiles and honest cost:** see `docs/HOW_IT_WORKS.md`. Dense
+  coverage, re-hosting and service tiers follow in v0.11.1 at their own block.
 - `scripts/set_v5_1_block.py` sets the block (also through `scripts/release.py
   blocks v5_1=BLOCK`). The miner's TD reads the block from its image, so the
   image is built after the block is set.

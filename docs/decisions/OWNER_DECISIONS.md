@@ -70,7 +70,7 @@ PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
 | 2026-12-01 | **Exam embeddings are computed live each epoch.** The root validator computes and publishes them; every other validator recomputes them, checks they match within a tolerance, and uses the root's bytes. A validator that cannot verify them does not score that epoch. | Remixed items are new text each epoch; identical bytes on every validator keep consensus exact across CPU types. | locked (v5.1) |
 | 2026-12-01 | **Task profiles.** The exam's question source, remix, grader, answer budget and call deadline are settings of a swappable task profile; today's values are unchanged (each model's own answer limit, 600 s). There is no global answer cap. | Composability: new task types (e.g. agentic) bring their own settings. | locked (v5.1) |
 | 2026-12-01 | **Honest cost for long calls.** A call that times out or runs away counts in the menu's cost means at a realistic cost, not at $0. | A model that sometimes rambles must show its real price to routers. | locked (v5.1) |
-| 2026-12-01 | **Dense coverage.** Coverage calls are laid out so every menu model answers the same few questions each epoch, and all grades are published; the per-miner call budget is unchanged. New models keep extra coverage for their join gates. | Complete, comparable training data for every miner at the same cost. | locked (v5.1) |
+| 2026-12-01 | **Dense coverage.** Coverage calls are laid out so every menu model answers the same few questions each epoch, and all grades are published; the per-miner call budget is unchanged. New models keep extra coverage for their join gates. | Complete, comparable training data for every miner at the same cost. | locked (v0.11.1) |
 
 ## The v5 seat and pay
 
@@ -96,8 +96,8 @@ PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
 | 2026-11-18 | Menu changes are automatic, with one human control: a signed list of allowed labs and hosts. | Keeps out models trained on the public pool, without a manual step per model. | locked |
 | 2026-11-19 | The routing base model stays locked and public; miners train only a small head. A bigger locked base is a later swap. | A miner-trained large model could memorise the public pool. | locked |
 | 2026-11-29 | Proposals stay open to every miner; the owner's miner may propose major new models as a backstop. In v5.1 a holder can add a row for a new model while it is still provisional, and that row is scored. | Speed after a launch. | locked (v5.1) |
-| 2026-12-01 | **Re-hosting by proposal.** A proposal may change the hosts of a model already on the menu (or retired for health within 48 epochs) without delisting it; the model keeps its id. | A model whose hosts disappear should move hosts, not vanish. | locked (v5.1) |
-| 2026-12-01 | A provider's cheaper service tier (e.g. Google's flex) may be used only when the signed allowlist names that tier for that host. | Cheaper calls, with the owner's signature as the control. | locked (v5.1) |
+| 2026-12-01 | **Re-hosting by proposal.** A proposal may change the hosts of a model already on the menu (or retired for health within 48 epochs) without delisting it; the model keeps its id. | A model whose hosts disappear should move hosts, not vanish. | locked (v0.11.1) |
+| 2026-12-01 | A provider's cheaper service tier (e.g. Google's flex) may be used only when the signed allowlist names that tier for that host. | Cheaper calls, with the owner's signature as the control. | locked (v0.11.1) |
 
 ## Mechanism 1 (inference)
 

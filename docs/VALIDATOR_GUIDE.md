@@ -265,12 +265,10 @@ the release's entries and default endpoints follow the chain's genesis hash.
     checked by hash. It runs on CPU in float32, one thread, batch 1: about
     0.85 s per question, so a few minutes per epoch. It needs about 3.2 GB
     RAM while embedding, released afterwards.
-- **Coverage is dense.** Miners' training calls cover every menu model on the
-  same few questions each epoch. Proof checks expect that layout from block
-  N. Nothing for you to set.
-- **Menu.** Entries can be re-hosted by proposal, and the signed host list
-  may name the Gemini "flex" tier. Your validator follows the published menu
-  as before.
+- **Coming in v0.11.1 (a later release, its own block):** dense coverage
+  (every menu model on the same few questions each epoch), re-hosting a
+  menu entry by proposal, and service tiers such as Gemini "flex" in the
+  signed host list. Nothing for you to set now.
 
 ### Minimum mainnet environment (finney, netuid 70)
 

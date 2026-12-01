@@ -88,10 +88,10 @@ POOL_V5_DATA_SHA256 = {
 # and the owner's approval in one pull request. History:
 #   92fb40c1...  2026-11-30, first version (the owner asked for the register on
 #                2026-11-29, with the v5.1 plan)
-#   2b58577f...  2026-12-01, the pause (11-30) and the owner's v0.11.0 decisions
+#   0a1d1d96...  2026-12-01, the pause (11-30) and the owner's v0.11.0 decisions
 #                (remix, live embeddings, task profiles, honest cost, dense
 #                coverage, re-hosting, service tiers, pause ends at the v5.1 block)
-OWNER_DECISIONS_SHA256 = "2b58577f321a9183db82033b072ba9d0de76907fc71a8042acf3f76c1d767b0e"
+OWNER_DECISIONS_SHA256 = "0a1d1d964582a4fa6744acc26b917fd2766f1b52873d73fdf3ace4a1c9f37359"
 OWNER_DECISIONS_PATH = ROOT / "docs" / "decisions" / "OWNER_DECISIONS.md"
 
 # The price table is the consensus cost denominator: every validator prices

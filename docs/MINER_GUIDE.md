@@ -235,7 +235,7 @@ everything runs as before. From N:
   recognise the *kind* of question (subject, format, difficulty), not
   specific question texts. Shuffling does not change how hard a question is;
   only its text differs.
-- **Coverage is dense.** Your TD's coverage calls follow a layout in the exam
+- **Coming in v0.11.1 (a later release, its own block): dense coverage.** Your TD's coverage calls will follow a layout in the exam
   spec: every menu model answers the same few questions each epoch, spread
   across miners. The call count and spend cap are unchanged. The grades are
   published in the reveal, so each epoch adds complete comparisons of every
@@ -247,11 +247,11 @@ everything runs as before. From N:
 - **Task profile.** Answer budget and call deadline are settings of the exam's
   task profile. Today: each model's own answer limit and 600 seconds,
   unchanged.
-- **Re-hosting a menu entry.** A proposal may name an entry already on the
+- **Coming in v0.11.1: re-hosting a menu entry.** A proposal may name an entry already on the
   menu, or one retired for failing or disappearing hosts, with new hosts
   only. If admitted, the entry keeps its id at a new revision, and its cost
   measurements restart.
-- **Flex tier.** If the owner's signed host list names Google AI Studio's
+- **Coming in v0.11.1: flex tier.** If the owner's signed host list names Google AI Studio's
   "flex" tier, Gemini entries can be re-hosted onto it (half price; it can
   be slower).
 

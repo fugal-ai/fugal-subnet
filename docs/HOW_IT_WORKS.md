@@ -56,6 +56,13 @@ today (for example `anthropic/claude-fable-5.2@low`, `openai/gpt-6.1-sol@high`).
 - Prices follow the model's public listing and are refreshed on a schedule.
 - From block N (v0.11.0), routers are tested on provisional models too, so a
   router that adds a new model on day one is scored on it at once.
+<!-- lane: cost (re-pin + flex) -->
+- From block N (v0.11.0), a model on the menu can be **re-hosted**. A
+  proposal may change which hosts serve an existing entry (for example when
+  its old hosts stop serving it), instead of the entry being retired. The
+  entry keeps its name; its cost measurements restart for the new hosts.
+- The owner's signed host list can name a cheaper service tier (for example
+  Google's "flex" tier) as an allowed host. Entries move to it by re-hosting.
 
 ## 5. One epoch, step by step
 
@@ -109,6 +116,38 @@ An epoch is 360 blocks, about 72 minutes. In each one:
   disagreeing votes, not a referee's whole epoch.
 - The question pool grows to about 95,000 questions, and one answer key
   (Ethics_justice, inverted in the source data) is corrected.
+<!-- lane: exam (remix + task profile) -->
+- **Remixed exam items.** Each multiple-choice exam question is remixed
+  after routers are committed: its answer options are shuffled, and the
+  correct letter is remapped. The shuffle comes from the same block-hash key
+  that draws the questions, so nobody can know it in advance. Routers are
+  scored on the remixed version. A router therefore has to recognise what
+  kind of question it is, not the exact text it saw before.
+- **Task profiles.** The exam's settings (where the questions come from, how
+  they are remixed and graded, the answer budget and the call deadline) are
+  one named profile. Today's values are unchanged: each model's own answer
+  limit and a 600-second deadline. New kinds of tasks can be added later as
+  new profiles.
+<!-- lane: exam (epoch embeddings) -->
+- **Live exam embeddings.** A router reads each question as 1,024 numbers
+  (its embedding) from the pinned base model. Remixed questions are new
+  every epoch, so their embeddings are computed live. The root computes
+  them and publishes them with its results. Every other validator computes
+  them too, checks that the two agree within a tiny tolerance, and then uses
+  the root's exact numbers, so every validator gets identical picks. A
+  validator whose check fails does not score that epoch.
+<!-- lane: cost -->
+- **Honest cost for slow calls.** A call that runs out of time used to count
+  as costing nothing. It now counts at a realistic cost estimated from that
+  model's measured speed, so a model that sometimes writes very long answers
+  shows its real average price.
+<!-- lane: coverage -->
+- **Dense coverage.** Miners' training calls are arranged so that every
+  model answers the same few questions each epoch, and every grade is
+  published. Same number of calls, but a complete comparison of all models
+  on each of those questions.
+- **The subnet resumes.** v0.10.1 paused miner pay (100% burned on mechanism
+  0). From this release validators score and pay again.
 
 ## 6. The seat
 

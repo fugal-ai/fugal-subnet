@@ -48,7 +48,13 @@ validator:
 
 - Linux or WSL2
 - Python 3.11-3.12
-- CPU sufficient (no model inference required)
+- CPU sufficient (no model inference required). **From v0.11.0 (protocol
+  v5.1, block N)** a validator also runs the pinned 0.6B embedding model on
+  CPU, for a few minutes per epoch, to embed that epoch's exam questions.
+  Plan for about 3.2 GB of extra RAM while it embeds (see "v0.11.0: live
+  exam embeddings" below)
+<!-- lane: exam (epoch embeddings): confirm RAM/time on the validator host -->
+
 - TAO for subnet registration
 - **At least `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet,
   as the chain reports it for your UID: alpha on this subnet plus root TAO
@@ -236,6 +242,35 @@ seat and window start empty at the block.
 image is approved; a validator still on v0.5.0 after the block keeps the old
 menu and diverges. Running your own finney node (`--network ws://…`) is fine:
 the release's entries and default endpoints follow the chain's genesis hash.
+
+### v0.11.0: what changes for a validator (protocol v5.1, from block N)
+<!-- lane: exam / cost / coverage: integrator fills N, file names and exact settings -->
+
+- **The subnet resumes.** v0.10.1 paused miner pay. v0.11.0 scores and pays
+  again from block N. Until N, v0.11.0 behaves exactly like the running
+  release.
+- **Live exam embeddings.** Exam questions are remixed every epoch, with
+  multiple-choice options shuffled after routers are committed, so their
+  embeddings cannot come from the pinned file. From block N:
+  - The **root** embeds the epoch's exam candidates with the pinned 0.6B
+    model and publishes the result (`70/<epoch_id>/emb.npz`) before its
+    reveal. Its hash is in the exam spec.
+  - **Every other validator** embeds the same texts itself, fetches the
+    root's file, checks the two agree within the published tolerance, and
+    then routes with the root's exact numbers.
+  - A validator that cannot fetch the root's file, or finds it out of
+    tolerance, **does not score that epoch**. It logs why, and does not
+    drift onto a different result.
+  - The model is the same pinned Qwen3-0.6B used everywhere else, with files
+    checked by hash. It runs on CPU in float32, one thread, batch 1: about
+    0.85 s per question, so a few minutes per epoch. It needs about 3.2 GB
+    RAM while embedding, released afterwards.
+- **Coverage is dense.** Miners' training calls cover every menu model on the
+  same few questions each epoch. Proof checks expect that layout from block
+  N. Nothing for you to set.
+- **Menu.** Entries can be re-hosted by proposal, and the signed host list
+  may name the Gemini "flex" tier. Your validator follows the published menu
+  as before.
 
 ### Minimum mainnet environment (finney, netuid 70)
 

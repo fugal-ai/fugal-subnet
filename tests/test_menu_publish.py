@@ -846,7 +846,8 @@ def _fake_menu_inputs(calls):
         proof: object
         coldkey: str
 
-    def summarize_epoch(epoch, state, proofs, *, pooled, category_of, counted_heads):
+    def summarize_epoch(epoch, state, proofs, *, pooled, category_of, counted_heads,
+                        ran_cost=False):
         calls.append(("summarize", epoch, state.epoch, [p.coldkey for p in proofs],
                       list(pooled), sorted(category_of), list(counted_heads)))
         return {"epoch": epoch}

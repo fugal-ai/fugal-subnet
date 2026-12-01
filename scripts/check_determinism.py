@@ -531,7 +531,8 @@ def _dense_coverage_v51(seed: int) -> list:
              for q, en, h in cells]
     rec = v5_epoch.EpochRecord(epoch=e, spec=None, costs_nd={}, votes=(),
                                coverage=tuple(fed(votes)))
-    rules = v5_epoch.WindowRules(deciding_epoch=e, v51_block=e * v5_rules.BLOCKS_PER_EPOCH)
+    rules = v5_epoch.WindowRules(deciding_epoch=e, v51_block=e * v5_rules.BLOCKS_PER_EPOCH,
+                                 v511_block=e * v5_rules.BLOCKS_PER_EPOCH)
     table = v5_epoch.baseline_table([rec], entries, rules)
     return [[list(c) for c in cells], spec.spec_hash(),
             {k: [t["n"], str(t["accuracy"]), t["cost_nd"]] for k, t in sorted(table.items())}]

@@ -1035,14 +1035,14 @@ def shipped_list(kind: str, *, directory: Path | None = None,
 # builds its menu params through `repin_params`).
 
 
-def repin_first_epoch(v51_block: int | None) -> int | None:
+def repin_first_epoch(v511_block: int | None) -> int | None:
     """The first epoch whose joins may carry a request update (a proposal
     re-pinning an entry on the menu to other hosts) and re-admit an id a
-    health retirement left before its cooldown ends; None while off. Today
-    protocol v5.1's first epoch (v5_rules.first_epoch)."""
+    health retirement left before its cooldown ends; None while off: protocol
+    v5.1.1's first epoch (v0.11.1, config.v5_1_1_block; v5_rules.first_epoch)."""
     from fugal_subnet import v5_rules
 
-    return v5_rules.first_epoch(v51_block)
+    return v5_rules.first_epoch(v511_block)
 
 
 def repin_active(epoch: int, v51_block: int | None) -> bool:
@@ -1066,13 +1066,13 @@ def repin_params(params, v51_block: int | None):
 # ONE gate for the feature: re-gate it by changing `tier_first_epoch` alone.
 
 
-def tier_first_epoch(v51_block: int | None) -> int | None:
+def tier_first_epoch(v511_block: int | None) -> int | None:
     """The first epoch whose menu may adopt a signed list that names host
-    service tiers (format 3); None while off. Today protocol v5.1's first
-    epoch (v5_rules.first_epoch)."""
+    service tiers (format 3); None while off: protocol v5.1.1's first epoch
+    (v0.11.1, config.v5_1_1_block; v5_rules.first_epoch)."""
     from fugal_subnet import v5_rules
 
-    return v5_rules.first_epoch(v51_block)
+    return v5_rules.first_epoch(v511_block)
 
 
 def tier_active(epoch: int, v51_block: int | None) -> bool:
@@ -1091,5 +1091,7 @@ def tier_params(params, v51_block: int | None):
 
 
 def menu_params_v51(params, v51_block: int | None):
-    """`params` with every v5.1 menu gate (`repin_params`, `tier_params`)."""
+    """`params` with every gated menu rule (`repin_params`, `tier_params`).
+    `v51_block` is the block those rules open at: protocol v5.1.1's
+    (config.v5_1_1_block) since v0.11.1; the name is kept for the callers."""
     return tier_params(repin_params(params, v51_block), v51_block)

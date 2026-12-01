@@ -1785,6 +1785,7 @@ MINER_COMPOSE_BLOCKS = (
     ("FUGAL_V5_ACTIVATION_BLOCK", "FINNEY_V5_ACTIVATION_BLOCK"),
     # v0.11.0: the TD keys v5.1's pool, coverage and grading on this block.
     ("FUGAL_V5_1_BLOCK", "FINNEY_V5_1_BLOCK"),
+    ("FUGAL_V5_1_1_BLOCK", "FINNEY_V5_1_1_BLOCK"),
 )
 
 

@@ -934,6 +934,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         # v0.11.0: the block protocol v5.1 applies from (v5_rules).
         v51_fn = getattr(_cfg, "v5_1_block", None)
         v51_block = v51_fn(genesis) if callable(v51_fn) and v5_block is not None else None
+        # v0.11.1: the block protocol v5.1.1 applies from (dense coverage, request
+        # updates, host tiers); never without a v5.1 block.
+        v511_fn = getattr(_cfg, "v5_1_1_block", None)
+        v511_block = (v511_fn(genesis) if callable(v511_fn) and v51_block is not None
+                      else None)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
     _check_v3_blocks_aligned(v3_block, odds_block, EPOCH_INTERVAL, menu_b_blk, v4_block)
@@ -950,6 +955,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                                      f"the v5 block {v5_block}")
             if v51_block is not None:
                 validate_activation_block(v51_block, blocks_per_epoch(EPOCH_INTERVAL))
+            if v511_block is not None:
+                validate_activation_block(v511_block, blocks_per_epoch(EPOCH_INTERVAL))
+                if v511_block <= v51_block:
+                    raise ValueError(f"the v5.1.1 block {v511_block} is not after the v5.1 "
+                                     f"block {v51_block}")
                 if v5_fix_block is not None and v51_block < v5_fix_block:
                     raise ValueError(f"the v5.1 block {v51_block} is before the v5 commit-block "
                                      f"fix block {v5_fix_block}")
@@ -963,6 +973,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         if v51_block is not None:
             logger.info("Protocol v5.1 (v0.11.0): from the first epoch whose boundary is at or "
                         "after block %d", v51_block)
+        if v511_block is not None:
+            logger.info("Protocol v5.1.1 (v0.11.1): from the first epoch whose boundary is at "
+                        "or after block %d", v511_block)
     if v4_block is not None:
         logger.info("Protocol v4: from the first epoch whose boundary is at or after block %d "
                     "(not a finney release: a test or local-chain override)", v4_block)
@@ -1371,7 +1384,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             root_hotkey=root_hotkey, reveal_delay=reveal_delay, live=live,
             blocks_per_epoch=blocks_per_epoch, v4_block=v4_block, state_path=STATE_PATH,
             reveal_bucket=REVEAL_BUCKET, root_hotkeys=_cfg.root_hotkeys_v4(on_finney),
-            status=v4_status, wallet=wallet, v51_block=v51_block)
+            status=v4_status, wallet=wallet, v511_block=v511_block)
     # Protocol v4's published set (fugal_subnet/memo_sync.py): held beside the
     # state, brought forward at every v4 boundary, folded from each reveal
     # this validator writes; the root publishes the snapshots its reveals name.
@@ -2109,7 +2122,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     verified_heads=verified_heads, head_hashes=head_hashes,
                     coldkey_of=coldkey_of, v5_inputs=v5_inputs,
                     commit_blocks=v5_blocks, raw_commit_blocks=raw_blocks,
-                    v51_block=v51_block,
+                    v51_block=v51_block, v511_block=v511_block,
                     boundary_hash_of=_v5_boundary_hash_reader(
                         subtensor, blocks_per_epoch, {epoch_index: str(block_hash)}),
                     head_fetch=_v4_head_publication(netuid),
@@ -3587,7 +3600,7 @@ def _v4_due_refusal(menu_node, live: bool) -> str | None:
 def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_hotkey,
                    reveal_delay: int, live: bool, blocks_per_epoch: int, v4_block: int,
                    state_path: str, reveal_bucket: str, root_hotkeys=None, status=None,
-                   wallet=None, v51_block: int | None = None):
+                   wallet=None, v511_block: int | None = None):
     """The v4 menu node (and, on the root, its publisher), after the startup
     refusals of fugal_subnet/menu_publish.startup_refusals (_v4_refusals): a
     live validator that could not read or publish the menu in time does not
@@ -3647,10 +3660,10 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
             subtensor, netuid, hotkeys, e, e * blocks_per_epoch),
         fetch_menu=(lambda h: reveal_sync.fetch_menu_bytes(h, bucket=bucket, netuid=netuid))
         if sources else None,
-        step_params=(mr.menu_params_v51(step_params, v51_block)
+        step_params=(mr.menu_params_v51(step_params, v511_block)
                      if step_params is not None else None),
-        # v5.1: the gated menu rules (request updates, host tiers).
-        reader_params=mr.menu_params_v51(ms.READER_PARAMS, v51_block),
+        # v0.11.1: the gated menu rules (request updates, host tiers) from v5.1.1.
+        reader_params=mr.menu_params_v51(ms.READER_PARAMS, v511_block),
         read_join=lambda e: mp.read_join_pointer(subtensor, netuid, hotkeys, e,
                                                  e * blocks_per_epoch),
         fetch_join=(lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid))
@@ -4396,7 +4409,7 @@ def _v5_boundary_hash_reader(subtensor, blocks_per_epoch: int, known: dict[int, 
 def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_proofs: dict,
               verified_heads: dict, head_hashes: dict, coldkey_of: dict, commit_blocks: dict,
               raw_commit_blocks: bool = True, v51_block: int | None = None,
-              boundary_hash_of=None, head_fetch=None, epoch_embedder=None,
+              v511_block: int | None = None, boundary_hash_of=None, head_fetch=None, epoch_embedder=None,
               v5_inputs: _V5Inputs | None, burn_uid: int, pooled, published):
     """Protocol v5's scoring of one epoch (v5_epoch): the votes of the
     verified proofs, the seat and weights, and the spec of epoch + SPEC_LAG.
@@ -4467,7 +4480,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     # v5.1's reading of the window (None while no v5.1 block is set: v5's).
     window_rules = None if v51_block is None else v5_epoch.WindowRules(
         deciding_epoch=epoch_index, v51_block=v51_block,
-        old_gold=_v5_old_gold(v5_inputs))
+        old_gold=_v5_old_gold(v5_inputs), v511_block=v511_block)
     result = v5_epoch.score_epoch(
         epoch=epoch_index, state=node.seat, heads=node.heads, record=record,
         window=node.records, served=served, full_entries=full,
@@ -4512,8 +4525,10 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             v51_block=v51_block,
             items_of=exam_era.gold.__getitem__ if remix_on else None,
             embed_of=epoch_embedder.embed if remix_on else None,
-            # v5.1: the dense coverage is drawn from that era's coverage part
-            cover_by_dataset=_v5_cover(v5_inputs, epoch_index + v5_epoch.SPEC_LAG))
+            # v0.11.1: the dense coverage (from the v5.1.1 block) is drawn from that
+            # era's coverage part
+            cover_by_dataset=_v5_cover(v5_inputs, epoch_index + v5_epoch.SPEC_LAG),
+            v511_block=v511_block)
     except Exception as e:  # noqa: BLE001 - no exam then; never the epoch
         from fugal_subnet.epoch_embeddings import EpochEmbeddingsUnavailable
         if isinstance(e, EpochEmbeddingsUnavailable):

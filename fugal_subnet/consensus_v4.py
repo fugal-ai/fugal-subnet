@@ -582,6 +582,7 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_ACTIVATION_BLOCK", "V5_ACTIVATION_BLOCK_ENV", "V5_ACTIVATION_BLOCK_MALFORMED",
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         "FINNEY_V5_1_BLOCK", "V5_1_BLOCK_ENV", "V5_1_BLOCK_MALFORMED",
+        "FINNEY_V5_1_1_BLOCK", "V5_1_1_BLOCK_ENV", "V5_1_1_BLOCK_MALFORMED",
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         "IMPLAUSIBLE_VAR_FACTOR_V5_1",
         "ARENA_A_REF_V5", "EXAM_QUESTIONS_V5", "EXAM_BASELINE_QUESTIONS_V5", "EXAM_VOTES_V5",
@@ -822,6 +823,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # FINNEY_INFERENCE_LEDGER_URL, INFERENCE_LEDGER_ON_BLOCK_ENV, _OFF_BLOCK_ENV:
     # mechanism 1 only, in no digest)
     # and (v0.11.0) FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, V5_1_BLOCK_MALFORMED
+    # and (v0.11.1) FINNEY_V5_1_1_BLOCK, V5_1_1_BLOCK_ENV, V5_1_1_BLOCK_MALFORMED
     # (protocol v5.1's block: v5 only, registered by consensus_v5)
     # and (v0.11.0, v5.1's seat) N_MIN_V5_1, SEAT_REVERTED_MAX_V5_1 (v5 only)
     # and (v5.1) IMPLAUSIBLE_VAR_FACTOR_V5_1 (the plausibility test's noise
@@ -830,7 +832,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # pool's embeddings: v5 only, registered by consensus_v5)
     # and SUBNET_PAUSED (v0.10.1, the subnet pause: a paused validator runs no
     # epoch, so nothing scored, proved or digested reads it)
-    "fugal_subnet.config": ("d0cb14672549c59b", "2b9b61905b4c5c4f"),
+    "fugal_subnet.config": ("1a58c0c8980c5f21", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by

@@ -129,7 +129,7 @@ def test_an_empty_dense_set_is_still_a_v51_spec():
 
 # --- next_spec gating ---------------------------------------------------------------------------
 
-def _next_spec(monkeypatch, v51_block, cover=COVER):
+def _next_spec(monkeypatch, v51_block, cover=COVER, v511_block=None):
     e = 300
     menu = SimpleNamespace(entries=[SimpleNamespace(id=f"m/f{i}", provisional=False)
                                     for i in range(6)]
@@ -145,20 +145,24 @@ def _next_spec(monkeypatch, v51_block, cover=COVER):
         state_menu=menu, hidden_of=lambda qs: list(qs),
         by_dataset={"d": [f"q{i}" for i in range(600)]}, weights_ppm={"A": 1, "B": 1, "d": 1},
         baseline="m/f0", first_published=lambda q: None, v51_block=v51_block,
-        cover_by_dataset=cover)
+        cover_by_dataset=cover, v511_block=v511_block)
     return spec
 
 
-def test_next_spec_carries_dense_coverage_only_from_v51(monkeypatch):
+def test_next_spec_carries_dense_coverage_only_from_v511(monkeypatch):
     assert _next_spec(monkeypatch, None).coverage is None            # v5: none
-    spec = _next_spec(monkeypatch, 300 * BPE)                         # v5.1 for the spec's epoch
+    # v5.1 alone (v0.11.0): none, byte for byte v0.11.0's spec
+    assert _next_spec(monkeypatch, 300 * BPE).coverage is None
+    # the v5.1.1 block after the spec's epoch: still none
+    assert _next_spec(monkeypatch, 300 * BPE, v511_block=400 * BPE).coverage is None
+    spec = _next_spec(monkeypatch, 300 * BPE, v511_block=301 * BPE)   # v5.1.1 for the spec's epoch
     assert spec.coverage
     assert {e for _q, e, _h in spec.coverage} == {f"m/f{i}" for i in range(6)}  # full only
     assert len(dc.questions(spec.coverage)) == (48 * 4) // 6
 
 
 def test_next_spec_without_the_coverage_part_builds_no_dense_set(monkeypatch):
-    assert _next_spec(monkeypatch, 300 * BPE, cover=None).coverage is None
+    assert _next_spec(monkeypatch, 300 * BPE, cover=None, v511_block=300 * BPE).coverage is None
 
 
 # --- B*: one vote per cell from v5.1 -------------------------------------------------------------
@@ -173,13 +177,17 @@ def _v(epoch, q, e, ck, y, cost=1000):
                         cost_nd=cost, failed=False)
 
 
-def test_baseline_counts_a_v51_cell_once_at_its_coldkeys_median():
+def test_baseline_counts_a_v511_cell_once_at_its_coldkeys_median():
     e = 300
     recs = [_rec(e, [_v(e, "q", "m", "ck1", 10000, 1000), _v(e, "q", "m", "ck2", 0, 3000),
                      _v(e, "q", "m", "ck3", 10000, 2000)])]
-    rules = v5_epoch.WindowRules(deciding_epoch=e, v51_block=e * BPE)
+    rules = v5_epoch.WindowRules(deciding_epoch=e, v51_block=e * BPE, v511_block=e * BPE)
     t = v5_epoch.baseline_table(recs, ["m"], rules)["m"]
     assert t["n"] == 1 and t["accuracy"] == 1 and t["cost_nd"] == 2000
+    # v5.1 alone (v0.11.0's reading): one vote per coldkey, as before
+    t51 = v5_epoch.baseline_table(
+        recs, ["m"], v5_epoch.WindowRules(deciding_epoch=e, v51_block=e * BPE))["m"]
+    assert t51["n"] == 3
     # v5's reading (before the block): one vote per coldkey
     t5 = v5_epoch.baseline_table(recs, ["m"], v5_epoch.WindowRules(deciding_epoch=e))["m"]
     assert t5["n"] == 3 and t5["accuracy"] == Fraction(2, 3) and t5["cost_nd"] == 2000

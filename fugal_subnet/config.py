@@ -1817,6 +1817,8 @@ CONSENSUS_ENV_INPUTS_V5 = (
     "FUGAL_V5_ACTIVATION_BLOCK",
     # Off finney only: the v5.1 block (finney compiles FINNEY_V5_1_BLOCK).
     "FUGAL_V5_1_BLOCK",
+    # Off finney only: the v5.1.1 block (finney compiles FINNEY_V5_1_1_BLOCK).
+    "FUGAL_V5_1_1_BLOCK",
     # Off finney only: where the schedule fold starts (finney compiles
     # FINNEY_SCHEDULE_FROM_BLOCK; docs/decisions/SIGNED_SCHEDULE.md).
     "FUGAL_SCHEDULE_FROM_BLOCK",
@@ -1903,6 +1905,22 @@ if _v5_1:
         V5_1_BLOCK_ENV = int(_v5_1)
     else:
         V5_1_BLOCK_MALFORMED = _v5_1
+# v0.11.1, protocol v5.1.1 (docs/decisions/OWNER_DECISIONS.md, 2026-12-01): from
+# this block (an epoch boundary strictly after FINNEY_V5_1_BLOCK) dense coverage
+# (dense_coverage.active), re-pinning an entry's hosts by a request update
+# (menu_rules.repin_first_epoch) and signed host service tiers
+# (menu_rules.tier_first_epoch) apply. Before it a v5.1 epoch is v0.11.0's byte for
+# byte. None until a release compiles it; another chain reads FUGAL_V5_1_1_BLOCK.
+FINNEY_V5_1_1_BLOCK: int | None = None
+_v5_1_1 = os.getenv("FUGAL_V5_1_1_BLOCK", "").strip()
+V5_1_1_BLOCK_ENV: int | None = None
+V5_1_1_BLOCK_MALFORMED: str | None = None
+if _v5_1_1:
+    _v5_1_1_digits = _v5_1_1[1:] if _v5_1_1.startswith("-") else _v5_1_1
+    if _v5_1_1_digits.isascii() and _v5_1_1_digits.isdigit():
+        V5_1_1_BLOCK_ENV = int(_v5_1_1)
+    else:
+        V5_1_1_BLOCK_MALFORMED = _v5_1_1
 # --- v5.1 seat constants (seat_v5) ---
 # v5.1 (owner, 2026-11-29; docs/decisions/OWNER_DECISIONS.md): every seat
 # comparison (a take, a holder's update, its fallback, the bound over B*) is
@@ -2032,6 +2050,16 @@ def v5_1_block(genesis_hash: str | None) -> int | None:
     if V5_1_BLOCK_MALFORMED is not None:
         raise ValueError(f"FUGAL_V5_1_BLOCK={V5_1_BLOCK_MALFORMED!r} is not a block number")
     return _chain_block(genesis_hash, FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, "FUGAL_V5_1_BLOCK")
+
+
+def v5_1_1_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5.1.1 (v0.11.1: dense coverage, request updates, host
+    service tiers) applies from (FINNEY_V5_1_1_BLOCK on finney; FUGAL_V5_1_1_BLOCK on
+    any other chain), or None: those rules are off. Never without a v5.1 block."""
+    if V5_1_1_BLOCK_MALFORMED is not None:
+        raise ValueError(f"FUGAL_V5_1_1_BLOCK={V5_1_1_BLOCK_MALFORMED!r} is not a block number")
+    return _chain_block(genesis_hash, FINNEY_V5_1_1_BLOCK, V5_1_1_BLOCK_ENV,
+                        "FUGAL_V5_1_1_BLOCK")
 
 
 def v5_commit_fix_block(genesis_hash: str | None) -> int | None:

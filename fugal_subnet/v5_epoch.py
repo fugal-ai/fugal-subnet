@@ -257,6 +257,9 @@ class WindowRules:
     deciding_epoch: int
     v51_block: int | None = None
     old_gold: frozenset[str] = frozenset()
+    # v0.11.1: protocol v5.1.1's block (config.v5_1_1_block): dense coverage's
+    # reading of B*'s votes (dense_coverage.active); None: off.
+    v511_block: int | None = None
 
     def v51(self, epoch: int) -> bool:
         return v5_rules.active(int(epoch), self.v51_block)
@@ -383,7 +386,7 @@ def baseline_table(records: Sequence[EpochRecord], full: Iterable[str],
     A failed vote of an earlier epoch carries no run's price and stays out.
 
     Dense coverage (a vote of an epoch where dense_coverage.active, `rules`
-    given; today v5.1's block): one vote per (epoch, question, entry), the
+    given: from `rules.v511_block`, protocol v5.1.1's block, v0.11.1): one vote per (epoch, question, entry), the
     median label and median cost of its coldkeys' votes: a dense coverage
     cell counts once however many operators answered it, so correlated
     repeats never inflate n."""
@@ -399,7 +402,7 @@ def baseline_table(records: Sequence[EpochRecord], full: Iterable[str],
                 continue
             if v.failed and not (rules is not None and rules.v51(v.epoch)):
                 continue
-            if rules is not None and _dense.active(v.epoch, rules.v51_block):
+            if rules is not None and _dense.active(v.epoch, rules.v511_block):
                 cell.setdefault((v.epoch, v.qid, v.entry), []).append(v)
                 continue
             k = (v.epoch, v.qid, v.entry, v.coldkey)
@@ -797,7 +800,8 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
               used: Iterable[str] = (), v51_block: int | None = None,
               items_of: Callable[[str], dict] | None = None,
               embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None,
-              cover_by_dataset: Mapping[str, Sequence[str]] | None = None
+              cover_by_dataset: Mapping[str, Sequence[str]] | None = None,
+              v511_block: int | None = None
               ) -> tuple[ExamSpec, dict]:
     """(the spec of epoch + SPEC_LAG, its pick costs in nanodollars).
 
@@ -823,8 +827,8 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     EpochEmbeddingsUnavailable, which propagates), not on `hidden_of`'s pinned rows. The
     spec carries the orders and the sha256.
 
-    Dense coverage for the spec's epoch (dense_coverage.active; today v5.1's
-    block), with `cover_by_dataset` (the pool's coverage part by dataset,
+    Dense coverage for the spec's epoch (dense_coverage.active: from protocol v5.1.1's
+    block `v511_block`, v0.11.1), with `cover_by_dataset` (the pool's coverage part by dataset,
     arena_sets.partition): the spec carries the epoch's dense coverage (dense_coverage.build over the menu's FULL entries, the
     ring and the spec's pick costs). Without it, or before v5.1, none (each
     hotkey's own coverage draw, td_v5.coverage_v5)."""
@@ -876,7 +880,7 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     spec = exam_v5.build_spec(spec_epoch, key, picks, entries, pool, ring, baseline,
                               owners=owners, v51=v51, remix=remix, emb=emb)
     costs = {e: int(c * NANO) for e, c in sorted(_ms.pick_costs(state_menu).items())}
-    if cover_by_dataset is not None and dense_coverage.active(spec_epoch, v51_block):
+    if cover_by_dataset is not None and dense_coverage.active(spec_epoch, v511_block):
         full = [e.id for e in state_menu.entries if _ms.is_full(e)]
         spec = dataclasses.replace(spec, coverage=dense_coverage.build(
             key, cover_by_dataset, weights_ppm, full, ring, costs))

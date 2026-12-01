@@ -49,14 +49,14 @@ SPEND_CAP_ND = int(Fraction(str(config.EXPLORE_COVERAGE_SPEND_CAP_USD_V4)) * NAN
 DOMAIN = b":coverage-v5.1"
 
 
-def active(epoch: int, v51_block: int | None) -> bool:
+def active(epoch: int, v511_block: int | None) -> bool:
     """Whether epoch `epoch`'s exam carries dense coverage (keyed on the
-    SPEC's epoch for the spec, on a vote's epoch for B*'s reading). The one
-    gate of this rule: today v5.1's block (v5_rules.active); a release that
-    moves dense coverage to its own block changes only this function."""
+    SPEC's epoch for the spec, on a vote's epoch for B*'s reading): from the
+    first epoch at or after protocol v5.1.1's block (v0.11.1,
+    config.v5_1_1_block); off while it is unset. The one gate of this rule."""
     from fugal_subnet import v5_rules
 
-    return v5_rules.active(int(epoch), v51_block)
+    return v5_rules.active(int(epoch), v511_block)
 
 
 def coverage_key(spec_key: bytes) -> bytes:

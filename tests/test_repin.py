@@ -23,7 +23,7 @@ def _repin(hk="hk-1", hosts=("host-c/fp8",)):
     return _proposal(hk, model="lab-a/model-one", effort="high", hosts=hosts)
 
 
-def test_the_gate_is_one_helper_on_the_v51_block():
+def test_the_gate_is_one_helper_on_the_v511_block():
     bpe = v5_rules.BLOCKS_PER_EPOCH
     assert mr.repin_first_epoch(None) is None and not mr.repin_active(10**6, None)
     assert mr.repin_first_epoch(200 * bpe) == 200

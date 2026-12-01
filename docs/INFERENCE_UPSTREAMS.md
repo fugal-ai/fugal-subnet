@@ -7,23 +7,27 @@ the status of each entry: where its API facts come from, what has and has not
 been checked, and what was left out. It is not part of the image, so it can be
 corrected without a new image; the list itself cannot.
 
-> **The first release image ships four entries: `anthropic`, `openai`,
-> `google`, `openrouter`** (the measured relay build). Each passed a real
-> request through a real attested relay running a test build of these same
-> rows: OpenRouter on 2026-11-28 (full menu sweep), OpenAI, Anthropic and
-> Google on 2026-11-29 UTC (Google: `gemini-3.5-flash-lite` and
-> `gemini-4-hydrogen` only; newer Gemini models were capacity or quota
-> limited). OpenRouter supply is offered only under Best price; Fugal applies
-> additional checks to it at the gateway.
+> **Relay image 2 (`inference-image-v2026.12.01`) ships eight entries:**
+> image 1's four (`anthropic`, `openai`, `google`, `openrouter`) and
+> `engy`, `chutes`, `saygm` (marketplace) and `cheaperinference` (reseller).
+> Each row is copied byte for byte from the reference list.
+>
+> Image 1's four each passed a real request through a real attested relay
+> running a test build of these same rows: OpenRouter on 2026-11-28 (full menu
+> sweep), OpenAI, Anthropic and Google on 2026-11-29 UTC (Google:
+> `gemini-3.5-flash-lite` and `gemini-4-hydrogen` only; newer Gemini models
+> were capacity or quota limited). Engy, Chutes, SayGM and Cheaper Inference
+> each passed a real request through a real attested relay running a test
+> build of image 2 on 2026-11-30 UTC. OpenRouter is in the image but its supply
+> is not accepted from miners at present.
 >
 > Every other row below is **untested** and is **not in the image**. Those rows
 > are kept, byte for byte, in `tests/fixtures/inference_upstreams_reference.json`,
 > the reference list the relay's request-path tests run against; a provider
 > joins the image by copying its row back after its own real test (a new image
-> and a new approved entry). The reference list also holds two fictitious
-> rows, `otherreseller` (a plain reseller) and `examplereseller` (a reseller
-> with a forced `"zdr": true`), which exist only for the tests and are not
-> providers. The facts were read from each provider's public
+> and a new approved entry). The reference list also holds one fictitious
+> row, `otherreseller` (a plain reseller), which exists only for the tests and
+> is not a provider. The facts were read from each provider's public
 > documentation on **2026-11-28**; a provider can change them at any time.
 
 ## Classes
@@ -60,10 +64,9 @@ equals a forced name only when case or width is ignored (`"ZDR"` for
 `"zdr"`), and one with two top-level names that differ only in case: an
 upstream that reads names without regard to case could take the other value
 (addressed in v0.10.0; tests `test_a_forced_field_under_another_case_is_refused`).
-Four entries use it: three for the provider's own per-request no-retention or
+Five entries use it: four for the provider's own per-request no-retention or
 no-store switch, and `vertex_anthropic` for the API version Vertex requires in
-the body (the reference list's fictitious `examplereseller` row also forces
-`"zdr": true`, for the tests):
+the body:
 
 | Provider | Forced | Why |
 |---|---|---|
@@ -71,6 +74,7 @@ the body (the reference list's fictitious `examplereseller` row also forces
 | `openai` | `"store": false` | "Whether or not to store the output of this chat completion request for use in our model distillation or evals products"; default false, so forcing it changes nothing a request did not ask for. https://developers.openai.com/api/reference/resources/chat |
 | `openrouter` | `provider.data_collection: "deny"` (nested) | "use only providers which do not collect user data". The key is added inside the request's own `provider` object (or a `provider` object is added), and the other routing keys (`order`, `allow_fallbacks`, ...) go on as sent. Siblings allowed: `order`, `allow_fallbacks`, `require_parameters`, `zdr`, `enforce_distillable_text`, `quantizations`, `sort`, `preferred_min_throughput`, `preferred_max_latency`, `max_price`; any other key in `provider` is refused, `only`, `ignore` and `options` among them (they would let the account choose where a public model id runs). (`provider.zdr` is stricter and not forced: it cannot override account settings and narrows the models sharply.) https://openrouter.ai/docs/guides/routing/provider-selection |
 | `vertex_anthropic` | `"anthropic_version": "vertex-2023-10-16"` | Claude on Vertex takes the version in the body, not a header. https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/use-claude |
+| `cheaperinference` | `"zdr": true` | "Unless zero data retention is on, Cheaper Inference may retain the content of your requests." The field is stripped before it is forwarded on. https://www.cheaperinference.com/docs |
 
 So a request through `engy` that sets its own `provider` object (for example
 routing preferences) is refused unless that object is exactly `{"zdr": true}`.
@@ -105,6 +109,7 @@ and path?
 | `nearai` | aggregator | `cloud-api.near.ai` | `/v1/chat/completions` | bearer | openai | untested. **Class changed from `attested_host`**: "The LLM Gateway routes your request to the appropriate Private LLM Node"; models run on NEAR AI's own TEEs, third parties' TEEs ("3P Confidential TEE"), or, for "Incognito" models, are proxied to OpenAI, Anthropic, Google and others outside any TEE | https://docs.near.ai/cloud/private-inference.md, https://docs.near.ai/cloud/models.md |
 | `tinfoil` | attested_host | `inference.tinfoil.sh` | `/v1/chat/completions` | bearer | openai | untested; the host is Tinfoil's "confidential model router", which "only forwards to enclaves it has verified against a fixed model-to-repository mapping"; customer containers get their own hostnames, not this path. Tinfoil says direct access "skips the automatic attestation verification our SDKs perform" | https://docs.tinfoil.sh/verification/attestation-architecture, https://docs.tinfoil.sh/sdk/direct-api-access.md |
 | `openrouter` | marketplace | `openrouter.ai` | `/api/v1/chat/completions` | bearer | openai | untested. **Class changed from `aggregator`**: behind a miner it is the miner's own keys and account configuration (its own provider keys, presets, routing settings) behind one API. Replies served with the account's own provider key are refused (below); `preset`, `models`, `route` and `@preset/` model ids refused; `provider.data_collection: "deny"` forced | https://openrouter.ai/docs/api/reference/overview, https://openrouter.ai/docs/guides/overview/auth/byok |
+| `cheaperinference` | reseller | `api.cheaperinference.com` | `/v1/chat/completions` | bearer | openai | untested; ZDR forced | https://www.cheaperinference.com/docs |
 | `saygm` | marketplace | `api.saygm.com` | `/v1/chat/completions` | bearer | openai | untested; miners' own provider keys behind one routing gateway | https://docs.saygm.com/api/overview/, https://docs.saygm.com/mining/overview/ |
 
 ## Vertex AI: a host that names a region
@@ -505,6 +510,7 @@ openai: reasoning inside `completion_tokens`, where documented):
 | `engy` | `reasoning_effort` and `reasoning.effort` (none to max) |
 | `redpill` | `reasoning_effort` and `reasoning.effort` (none to max), `reasoning.max_tokens`, `reasoning.exclude` |
 | `tinfoil` | `reasoning_effort` (low, medium, high; values are per model, unsupported is 400) |
+| `cheaperinference` | `reasoning_effort` and `reasoning.effort` (low, medium, high), `reasoning.max_tokens` (1024 to 128000) |
 | `chutes`, `saygm`, `moonmath`, `nearai` | **cannot carry a reasoning setting**: none documented (Chutes, SayGM), or values not documented (Moonmath), or model-specific fields with undocumented values (NEAR AI); the gateway keeps effort-pinned entries off them |
 
 **Observed against the labs' own APIs (first relay run, 2026-11-29), for the
@@ -560,7 +566,7 @@ https://docs.mistral.ai/capabilities/reasoning/, https://docs.z.ai/guides/capabi
 https://platform.kimi.ai/docs/guide/use-kimi-k2-thinking-model,
 https://platform.minimax.io/docs/guides/text-generation, https://docs.deepinfra.com/chat/reasoning.md,
 https://engy.ai/docs/using-the-api/reasoning, https://docs.redpill.ai/guides/reasoning.md,
-https://docs.tinfoil.sh/guides/reasoning,
+https://docs.tinfoil.sh/guides/reasoning, https://www.cheaperinference.com/llms-full.txt,
 https://chutes.ai/docs/guides/reasoning-models, https://zro.moonmath.ai/docs/api,
 https://docs.near.ai/cloud/reasoning-models.md.
 
@@ -670,7 +676,7 @@ an IAM user allowed only `bedrock:GetModelInvocationLoggingConfiguration`.
   (https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key);
   `provider.data_collection: "deny"` is forced per request instead.
 - DeepSeek, Mistral, xAI, Z.ai, Moonshot, MiniMax, DeepInfra, Engy, Chutes,
-  Moonmath, RedPill, NEAR AI, Tinfoil, SayGM:
+  Moonmath, RedPill, NEAR AI, Tinfoil, Cheaper Inference, SayGM:
   no documented account-setting read with the inference key was found.
 
 ## What the sealed relay does and does not protect
@@ -696,7 +702,8 @@ account. What stands against that is: the relay's own reading of Vertex AI's
 logging switch (above; every other provider is `not_verifiable`); the
 per-request no-store switches the
 list forces where a provider documents one (`openai` `store: false`,
-`openrouter` `provider.data_collection: "deny"`, `engy` zero retention); the miner terms (version 3, section 3: no provider-side
+`openrouter` `provider.data_collection: "deny"`, `engy` and `cheaperinference`
+zero retention); the miner terms (version 3, section 3: no provider-side
 logging, storage or review of content, no-retention settings on where they
 exist, removal on breach); and the class label, which tells a buyer who
 actually runs the model.
@@ -789,7 +796,7 @@ provider:
 | `sk-ant-` | `anthropic` | unchanged from the first list |
 | `sk-engy-` | `engy` | "keys start with sk-engy-", https://engy.ai/docs/using-the-api/overview |
 | `cpk_` | `chutes` | "Keys carry the prefix `cpk_`", https://chutes.ai/docs/guides/starter-guide |
-| `ci_live_` | `examplereseller` | a reseller's documented prefix, filed under the reference list's fictitious example row |
+| `ci_live_` | `cheaperinference` | `Bearer ci_live_...`, https://www.cheaperinference.com/docs |
 
 Not refused, because no format is documented or the prefix is shared: OpenAI,
 DeepSeek and Moonshot (`sk-...` or none stated), Google, Mistral,
@@ -820,7 +827,8 @@ correction found below, is a new image and a new approved entry.
    cents through a relay running that image, with a key the owner provides,
    approved by the owner for that run. It checks the host answers on that path
    with that auth style, the model echo and usage the gateway reads, the
-   receipt, and, for `engy`, that the forced field is accepted. An entry that fails is corrected (a new image) or removed.
+   receipt, and, for `engy` and `cheaperinference`, that the forced field is
+   accepted. An entry that fails is corrected (a new image) or removed.
    For `vertex` and `vertex_anthropic` also: a token made with the read-only
    scope is accepted (else the fallback scope, in a new image), and the reply's
    `modelVersion` / `model` names the requested publisher model. For `openai`

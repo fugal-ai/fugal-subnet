@@ -4,6 +4,15 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [Unreleased]
 
+- **Relay image 2 (`inference-image-v2026.12.01`)** adds SayGM, Engy, Chutes
+  and Cheaper Inference as upstreams, beside image 1's OpenAI, Anthropic,
+  Google and OpenRouter. Digest
+  `sha256:51b413534edc5bdd58f5826a06a6af75f93d35a3a3b47c27ea360bde8377c47e`,
+  frozen compose `deploy/relay/app-compose.frozen-2026-12-01-finney.json`
+  (compose hash `95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1`);
+  image 1's frozen compose stays. Miners only: validators need nothing, and
+  mechanism 0 is unchanged.
+
 ## [0.10.0] - 2026-11-30
 
 ### Upgrade before block 9,628,200 (about 16:27 UTC on 2026-12-01): mechanism 1 (inference) starts paying

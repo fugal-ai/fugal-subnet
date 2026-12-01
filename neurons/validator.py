@@ -988,6 +988,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         )
     my_uid = metagraph.hotkeys.index(my_hotkey)
     logger.info("Validator UID %d on %s netuid %d", my_uid, network, netuid)
+    if getattr(_cfg, "SUBNET_PAUSED", False) and not check:
+        from fugal_subnet.benchmarks.slicer import blocks_per_epoch as _bpe
+        _run_paused(subtensor, wallet, netuid, metagraph, live, _bpe(EPOCH_INTERVAL),
+                    once=once)
+        return
     try:
         assert_chain_weight_parameters(subtensor, netuid, live=live)
     except RuntimeError as e:
@@ -5393,6 +5398,52 @@ def _burn_epoch_weights(subtensor, wallet, netuid, my_uid, boundary_block, metag
     except Exception as e:  # noqa: BLE001 - an epoch with no proofs must still end cleanly
         logger.error("No valid proofs: could not set the burn vector: %s", e)
     return prev_uids, prev_weights
+
+
+def _run_paused(subtensor, wallet, netuid: int, metagraph, live: bool, blocks_per_epoch: int,
+                *, once: bool = False, sleep=time.sleep) -> None:
+    """The subnet is paused (config.SUBNET_PAUSED): nothing is collected or
+    scored, and once an epoch this validator sets 100% of mechanism 0 to the
+    burn UID. Never raises; returns only with `once`.
+
+    Mechanism 1 is not stepped: it pays nobody while the subnet runs one
+    mechanism (the owner sets the count, and keeps it at 1 while paused), and
+    only main's four call sites may step it (check_safety_invariants).
+    The burn UID is read at the current block, not the boundary: a pruning
+    node may no longer serve the boundary (finney's default keeps ~256 blocks).
+    The UID is looked up by hotkey every epoch, as a trim can renumber it.
+    """
+    from fugal_subnet.benchmarks.slicer import epoch_index_for_block
+
+    logger.warning("SUBNET PAUSED by this release: no scoring; every epoch the whole weight "
+                   "of mechanism 0 goes to the burn UID")
+    hotkey = wallet.hotkey.ss58_address
+    done = None
+    while True:
+        try:
+            block = int(subtensor.get_current_block())
+            epoch_index = epoch_index_for_block(block, blocks_per_epoch)
+            if done != epoch_index:
+                metagraph = subtensor.metagraph(netuid)
+                if hotkey not in metagraph.hotkeys:
+                    logger.error("Paused: hotkey %s is not registered on netuid %d", hotkey, netuid)
+                else:
+                    my_uid = metagraph.hotkeys.index(hotkey)
+                    burn_uid = resolve_burn_uid(subtensor, netuid, block, metagraph, live)
+                    ok, msg = set_weights_with_retry(
+                        subtensor, wallet, netuid, my_uid, [burn_uid], [1.0],
+                        deadline_block=_weights_deadline(epoch_index, blocks_per_epoch))
+                    if ok:
+                        done = epoch_index
+                        logger.info("Paused: epoch %d, all weight to burn UID %d",
+                                    epoch_index, burn_uid)
+                    else:
+                        logger.error("Paused: the burn failed: %s", msg)
+        except Exception:  # noqa: BLE001 - a paused validator keeps trying
+            logger.error("Paused: this pass failed; trying again", exc_info=True)
+        if once:
+            return
+        sleep(60)
 
 
 def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_failed) -> bool:

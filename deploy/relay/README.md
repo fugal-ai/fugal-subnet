@@ -5,18 +5,23 @@ confidential VM that holds the miner's own model-provider API keys, takes
 requests only from the gateway, and forwards each to one host of a fixed list
 that ships inside the image. Code: `fugal_subnet/inference/relay/`.
 
-> **STATUS: FIRST RELEASE IMAGE, MEASURED ONCE ON REAL TDX (2026-11-29).**
-> Image `ghcr.io/fugal-ai/fugal-inference-relay@sha256:a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159`
-> (linux/amd64): the measured relay build, from commit `7be3d53` (the build
-> is not bit-reproducible, so the digest names those exact blobs).
-> Frozen compose: `app-compose.frozen-2026-11-29-finney.json`, compose hash
-> `f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`.
+> **STATUS: RELAY IMAGE 2, MEASURED ON REAL TDX (2026-11-30).**
+> Image `ghcr.io/fugal-ai/fugal-inference-relay@sha256:51b413534edc5bdd58f5826a06a6af75f93d35a3a3b47c27ea360bde8377c47e`
+> (linux/amd64; the build is not bit-reproducible, so the digest names those
+> exact blobs). Frozen compose: `app-compose.frozen-2026-12-01-finney.json`,
+> compose hash `95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1`.
 > Approved entry, measured on one live GCP TD in `us-central1`:
-> `f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`,
-> published in the signed tag `inference-image-v2026.11.29`. Providers in the
-> image: `openai`, `anthropic`, `google` (Gemini API), `openrouter`, each of
-> which served a real request through that TD. "Not yet confirmed on
-> hardware" below says what is still unchecked.
+> `f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1`,
+> to be published in the signed tag `inference-image-v2026.12.01`. Providers
+> in the image: `openai`, `anthropic`, `google` (Gemini API), `openrouter`,
+> `saygm`, `engy`, `cheaperinference`, `chutes`.
+>
+> Image 1 (`inference-image-v2026.11.29`, measured 2026-11-29): image
+> `...@sha256:a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159`
+> from commit `7be3d53`, frozen compose `app-compose.frozen-2026-11-29-finney.json`
+> (compose hash `f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`),
+> providers `openai`, `anthropic`, `google`, `openrouter`. "Not yet confirmed
+> on hardware" below says what is still unchecked.
 >
 > The comment block at the top of `docker-compose.yaml` still says "NOT
 > RELEASED" and calls the digest a placeholder. Those bytes are inside the
@@ -33,7 +38,8 @@ under `deploy/dstack/` is a router miner's identity, and a relay is not one.
 | `Dockerfile` | The image. Build context is the repository root. |
 | `requirements.txt` | The image's two libraries and their dependencies, hash-pinned. Written from `uv.lock` by `lock_requirements.py`; never edited by hand. |
 | `docker-compose.yaml` | The dstack application. Frozen into `app-compose.frozen-<tag>-<network>.json` at a release. |
-| `app-compose.frozen-2026-11-29-finney.json` | The first release's frozen compose (raw bytes from `dstack-cloud prepare`; its sha256 is the compose hash in the approved entry). |
+| `app-compose.frozen-2026-11-29-finney.json` | Image 1's frozen compose (raw bytes from `dstack-cloud prepare`; its sha256 is the compose hash in the approved entry). |
+| `app-compose.frozen-2026-12-01-finney.json` | Image 2's frozen compose, made the same way. It embeds this directory's `docker-compose.yaml` byte for byte. |
 
 ## What is measured
 
@@ -225,7 +231,9 @@ are marked; the rest are still unconfirmed:
   waiting, and a new push and a new registration bring it back.
 - Every entry in `upstreams.json` answers on its listed path with its listed
   auth style. **Seen 2026-11-29** for the four entries of the first image (one
-  real request each through the release image). A provider joins a later
+  real request each through the release image), and **2026-11-30** for the
+  four entries image 2 adds (one real request each through a test build of
+  image 2 running the same relay code). A provider joins a later
   image only after the same check with one owner-approved request
   ([docs/INFERENCE_UPSTREAMS.md](../../docs/INFERENCE_UPSTREAMS.md), last
   section).

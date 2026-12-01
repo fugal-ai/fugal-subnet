@@ -24,6 +24,30 @@ import sys
 import pytest
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _subnet_not_paused():
+    # The release pauses the subnet (config.SUBNET_PAUSED): main() would enter
+    # _run_paused and never return. Tests exercise the unpaused validator (the
+    # one the resume release runs), so the session turns it off before any
+    # fixture, module-scoped ones included, starts main(); tests/test_subnet_pause.py
+    # checks the released value in the source and drives _run_paused directly.
+    from fugal_subnet import config
+    released = config.SUBNET_PAUSED
+    config.SUBNET_PAUSED = False
+    yield
+    config.SUBNET_PAUSED = released
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _subnet_not_paused_after_reload():
+    # A test that reloads fugal_subnet.config (tests/test_v2_activation.py)
+    # sets the released True again for every later module in its worker.
+    # Module scope: an autouse fixture runs before the module's other
+    # module-scoped fixtures, some of which start main().
+    from fugal_subnet import config
+    config.SUBNET_PAUSED = False
+
+
 @pytest.fixture(autouse=True)
 def _fugal_loggers_enabled():
     # Undo the ways a previous test can have silenced the package's loggers

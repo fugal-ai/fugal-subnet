@@ -41,6 +41,27 @@
       }
     },
     {
+      "provider": "engy",
+      "class": "marketplace",
+      "host": "api.engy.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "force_body": {"provider": {"zdr": true}},
+      "reasoning": {
+        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "reasoning.effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "provider": "chutes",
+      "class": "marketplace",
+      "host": "llm.chutes.ai",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
+    },
+    {
       "provider": "openrouter",
       "class": "marketplace",
       "host": "openrouter.ai",
@@ -63,6 +84,28 @@
         "reasoning.exclude": [true, false],
         "reasoning.enabled": [true, false]
       }
+    },
+    {
+      "provider": "cheaperinference",
+      "class": "reseller",
+      "host": "api.cheaperinference.com",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "force_body": {"zdr": true},
+      "reasoning": {
+        "reasoning_effort": ["low", "medium", "high"],
+        "reasoning.effort": ["low", "medium", "high"],
+        "reasoning.max_tokens": {"min": 1024, "max": 128000}
+      }
+    },
+    {
+      "provider": "saygm",
+      "class": "marketplace",
+      "host": "api.saygm.com",
+      "paths": ["/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai"
     }
   ]
 }

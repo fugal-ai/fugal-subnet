@@ -830,9 +830,8 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     hotkey's own coverage draw, td_v5.coverage_v5)."""
     import dataclasses
 
-    from fugal_subnet import dense_coverage
+    from fugal_subnet import dense_coverage, task_profile
     from fugal_subnet import menu_state as _ms
-    from fugal_subnet import task_profile
 
     rules = seat_v5.rules_for(epoch, v51_block)
 

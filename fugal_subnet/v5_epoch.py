@@ -737,7 +737,9 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
               loaded: Mapping[str, object], state_menu, hidden_of: Callable[[Sequence[str]], object],
               by_dataset: Mapping[str, Sequence[str]], weights_ppm: Mapping[str, int],
               baseline: str, first_published: Callable[[str], int | None],
-              used: Iterable[str] = (), v51_block: int | None = None
+              used: Iterable[str] = (), v51_block: int | None = None,
+              items_of: Callable[[str], dict] | None = None,
+              embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None
               ) -> tuple[ExamSpec, dict]:
     """(the spec of epoch + SPEC_LAG, its pick costs in nanodollars).
 
@@ -753,8 +755,17 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     v5.1 (the deciding epoch `epoch` at or after `v51_block`): the contenders
     are v5.1's (the holder and its fallback kept from the seat state), and a
     pick of a PROVISIONAL menu entry is a pick too (v5: only full entries),
-    so a head's row for a new entry is scored from its first exam."""
+    so a head's row for a new entry is scored from its first exam.
+
+    v5.1's exam remix (the EXAM's epoch at or after `v51_block`, task_profile.ARENA_V5_1,
+    when `embed_of` is given): each candidate the profile remixes (`items_of(question id)`
+    its pool item) is asked with its options in arena_sets.remix_perm(spec key, ...) order;
+    the picks are made on `embed_of(exam epoch, candidates, route texts)` -> (rows, sha256),
+    the embeddings agreed with the root (epoch_embeddings.EpochEmbedder; it raises
+    EpochEmbeddingsUnavailable, which propagates), not on `hidden_of`'s pinned rows. The
+    spec carries the orders and the sha256."""
     from fugal_subnet import menu_state as _ms
+    from fugal_subnet import task_profile
 
     rules = seat_v5.rules_for(epoch, v51_block)
 
@@ -766,8 +777,25 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     chosen = seat_v5.select(contenders(heads, served, epoch), decision.holder,
                             fallback=decision.fallback, rules=rules)
     picks: dict[str, tuple[str, ...]] = {}
-    if pool:
+    v51 = v5_rules.active(spec_epoch, v51_block)
+    remix: dict[str, tuple[int, ...]] = {}
+    emb = ""
+    if pool and v51 and embed_of is not None:
+        if items_of is None:
+            raise ValueError("the v5.1 exam remix needs the pool items (items_of)")
+        from fugal_subnet.benchmarks import arena_sets
+        profile = task_profile.profile_for(spec_epoch, v51_block)
+        texts = []
+        for q in pool:
+            item = items_of(q)
+            if profile.remixes(item):
+                remix[q] = arena_sets.remix_perm(key, q, len(item["metadata"]["mc"]["options"]))
+                item = arena_sets.remix_item(item, remix[q])
+            texts.append(item["route_text"])
+        hidden, emb = embed_of(spec_epoch, list(pool), texts)
+    elif pool:
         hidden = hidden_of(pool)
+    if pool:
         for c in chosen:
             head = loaded.get(c.head)
             if head is None:
@@ -778,10 +806,9 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
                 continue
     entries = [e.id for e in state_menu.entries if rules.v51 or _ms.is_full(e)]
     ring = sorted({(s.hotkey, s.coldkey) for s in served})
-    v51 = v5_rules.active(spec_epoch, v51_block)
     owners = {h: heads[h].coldkey for h in picks if h in heads} if v51 else None
     spec = exam_v5.build_spec(spec_epoch, key, picks, entries, pool, ring, baseline,
-                              owners=owners, v51=v51)
+                              owners=owners, v51=v51, remix=remix, emb=emb)
     costs = {e: int(c * NANO) for e, c in sorted(_ms.pick_costs(state_menu).items())}
     return spec, costs
 

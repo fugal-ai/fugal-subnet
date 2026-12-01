@@ -111,7 +111,7 @@
   "order": "sha256('fugal-arena-pool-v5:' + question_id)",
   "total": 150000
  },
- "content_hash": "d99abf080ebfabc7427b454e219283f3958e46644d1fd5a0c0b926c8b1dbc9ef",
+ "content_hash": "6fc97afa8a191dddcded2e67c09dc444d60da3e735211fa94f154134efd3218f",
  "dataset_revisions": {
   "EleutherAI/hendrycks_math": "21a5633873b6a120296cce3e2df9d5550074f4a3",
   "TIGER-Lab/MMLU-Pro": "b189ec765aa7ed75c8acfea42df31fdae71f97be",

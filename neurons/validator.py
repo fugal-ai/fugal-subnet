@@ -2325,7 +2325,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     snapshot=pub_publisher,
                     served=sorted({str(getattr(p, "hotkey", "")) for p in verified_proofs.values()
                                    if getattr(p, "hotkey", "")}),
-                    join_audit=v4_join_audit)
+                    join_audit=v4_join_audit,
+                    ran_cost=_v51_epoch(protocol_version, epoch_index, v51_block))
 
             def write_reveal(v4_fields):
                 return reveal_epoch(
@@ -4349,11 +4350,14 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     # noise floor.
     v51 = v5_rules.active(epoch_index, v51_block)
     prices = v5_epoch.menu_prices(state) if v51 else None
+    # v5.1: a failed call is priced at what it could have produced while it ran
+    # (honest_cost), not at its unmetered 0.
+    ran = v5_epoch.menu_ran(state) if v51 else None
     votes, cover = [], []
     served = []
     for uid in sorted(verified_proofs):
         proof, ck = verified_proofs[uid], coldkey_of.get(uid, "")
-        ex, co = v5_epoch.votes_from_proof(epoch_index, proof, ck, prices=prices)
+        ex, co = v5_epoch.votes_from_proof(epoch_index, proof, ck, prices=prices, ran=ran)
         votes += ex
         cover += co
         h = head_hashes.get(uid)
@@ -4544,7 +4548,7 @@ def _v4_menu_epoch(menu_node, menu_publisher, v4_menu, *, epoch_index: int, nonc
                    verified_proofs: dict, coldkey_of: dict, pooled, category_of: dict,
                    counted_heads, window_epochs: int, root: bool, uploader, reveal_delay: int,
                    netuid: int, commit, root_summaries=None, snapshot=None, served=(),
-                   join_audit=None) -> tuple[dict, bool, object]:
+                   join_audit=None, ran_cost: bool = False) -> tuple[dict, bool, object]:
     """Protocol v4's menu work after scoring epoch k, before reveal k is
     written: (the reveal's menu fields, whether the due reveals were already
     published this epoch, and for the root a function that makes its menu
@@ -4589,7 +4593,7 @@ def _v4_menu_epoch(menu_node, menu_publisher, v4_menu, *, epoch_index: int, nonc
                       for uid in sorted(verified_proofs)]
             summary = menu_inputs.summarize_epoch(
                 epoch_index, state_k, proofs, pooled=pooled, category_of=category_of,
-                counted_heads=counted_heads)
+                counted_heads=counted_heads, ran_cost=ran_cost)
             summary_doc = menu_inputs.summary_to_dict(summary)
             menu_node.book.keep_summary(epoch_index, summary_doc)
             if root_summaries is not None:

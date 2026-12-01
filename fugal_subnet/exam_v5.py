@@ -410,27 +410,37 @@ def _assigned_coldkeys(specs: Sequence[ExamSpec]) -> dict[tuple, frozenset[str]]
 
 def _cell_label(votes: list[Vote], exclude: frozenset[str],
                 assigned: frozenset[str] | None = None) -> tuple[Fraction, Fraction] | None:
-    """A cell's (label, cost): the medians of its usable non-failed votes.
-    With none: v5 (`assigned` None) makes it a wrong answer at no cost when
-    its usable votes are failures from at least FAILED_CELL_MIN_VOTERS
-    coldkeys; v5.1 (`assigned`, the cell's referees' coldkeys) only when
-    every assigned referee left after `exclude` returned a failure, at least
-    FAILED_CELL_MIN_VOTERS of them. Otherwise None (no item)."""
+    """A cell's (label, cost): the label the median of its usable non-failed
+    votes; the cost the median of the same votes under v5, of ALL its usable
+    votes under v5.1 (a failed one at what its call could have produced while
+    it ran: honest_cost). With no non-failed vote: v5 (`assigned` None) makes
+    it a wrong answer at no cost when its usable votes are failures from at
+    least FAILED_CELL_MIN_VOTERS coldkeys; v5.1 (`assigned`, the cell's
+    referees' coldkeys) only when every assigned referee left after `exclude`
+    returned a failure, at least FAILED_CELL_MIN_VOTERS of them, and at the
+    median of those failures' costs. Otherwise None (no item)."""
     usable = [v for v in votes if v.coldkey not in exclude]
     ok = [v for v in usable if not v.failed]
+    # v5.1 (`assigned`): a cell's cost is the median over all its usable votes,
+    # a failed one at what its call could have produced while it ran
+    # (honest_cost; v5_epoch.votes_from_proof): a model that runs into the
+    # deadline costs what it was billed, not 0. Its label stays the median of
+    # the answers (a failure is not a grade).
+    priced = usable if assigned is not None else ok
+    for v in priced:
+        if type(v.cost_nd) is not int or v.cost_nd < 0:
+            raise ValueError(f"a vote's cost must be a non-negative int, got {v.cost_nd!r}")
     if ok:
         for v in ok:
             if type(v.y) is not int or not 0 <= v.y <= Y_SCALE:
                 raise ValueError(f"a vote's label must be an int 0..{Y_SCALE}, got {v.y!r}")
-            if type(v.cost_nd) is not int or v.cost_nd < 0:
-                raise ValueError(f"a vote's cost must be a non-negative int, got {v.cost_nd!r}")
         return (_median([Fraction(v.y) for v in ok]),
-                _median([Fraction(v.cost_nd) for v in ok]))
+                _median([Fraction(v.cost_nd) for v in priced]))
     failed = {v.coldkey for v in usable}
     if assigned is not None:
         need = set(assigned) - set(exclude)
         if len(need) >= FAILED_CELL_MIN_VOTERS and need <= failed:
-            return Fraction(0), Fraction(0)
+            return Fraction(0), _median([Fraction(v.cost_nd) for v in usable])
         return None
     if len(failed) >= FAILED_CELL_MIN_VOTERS:
         return Fraction(0), Fraction(0)

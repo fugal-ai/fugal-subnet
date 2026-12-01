@@ -597,6 +597,7 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"),
     "fugal_subnet.benchmarks.loader": ("DEFAULT_POOL_FILE_V5",),
     "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
+    "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
     "fugal_subnet.arena_score": (
         "Y_SCALE", "UNITS_PER_POINT", "A_REF", "NANO", "ARENA_BETA", "ARENA_COST_MAX_PER_1K",
         "ARENA_COST_MIN_PER_1K", "NANO_PER_QUERY_PER_USD_PER_1K", "COST_MAX_ND", "COST_MIN_ND",
@@ -828,6 +829,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.config": ("d0cb14672549c59b", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
+    # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
+    # consensus_v5)
+    "fugal_subnet.honest_cost": ("717aad195aff7fd6", "4f53cda18c2baa0c"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),

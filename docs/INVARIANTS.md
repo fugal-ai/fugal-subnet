@@ -6897,6 +6897,50 @@ Ethics_justice, by the pool item's `ra_name`). Before the switch nothing is
 dropped, so every earlier epoch replays as published. Check:
 `tests/test_v51_votes.py`.
 
+### v5.1: a failed call is priced at the tokens it could have produced while it ran
+
+Under v5 a call that failed, and above all one cut at the call deadline, is 0
+tokens at $0, and every token mean (pooled exploration pairs), every pick cost
+(graded cells) and every vote's cost (`exam_v5._cell_label`, non-failed votes
+only) dropped it. A model that sometimes answers at great length is then priced
+as if it never did: v5's reveals show xiaomi/mimo-v2.6-flash failing on 7.7% of
+its exploration calls (45 of 588) against 0% for google/gemini-3.8-flash@low,
+and an unbounded run of it reaches its 131,072-token limit after ~39 minutes.
+The provider bills what was generated before the cut.
+
+From v5.1 (keyed on the epoch of the call) a failed call costs what it could
+have produced in the time it ran (`fugal_subnet/honest_cost.py`): completion
+tokens = min(the entry's answer limit on the epoch's menu,
+`RAN_RATE_TOKENS_PER_S` × its attested wall time `QuestionResult.latency_ms` /
+1000); prompt tokens = the entry's mean prompt tokens (`Entry.mean_in`, milli,
+rounded half up); priced as every v5.1 vote (`ran_cost_nd`). A refusal after a
+second costs about nothing, a call cut at the 600 s deadline about 24,000
+completion tokens. `RAN_RATE_TOKENS_PER_S` = 40 is a floor of the measured
+output rates of the entries that run long (37 to 54 tokens/s), so a cut call is
+never priced above what it produced. There is no answer cap: the answer limit
+is the hosts' own, the deadline the task's.
+
+Where it enters, each read only from the block (byte for byte v5 before):
+
+- **Votes** (`v5_epoch.votes_from_proof(ran=menu_ran(state))`): a failed vote
+  carries that cost; its label stays 0 and `failed` stays 1 (health and the
+  all-failed rule read it as before). The row keeps its seven fields.
+- **Cells** (`exam_v5._cell_label` with `assigned`, the v5.1 cell): the label is
+  the median of the answered votes as before; the cost the median of ALL usable
+  votes, failed ones at their run; an all-failed cell is a wrong answer at the
+  median of its failures' runs, not at 0.
+- **Token means and pick costs** (`menu_inputs.summarize_epoch(ran_cost=True)`):
+  the summary gains `ran` (failed exploration calls) and `ran_graded` (failed
+  scored calls), rows of the graded shape, each failed call once whoever made
+  it; `token_stats` counts `ran` as pairs of those tokens, `pick_stats` counts
+  `ran_graded` as cells. Accuracy, exploration counts and health never read
+  them. The keys are absent from a summary without failures and from every
+  pre-block summary.
+
+Registered: `honest_cost.RAN_RATE_TOKENS_PER_S`, `NANO`, `PICO`
+(consensus_v4 NOT_V4 v5-only, consensus_v5.REGISTERED). Check:
+`tests/test_honest_cost.py`.
+
 ### v5.1: the plausibility check has a noise floor and drops only what disagrees
 
 `v5_epoch.implausible` flags a coldkey whose exam labels stray from the

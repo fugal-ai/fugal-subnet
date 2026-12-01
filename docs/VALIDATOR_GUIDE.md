@@ -265,10 +265,11 @@ the release's entries and default endpoints follow the chain's genesis hash.
     checked by hash. It runs on CPU in float32, one thread, batch 1: about
     0.85 s per question, so a few minutes per epoch. It needs about 3.2 GB
     RAM while embedding, released afterwards.
-- **Coming in v0.11.1 (a later release, its own block):** dense coverage
-  (every menu model on the same few questions each epoch), re-hosting a
-  menu entry by proposal, and service tiers such as Gemini "flex" in the
-  signed host list. Nothing for you to set now.
+- **v0.11.1 (from block TBD-v511-block, epoch TBD-v511-epoch):** dense coverage
+  (every menu model answers the same few coverage questions each epoch; proof
+  checks expect that layout), re-hosting a menu entry by proposal, and host
+  service tiers (such as Gemini "flex") when the owner's signed list names them.
+  Upgrade to v0.11.1 before that block. Nothing else to set.
 
 ### Minimum mainnet environment (finney, netuid 70)
 

@@ -1028,11 +1028,11 @@ def shipped_list(kind: str, *, directory: Path | None = None,
     return verify_signed_list(payload, signature, kind=kind, held_serial=0, signers=signers)
 
 
-# --- v5.1: request updates (re-pinning an entry to other hosts) ------------------------------
+# --- v5.1.1 (v0.11.1): request updates (re-pinning an entry to other hosts) -----------------
 #
-# ONE gate for the feature: the integrator re-gates it to another release's
-# block by changing `repin_first_epoch` alone (every node, validator and TD,
-# builds its menu params through `repin_params`).
+# ONE gate for the feature, `repin_first_epoch`, on protocol v5.1.1's block (the
+# callers pass config.v5_1_1_block; every node, validator and TD, builds its menu
+# params through `repin_params`).
 
 
 def repin_first_epoch(v511_block: int | None) -> int | None:
@@ -1061,9 +1061,9 @@ def repin_params(params, v51_block: int | None):
     return params if first is None else menu_state.with_v51(params, request_updates_from=first)
 
 
-# --- v5.1 (gated): host service tiers in the signed list (e.g. Gemini's flex) ----------------
+# --- v5.1.1 (v0.11.1): host service tiers in the signed list (e.g. Gemini's flex) -----------
 #
-# ONE gate for the feature: re-gate it by changing `tier_first_epoch` alone.
+# ONE gate for the feature, `tier_first_epoch`, on protocol v5.1.1's block.
 
 
 def tier_first_epoch(v511_block: int | None) -> int | None:

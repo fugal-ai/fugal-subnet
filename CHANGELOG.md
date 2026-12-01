@@ -13,6 +13,26 @@ All notable changes to this project will be documented here. Releases follow [Se
   image 1's frozen compose stays. Miners only: validators need nothing, and
   mechanism 0 is unchanged.
 
+## [0.11.1] - unreleased
+
+### Upgrade before block TBD-v511-block (epoch TBD-v511-epoch): protocol v5.1.1
+- **Dense coverage.** From the block, each exam spec carries the epoch's coverage
+  layout: a few coverage questions answered by every full menu entry, spread
+  across the ring's hotkeys (the per-hotkey call budget and spend cap are
+  unchanged; new entries keep their scattered coverage for the join gates).
+  Validators check coverage as a set of (question, entry) cells; B* counts a
+  cell once, at its coldkeys' median. Every grade is published as before.
+- **Re-hosting by proposal.** A proposal may change only the hosts of an entry
+  already on the menu (or one retired for failing/gone hosts within 48
+  epochs): the entry keeps its id at the next revision, and its cost
+  measurements restart.
+- **Host service tiers.** A signed allowlist of format 3 may name a host's
+  service tier (e.g. `google-ai-studio/flex`); an entry may pin a tier only
+  when the list in force names it. The owner signs and publishes the list.
+- `scripts/set_v5_1_1_block.py` (also `scripts/release.py blocks v5_1_1=BLOCK`)
+  sets the block; it must be after the v5.1 block, and the image is built
+  after it is set.
+
 ## [0.11.0] - unreleased
 
 ### Upgrade before block TBD-v51-block (epoch TBD-v51-epoch): protocol v5.1, and the subnet resumes

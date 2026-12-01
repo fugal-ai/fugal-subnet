@@ -6947,7 +6947,7 @@ Registered: `honest_cost.RAN_RATE_TOKENS_PER_S`, `NANO`, `PICO`
 (consensus_v4 NOT_V4 v5-only, consensus_v5.REGISTERED). Check:
 `tests/test_honest_cost.py`.
 
-### v5.1: an entry is re-pinned to other hosts by a request update
+### v5.1.1 (v0.11.1): an entry is re-pinned to other hosts by a request update (from `FINNEY_V5_1_1_BLOCK`)
 
 Under v5 an entry's hosts and quantization were part of its identity
 (`menu_state._IDENTITY`) and a proposal for an id on the menu was refused
@@ -6955,8 +6955,9 @@ Under v5 an entry's hosts and quantization were part of its identity
 only be retired ("failing", "gone") and filed again after
 `PROPOSAL_COOLDOWN_EPOCHS`.
 
-From the gate (ONE helper, `menu_rules.repin_first_epoch`, today protocol
-v5.1's first epoch; `repin_params` builds every node's `menu_state.MenuParamsV51`
+From the gate (ONE helper, `menu_rules.repin_first_epoch`: protocol v5.1.1's
+first epoch, config.v5_1_1_block, off while unset; before it a v5.1 epoch is
+v0.11.0's byte for byte; `repin_params` builds every node's `menu_state.MenuParamsV51`
 from it, so the compiled `READER_PARAMS` and the v4 section are unchanged):
 
 - **Request update** (LIVE_MENU_V4.md 4.4): a proposal for an id on the menu
@@ -6979,21 +6980,23 @@ from it, so the compiled `READER_PARAMS` and the v4 section are unchanged):
 
 Check: `tests/test_repin.py`.
 
-### v5.1 (gated): a signed list may name host service tiers (format 3)
+### v5.1.1 (v0.11.1): a signed list may name host service tiers (format 3; from `FINNEY_V5_1_1_BLOCK`)
 
 A host's service tier is a different product at a different price
 (`menu_rules.HOST_TIER_SUFFIXES`), so v4 refused any tier in an entry and in a
 list. Gemini 3.8 Flash's `google-ai-studio/flex` is the same model at about
 half the price (measured 2026-12-01: 15/15 calls answered, median 2.8 s against
-2.7 s standard, 54% of the standard cost per call).
+2.7 s standard, 54% of the standard cost per call). The gate is ONE helper,
+`menu_rules.tier_first_epoch`: protocol v5.1.1's first epoch
+(config.v5_1_1_block), off while unset.
 
 - **The list names each tier** (format 3: `tiers`, a non-empty sorted array of
   `<listed host>/<tier>`; a list without tiers is format 2, byte for byte).
   `_check_host` admits a tier tag only when the list in force names exactly
   that host and tier; the host (and the first-party rule) is the tag without
   its tier. `held_list` hashes the tiers with the rest.
-- **The gate** (ONE helper, `menu_rules.tier_first_epoch`, today protocol
-  v5.1's first epoch; `tier_params` / `menu_params_v51` build every node's
+- **The gate** (ONE helper, `menu_rules.tier_first_epoch`: protocol v5.1.1's
+  first epoch; `tier_params` / `menu_params_v51` build every node's
   `MenuParamsV51.tiers_from`): before it the step holds a newer list that names
   tiers (event `lab_list_held`; the list in force stays) and the reader refuses
   a committed menu that adopts one. Closed, no list with tiers is ever in
@@ -7018,9 +7021,12 @@ coverage votes (a coverage cell has nothing to check it against); its other
 exam votes still count. A v5 record keeps v5's reading (a flag drops the
 coldkey's every vote that epoch). Check: `tests/test_v51_votes.py`.
 
-### v5.1: dense coverage (gated by `dense_coverage.active`; today `FINNEY_V5_1_BLOCK`)
+### v5.1.1 (v0.11.1): dense coverage (gated by `dense_coverage.active`, from `FINNEY_V5_1_1_BLOCK`)
 
-Before the gate each hotkey labels COVERAGE_CALLS_V5 = 48 cells of its own
+The gate is protocol v5.1.1's block (config.v5_1_1_block; the spec via
+`next_spec(v511_block=)`, B* via `WindowRules.v511_block`); off while unset, and
+before it a v5.1 epoch is v0.11.0's byte for byte. Before the gate each hotkey
+labels COVERAGE_CALLS_V5 = 48 cells of its own
 (`td_v5.coverage_v5`: coverage-part questions drawn under its private nonce,
 each sent to one entry by the menu's coverage shares). From the gate (keyed on
 the SPEC's epoch for the spec, on the vote's epoch for B*) the root's exam spec

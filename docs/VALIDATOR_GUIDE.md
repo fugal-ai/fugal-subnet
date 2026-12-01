@@ -51,7 +51,7 @@ validator:
 - CPU sufficient (no model inference required). **From v0.11.0 (protocol
   v5.1, block N)** a validator also runs the pinned 0.6B embedding model on
   CPU, for a few minutes per epoch, to embed that epoch's exam questions.
-  Plan for about 3.2 GB of extra RAM while it embeds (see "v0.11.0: live
+  Plan for about 4 GB of extra RAM while it embeds, so **8 GB on the host** (see "v0.11.0: live
   exam embeddings" below)
 <!-- lane: exam (epoch embeddings): confirm RAM/time on the validator host -->
 
@@ -262,9 +262,10 @@ the release's entries and default endpoints follow the chain's genesis hash.
     tolerance, **does not score that epoch**. It logs why, and does not
     drift onto a different result.
   - The model is the same pinned Qwen3-0.6B used everywhere else, with files
-    checked by hash. It runs on CPU in float32, one thread, batch 1: about
-    0.85 s per question, so a few minutes per epoch. It needs about 3.2 GB
-    RAM while embedding, released afterwards.
+    checked by hash. It runs on CPU in float32, batch 1, on up to 4 threads:
+    measured 6.4 minutes for a 212-question exam on 2 CPUs. Peak RAM while
+    embedding is about 4.1 GB, released afterwards; **an 8 GB host is
+    recommended** (the pool load also peaks at ~2 GB for ~15 s at startup).
 - **Coming in v0.11.1 (a later release, its own block):** dense coverage
   (every menu model on the same few questions each epoch), re-hosting a
   menu entry by proposal, and service tiers such as Gemini "flex" in the
@@ -1056,8 +1057,8 @@ embeddings"). What changes for a validator:
 - **It runs the embedding model.** Each exam's candidate questions (about 200)
   are embedded when the spec is built, on CPU with the pinned Qwen3-0.6B
   (downloaded once from Hugging Face at its pinned revision and checked by
-  hash). Plan for **~3.5 GB more RAM** while it runs and a few minutes of one
-  CPU core per epoch.
+  hash). Plan for **~4 GB more RAM** while it runs (an 8 GB host) and about
+  6 minutes of 2 CPUs per epoch.
 - **The root publishes the exam's embeddings** to its reveal bucket
   (`<netuid>/emb/<epoch>.bin`) before its reveal. A follower computes its own,
   fetches the root's from the reference bucket, checks they agree within a

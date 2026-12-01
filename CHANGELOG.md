@@ -35,8 +35,9 @@ All notable changes to this project will be documented here. Releases follow [Se
 - **Live exam embeddings.** From the block, the root validator computes the
   epoch's exam embeddings and publishes them; every other validator
   recomputes them, verifies them within a tolerance and uses the root's bytes.
-  **Validators now load the pinned Qwen3-0.6B backbone** (about 3.2 GB of RAM
-  while embedding, a few minutes per epoch on one thread).
+  **Validators now load the pinned Qwen3-0.6B backbone** (peak ~4.1 GB of RAM
+  while embedding, about 6 minutes per epoch on 2 CPUs; an 8 GB host is
+  recommended).
 - **Task profiles and honest cost:** see `docs/HOW_IT_WORKS.md`. Dense
   coverage, re-hosting and service tiers follow in v0.11.1 at their own block.
 - `scripts/set_v5_1_block.py` sets the block (also through `scripts/release.py

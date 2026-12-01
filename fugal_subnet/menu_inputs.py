@@ -254,6 +254,13 @@ class EpochSummary:
     # calls are kept for their gates and left out of the outage rule and the
     # health counts.
     provisional: tuple[str, ...] = ()
+    # v5.1 (honest_cost): the epoch's FAILED calls, at the tokens each could
+    # have produced while it ran, as cells of GradedCell's shape: `ran` its
+    # exploration (coverage) calls, read by the token means; `ran_graded` its
+    # scored calls, read by the pick-cost table. Never read by accuracy, counts
+    # or health. Empty before the v5.1 block, and absent from the JSON then.
+    ran: tuple[GradedCell, ...] = ()
+    ran_graded: tuple[GradedCell, ...] = ()
 
 
 def exploration_calls(proofs: Iterable[VerifiedProof], state: ms.MenuState
@@ -373,12 +380,46 @@ def graded_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
     return tuple(GradedCell(eid, rev, cat, *v) for (eid, rev, cat), v in sorted(acc.items()))
 
 
+def ran_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
+              category_of: Mapping[str, str], *, scored: bool) -> tuple[GradedCell, ...]:
+    """v5.1: the epoch's failed calls (`scored` its scored calls, else its
+    exploration calls), by entry revision of the epoch's menu `state` and
+    category, sorted, each at the tokens it could have produced while it ran
+    (honest_cost.ran_tokens: its attested wall time at the floor rate, no more
+    than the entry's answer limit; its prompt at the entry's mean). Every
+    failed call counts once, whoever made it: it was billed once."""
+    from fugal_subnet import honest_cost
+
+    entries = {e.id: e for e in state.entries}
+    acc: dict[tuple[str, int, str], list[int]] = {}
+    for vp in _sorted_proofs(proofs):
+        results = vp.proof.scored_results if scored else vp.proof.exploration_results
+        for r in results:
+            if not r.failed:
+                continue
+            e = entries.get(r.routed_model)
+            if e is None:
+                raise ValueError(f"a call routed to {r.routed_model!r}, which is not on the "
+                                 f"menu of epoch {state.epoch}: the proof was not verified on it")
+            if r.question_id not in category_of:
+                raise ValueError(f"question {r.question_id!r} has no category")
+            t_in, t_out = honest_cost.ran_tokens(int(e.max_tokens), int(e.mean_in),
+                                                 int(getattr(r, "latency_ms", 0) or 0))
+            a = acc.setdefault((e.id, e.rev, str(category_of[r.question_id])), [0, 0, 0])
+            a[0] += 1
+            a[1] += t_in
+            a[2] += t_out
+    return tuple(GradedCell(eid, rev, cat, *v) for (eid, rev, cat), v in sorted(acc.items()))
+
+
 def summarize_epoch(epoch: int, state: ms.MenuState, proofs: Iterable[VerifiedProof], *,
                     pooled: Iterable, category_of: Mapping[str, str],
-                    counted_heads: Iterable[str]) -> EpochSummary:
+                    counted_heads: Iterable[str], ran_cost: bool = False) -> EpochSummary:
     """The window record of v4 epoch `epoch`, from its menu `state`, its
     verified proofs, its pooled exploration pairs and the heads that count
-    for use."""
+    for use. `ran_cost` (v5.1, keyed on `epoch`) adds the epoch's failed
+    calls at what they could have produced (`ran_cells`); False is the
+    record as before, byte for byte."""
     ms.validate(state)
     if state.epoch != int(epoch):
         raise ValueError(f"the menu given is the menu of epoch {state.epoch}, not of {epoch}")
@@ -388,7 +429,11 @@ def summarize_epoch(epoch: int, state: ms.MenuState, proofs: Iterable[VerifiedPr
                         pairs=pair_cells(pooled, proofs, state, category_of),
                         use=epoch_use(proofs, counted_heads),
                         graded=graded_cells(proofs, state, category_of),
-                        provisional=provisional_ids(state))
+                        provisional=provisional_ids(state),
+                        ran=ran_cells(proofs, state, category_of, scored=False)
+                        if ran_cost else (),
+                        ran_graded=ran_cells(proofs, state, category_of, scored=True)
+                        if ran_cost else ())
 
 
 def provisional_ids(state: ms.MenuState) -> tuple[str, ...]:
@@ -454,6 +499,17 @@ def token_stats(state: ms.MenuState, window: Iterable[EpochSummary], *, through:
     out = []
     for e in state.entries:
         cells = _cells_of(e, w, measured=None)
+        # v5.1: the entry's failed exploration calls, at what each could have
+        # produced while it ran (honest_cost), count as pairs of their tokens.
+        for s in w:
+            if s.epoch < e.joined_epoch:
+                continue
+            for c in s.ran:
+                if (c.entry_id, c.rev) == (e.id, e.rev):
+                    a = cells.setdefault(c.category, [0, 0, 0, 0])
+                    a[0] += c.cells
+                    a[2] += c.tokens_in
+                    a[3] += c.tokens_out
         if cells:
             out.append(ms.TokenStat(e.id, e.rev, tuple(
                 ms.TokenCell(cat, a[0], a[2], a[3]) for cat, a in sorted(cells.items()))))
@@ -486,7 +542,9 @@ def pick_stats(state: ms.MenuState, window: Iterable[EpochSummary], *, through: 
         for s in w:
             if s.epoch < e.joined_epoch:
                 continue
-            for c in s.graded:
+            # v5.1: failed scored calls count as cells at what each could have
+            # produced while it ran (honest_cost); empty before the block.
+            for c in (*s.graded, *s.ran_graded):
                 if (c.entry_id, c.rev) != (e.id, e.rev):
                     continue
                 a = acc.setdefault(c.category, [0, 0, 0])
@@ -809,7 +867,11 @@ def summary_to_dict(s: EpochSummary) -> dict:
             "pairs": [{k: getattr(c, k) for k in _PAIR_KEYS} for c in s.pairs],
             "use": [{k: getattr(u, k) for k in _USE_KEYS} for u in s.use],
             "graded": [{k: getattr(c, k) for k in _GRADED_KEYS} for c in s.graded],
-            **({"provisional": list(s.provisional)} if s.provisional else {})}
+            **({"provisional": list(s.provisional)} if s.provisional else {}),
+            **({"ran": [{k: getattr(c, k) for k in _GRADED_KEYS} for c in s.ran]}
+               if s.ran else {}),
+            **({"ran_graded": [{k: getattr(c, k) for k in _GRADED_KEYS} for c in s.ran_graded]}
+               if s.ran_graded else {})}
 
 
 def summary_from_dict(d) -> EpochSummary:
@@ -842,10 +904,15 @@ def summary_from_dict(d) -> EpochSummary:
             out.append(tuple(x[k] for k in keys))
         return out
 
-    if not isinstance(d, Mapping) or set(d) - {"provisional"} != {"epoch", "votes", "calls",
-                                                                  "pairs", "use", "graded"}:
+    optional = {"provisional", "ran", "ran_graded"}
+    if not isinstance(d, Mapping) or set(d) - optional != {"epoch", "votes", "calls",
+                                                           "pairs", "use", "graded"}:
         raise ValueError("summary: exactly epoch, votes, calls, pairs, use, graded (and "
-                         "provisional when any entry was)")
+                         "provisional when any entry was, ran / ran_graded when any v5.1 "
+                         "call failed)")
+    for name in ("ran", "ran_graded"):
+        if name in d and not d[name]:
+            raise ValueError(f"summary: {name} is a non-empty list when present")
     provisional = d.get("provisional", [])
     if (not isinstance(provisional, list) or "provisional" in d and not provisional
             or provisional != sorted(set(provisional))):
@@ -861,12 +928,20 @@ def summary_from_dict(d) -> EpochSummary:
     graded = [GradedCell(*v) for v in rows("graded", _GRADED_KEYS)]
     for c in graded:
         ms._pick_category(c.category, "summary: graded.category")
+    ran = [GradedCell(*v) for v in rows("ran", _GRADED_KEYS)] if "ran" in d else []
+    ran_graded = ([GradedCell(*v) for v in rows("ran_graded", _GRADED_KEYS)]
+                  if "ran_graded" in d else [])
+    for c in (*ran, *ran_graded):
+        ms._pick_category(c.category, "summary: ran.category")
     for name, items, key in (("votes", votes, lambda r: (r.model, r.host)),
                              ("calls", calls, lambda c: (c.entry_id, c.rev, c.coldkey)),
                              ("pairs", pairs, lambda c: (c.entry_id, c.rev, c.category,
                                                          c.measured)),
                              ("use", use, lambda u: u.entry_id),
-                             ("graded", graded, lambda c: (c.entry_id, c.rev, c.category))):
+                             ("graded", graded, lambda c: (c.entry_id, c.rev, c.category)),
+                             ("ran", ran, lambda c: (c.entry_id, c.rev, c.category)),
+                             ("ran_graded", ran_graded, lambda c: (c.entry_id, c.rev,
+                                                                   c.category))):
         keys = [key(x) for x in items]
         if keys != sorted(set(keys)):
             raise ValueError(f"summary: {name} must be sorted with no key twice")
@@ -876,12 +951,12 @@ def summary_from_dict(d) -> EpochSummary:
     for c in pairs:
         if c.y > ODDS_SCALE * c.pairs:
             raise ValueError("summary: an outcome sum above its pairs")
-    for c in graded:
+    for c in (*graded, *ran, *ran_graded):
         if c.cells < 1 or max(c.tokens_in, c.tokens_out) > c.cells * menu_rules.MAX_ANSWER_TOKENS:
-            raise ValueError("summary: a graded row needs a cell and no more tokens than its "
-                             "cells hold at the answer cap")
+            raise ValueError("summary: a graded or ran row needs a cell and no more tokens than "
+                             "its cells hold at the answer cap")
     return EpochSummary(d["epoch"], tuple(votes), tuple(calls), tuple(pairs), tuple(use),
-                        tuple(graded), tuple(provisional))
+                        tuple(graded), tuple(provisional), tuple(ran), tuple(ran_graded))
 
 
 def _check_compiled_window() -> None:

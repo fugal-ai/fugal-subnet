@@ -82,6 +82,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     "fugal_subnet.exam_v5": ("FAILED_CELL_MIN_VOTERS",),
     # v0.11.0: the v5.1 switch (its block is FINNEY_V5_1_BLOCK, above).
     "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
+    # v0.11.0 (v5.1): a failed call is priced at what it could have produced
+    # while it ran (honest_cost.ran_tokens).
+    "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
     "fugal_subnet.v5_epoch": (
         "WINDOW_EPOCHS", "SPEC_LAG", "STANDING_EPOCHS", "Y_SCALE", "BASELINE_MIN_PAIRS",
         "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "IMPLAUSIBLE_VAR_FACTOR_V5_1", "NANO",

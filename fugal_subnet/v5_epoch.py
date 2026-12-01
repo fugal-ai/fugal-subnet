@@ -118,12 +118,36 @@ def menu_prices(state) -> dict[str, tuple[int, int]]:
     return {str(e.id): (int(e.price_in), int(e.price_out)) for e in state.entries}
 
 
+def menu_ran(state) -> dict[str, tuple[int, int]]:
+    """{entry id: (max_tokens, mean_in milli-tokens)} of a menu state: what
+    v5.1 prices a failed call's run at (honest_cost.ran_tokens)."""
+    return {str(e.id): (int(e.max_tokens), int(e.mean_in)) for e in state.entries}
+
+
+def _failed_cost_nd(result, prices, ran) -> int | None:
+    """v5.1: a failed call's cost, the menu price of the tokens it could have
+    produced while it ran (honest_cost), or None when the entry is unpriced."""
+    from fugal_subnet import honest_cost
+
+    entry = str(getattr(result, "routed_model", ""))
+    if entry not in prices or entry not in ran:
+        return None
+    max_tokens, mean_in = ran[entry]
+    t_in, t_out = honest_cost.ran_tokens(max_tokens, mean_in,
+                                         int(getattr(result, "latency_ms", 0) or 0))
+    p_in, p_out = prices[entry]
+    return honest_cost.ran_cost_nd(p_in, p_out, t_in, t_out)
+
+
 def votes_from_proof(epoch: int, proof, coldkey: str, *,
-                     prices: Mapping[str, tuple[int, int]] | None = None
+                     prices: Mapping[str, tuple[int, int]] | None = None,
+                     ran: Mapping[str, tuple[int, int]] | None = None
                      ) -> tuple[list[Vote], list[Vote]]:
     """(exam votes, coverage votes) of one verified v5 proof. `prices`
     (v5.1: the epoch's menu prices, `menu_prices`) prices each call from its
-    attested tokens; None is v5 (`_cost_nd`)."""
+    attested tokens; None is v5 (`_cost_nd`). `ran` (v5.1, `menu_ran`) prices
+    a FAILED call at the tokens it could have produced while it ran
+    (honest_cost) instead of its unmetered 0; None keeps v5.1's reading."""
     exam: list[Vote] = []
     cover: list[Vote] = []
     hk = str(getattr(proof, "hotkey", ""))
@@ -131,9 +155,12 @@ def votes_from_proof(epoch: int, proof, coldkey: str, *,
         if r.exam is None:
             continue
         y = int(r.y) if r.y is not None else 0
+        cost = None
+        if r.failed and prices is not None and ran is not None:
+            cost = _failed_cost_nd(r, prices, ran)
         v = Vote(epoch=int(epoch), qid=str(r.question_id), entry=str(r.routed_model),
                  hotkey=hk, coldkey=str(coldkey), y=0 if r.failed else y,
-                 cost_nd=_cost_nd(r, prices), failed=bool(r.failed))
+                 cost_nd=_cost_nd(r, prices) if cost is None else cost, failed=bool(r.failed))
         (exam if r.exam else cover).append(v)
     return exam, cover
 

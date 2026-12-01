@@ -613,6 +613,11 @@ def _run_benchmark_v5(*, nonce, head_bytes, benchmark_pool, proxy, epoch_id, sou
     state = v5.menu()
     menu_hash = ms.menu_hash(state)
     requests = {e.id: td_v4.entry_request(state, e.id) for e in state.entries}
+    # The epoch's task profile may bound a call's completion tokens (None: the entry's own).
+    budget = getattr(v5, "answer_budget", None)
+    if budget is not None:
+        requests = {k: {**r, "max_tokens": min(int(r["max_tokens"]), int(budget))}
+                    if "max_tokens" in r else r for k, r in requests.items()}
     why = v4_head_verdict(head_bytes, state)
     if why:
         raise ValueError(why)
@@ -635,12 +640,21 @@ def _run_benchmark_v5(*, nonce, head_bytes, benchmark_pool, proxy, epoch_id, sou
     spec_questions: set[str] = set()
     if exam is not None:
         spec_questions = {str(q) for q in getattr(exam.spec, "questions", ())}
+        # v5.1: an exam question the spec remixes is asked (and graded) as that variant.
+        remix = getattr(exam.spec, "remix", None) or {}
         missing = 0
         for qid, eid in exam.cells:
             q = pool_by_id.get(qid)
             if q is None or eid not in requests:
                 missing += 1
                 continue
+            if qid in remix:
+                from fugal_subnet.benchmarks import arena_sets
+                try:
+                    q = arena_sets.remix_item(q, remix[qid])
+                except ValueError:
+                    missing += 1
+                    continue
             scheduled.append((q, eid, "exam", requests[eid], eid))
             exam_qids.append(qid)
         if missing:

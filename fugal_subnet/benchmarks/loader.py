@@ -805,7 +805,18 @@ def load_all_v5(strict: bool = True) -> list[dict]:
         from fugal_subnet.benchmarks import arena_sets
         pool, _excluded, _weights = arena_sets.build_pool(
             arena_sets.Fetcher(os.getenv("FUGAL_ARENA_CACHE_DIR") or None), load_all_v3(strict))
-    _verify_against_manifest_v5(pool)
+    try:
+        _verify_against_manifest_v5(pool)
+    except ValueError as e:
+        from fugal_subnet.benchmarks import arena_sets
+        if path and len(pool) == int(arena_sets.manifest()["n_questions"]):
+            # An operator who placed the v5 pool file before v0.11.0: say what to do.
+            raise ValueError(
+                f"{path} holds the v5 pool from before v0.11.0 ({len(pool)} questions); "
+                "v0.11.0 reads the v5.1 pool: remove the file (and unset "
+                "FUGAL_BENCHMARK_POOL_V5 / FUGAL_POOL_FILE_V5) to build it from the pinned "
+                "sources, or put the v5.1 pool file there") from e
+        raise
     if cache:
         _write_pool_cache_v2(pool, cache, protocol=5)
     return pool

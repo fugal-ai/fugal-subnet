@@ -1241,6 +1241,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     # v0.11.0: with a v5.1 block set, the pinned backbone must be at hand (exam embeddings).
     backbone_ok = (validator_setup.backbone_status()
                    if v5_block is not None and v51_block is not None else None)
+    if backbone_ok is not None:
+        # Stated whether or not the line below is READY, so an operator (and the dress
+        # rehearsal) sees the backbone's own result even when something else is missing.
+        (logger.info if backbone_ok == "ok" else logger.warning)("v5.1 backbone: %s", backbone_ok)
     ready, ready_text = validator_setup.ready_line(
         entries=len(TEE_APPROVED_MEASUREMENTS), newest=setup_summary["newest"], v3=v3_status,
         archive=bool(ARCHIVE_ENDPOINTS), collateral=collateral_ok, role=role_name,

@@ -148,14 +148,23 @@ def scenario_v011_resume(dr, report, subtensor, netuid, wallets, procs_out, args
     t0 = time.time()
     try:
         chk = procs.validator("v011_check", "dr_val1", root_env, check=True)
-        ready = [ln for ln in chk.stdout.splitlines() if "READY" in ln]
-        report.check(S, "--check with the v5.1 block set: READY, v5.1 backbone ok",
-                     chk.returncode == 0 and any("v5.1 backbone ok" in ln for ln in ready),
+        ready = [ln for ln in chk.stdout.splitlines()
+                 if "READY" in ln or "v5.1 backbone:" in ln]
+        # A mock local chain has no signed image entries, so --check says "no approved
+        # entries" there whatever the release; what this scenario checks is the backbone.
+        report.check(S, "--check with the v5.1 block set: v5.1 backbone ok",
+                     any("v5.1 backbone: ok" in ln for ln in ready),
                      (ready[-1][:240] if ready else f"rc {chk.returncode}, no READY line")
                      + f" ({chk.seconds} s)")
+        # Staggered starts: loading the v5.1 pool peaks at ~2 GB for ~15 s (0.46 GB after),
+        # and six processes loading it at once overran an 11 GB host (the follower was
+        # OOM-killed on 2026-12-01). A real host never starts six neurons at once.
+        stagger = int(os.getenv("FUGAL_REHEARSAL_STAGGER_S", "45"))
         procs.validator(NAMES[0], "dr_val1", root_env)
+        time.sleep(stagger)
         procs.validator(NAMES[1], "dr_val2", {})
         for ck in MINERS:
+            time.sleep(stagger)
             procs.miner(f"v011_{ck}", ck, heads[ck], ports[ck],
                         {"FUGAL_V4_CHALLENGE": "0",
                          "FUGAL_V4_STATE_DIR": os.path.join(results, f"td011_{ck}")})

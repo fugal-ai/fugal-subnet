@@ -1,0 +1,74 @@
+name: Dress rehearsal v0.11.0 (v011_resume)
+
+# The v0.11.0 local-chain scenario (the pause, the warm-up and the v5.1 block: remixed
+# exams, the root's published epoch embeddings verified by a follower, honest cost, the
+# follower re-anchor). It runs two validators and four miners on the full ~95k-question
+# v5.1 pool and the real Qwen3-0.6B backbone, which does not fit an 11 GB development
+# VM (2026-12-01: OOM at the first v5.1 exam), so it runs here. Pushing a branch named
+# rehearsal/** runs it on that commit; it is not part of CI.
+on:
+  push:
+    branches: ["rehearsal/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-v011-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  v011-resume:
+    name: v011_resume against a real subtensor node
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --locked --extra dev
+
+      - name: Build the pinned v5.1 pool (verified against its manifest)
+        env:
+          FUGAL_POOL_CACHE_V5: ${{ runner.temp }}/pool_v5_1.json.gz
+        run: |
+          uv run python -c "from fugal_subnet.benchmarks import loader; print(len(loader.load_all_v5()), 'questions')"
+          ls -la "$FUGAL_POOL_CACHE_V5"
+
+      - name: Fetch the pinned v5 embeddings
+        run: |
+          url=$(uv run python -c "from fugal_subnet import config; print(config.EMBEDDINGS_V5_URL)")
+          sha=$(uv run python -c "from fugal_subnet import config; print(config.EMBEDDINGS_V5_SHA256)")
+          curl -sSfL -o "$RUNNER_TEMP/embeddings_v5.npz" "$url"
+          echo "$sha  $RUNNER_TEMP/embeddings_v5.npz" | sha256sum -c -
+
+      - name: The v011_resume scenario
+        env:
+          FUGAL_REHEARSAL_V5_POOL: ${{ runner.temp }}/pool_v5_1.json.gz
+          FUGAL_REHEARSAL_V5_EMBEDDINGS: ${{ runner.temp }}/embeddings_v5.npz
+          FUGAL_SKIP_BENCHMARKS: mmlu,math,gsm8k,humaneval,livecode,gpqa,ifeval,aime
+        run: |
+          free -g
+          uv run python scripts/dress_rehearsal.py --scenario v011_resume
+
+      - name: Publish the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dress-rehearsal-v011-resume
+          path: results/
+          if-no-files-found: ignore

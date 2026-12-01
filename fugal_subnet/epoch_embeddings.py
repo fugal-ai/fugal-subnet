@@ -123,6 +123,22 @@ def close(local, published) -> str | None:
 COMPUTE_THREADS_MAX = 4
 
 
+def resolve_model_dir() -> str:
+    """The pinned backbone's local directory, resolved ONCE per exam (snapshot_download at
+    the pinned revision; served from the local cache when it is complete). Passing the
+    directory to backbone.compute_hidden_states keeps it from resolving the hub repository
+    again for every text, which made one network round trip per exam text and failed the
+    exam on a network blip. backbone.get_backbone checks the files' hashes either way."""
+    from huggingface_hub import snapshot_download
+
+    from fugal_subnet import backbone
+    from fugal_subnet.vendor import success_contract as contract
+
+    if backbone.BACKBONE_MODEL != contract.MODEL_ID:
+        return backbone.BACKBONE_MODEL
+    return snapshot_download(contract.MODEL_ID, revision=contract.REVISION)
+
+
 def compute(texts: Sequence[str], model_name: str | None = None) -> np.ndarray:
     """The pinned success-profile embeddings of `texts` (backbone.compute_hidden_states, batch
     1, float32 (n, DIM)), on up to COMPUTE_THREADS_MAX intra-op threads (never more than the
@@ -140,10 +156,12 @@ def compute(texts: Sequence[str], model_name: str | None = None) -> np.ndarray:
     from fugal_subnet import backbone
 
     backbone.configure_determinism()
+    if model_name is None:
+        model_name = resolve_model_dir()
     before = torch.get_num_threads()
     torch.set_num_threads(max(1, min(COMPUTE_THREADS_MAX, os.cpu_count() or 1)))
     try:
-        kw = {} if model_name is None else {"model_name": model_name}
+        kw = {"model_name": model_name}
         out = np.zeros((len(texts), DIM), dtype=np.float32)
         for i, t in enumerate(texts):
             out[i] = backbone.compute_hidden_states([str(t)], batch_size=1, **kw)[0]

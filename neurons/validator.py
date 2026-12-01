@@ -1238,10 +1238,14 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         blocks_per_epoch=blocks_per_epoch_fn(EPOCH_INTERVAL), reveal_bucket=REVEAL_BUCKET,
         inputs_loaded=4 in epoch_inputs, inputs_error=v4_inputs_error,
         root_hotkeys=_cfg.root_hotkeys_v4(on_finney) if v4_block is not None else ())
+    # v0.11.0: with a v5.1 block set, the pinned backbone must be at hand (exam embeddings).
+    backbone_ok = (validator_setup.backbone_status()
+                   if v5_block is not None and v51_block is not None else None)
     ready, ready_text = validator_setup.ready_line(
         entries=len(TEE_APPROVED_MEASUREMENTS), newest=setup_summary["newest"], v3=v3_status,
         archive=bool(ARCHIVE_ENDPOINTS), collateral=collateral_ok, role=role_name,
-        v4=v4_status.found, v4_missing=v4_status.missing, v4_due=v4_status.due)
+        v4=v4_status.found, v4_missing=v4_status.missing, v4_due=v4_status.due,
+        backbone=backbone_ok)
     (logger.info if ready and not v4_status.missing else logger.warning)(ready_text)
 
 

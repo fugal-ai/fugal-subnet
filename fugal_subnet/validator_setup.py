@@ -238,10 +238,35 @@ def ensure_embeddings(path: str, pin: str | None, url: str | None, *, fetch=None
     return f"embeddings: fetched {path} from {url} (sha256 matches the pin)"
 
 
+def backbone_status(model_name: str | None = None) -> str:
+    """'ok' when the pinned routing backbone (Qwen3-0.6B at success_contract.REVISION) can be
+    had here and its files are the pinned ones (success_contract.check_backbone), else
+    'failed:<why>'. From the v5.1 block a validator embeds each exam with it
+    (fugal_subnet.epoch_embeddings), and the warm-up builds the first v5.1 exams two epochs
+    before the block, so a validator with a v5.1 block set needs it at startup. Resolving
+    the default model id downloads it at the pinned revision (Hugging Face); FUGAL_BACKBONE
+    may name a local copy, which must hold the pinned files."""
+    try:
+        from fugal_subnet import config
+        from fugal_subnet.vendor import success_contract as contract
+        name = model_name or config.BACKBONE_MODEL
+        if name == contract.MODEL_ID:
+            from huggingface_hub import snapshot_download
+            name = snapshot_download(contract.MODEL_ID, revision=contract.REVISION)
+        contract.check_backbone(name)
+        return "ok"
+    except Exception as e:  # noqa: BLE001 - every failure is a startup finding, reported
+        return f"failed:{type(e).__name__}: {str(e)[:200]}"
+
+
 def ready_line(*, entries: int, newest: str, v3: str, archive: bool, collateral: bool | None,
-               role: str, v4: str | None = None, v4_missing=(), v4_due: bool = False
-               ) -> tuple[bool, str]:
+               role: str, v4: str | None = None, v4_missing=(), v4_due: bool = False,
+               backbone: str | None = None) -> tuple[bool, str]:
     """(ready, line). `v3` is 'ok:<pool size>', 'not scheduled', or 'failed:<why>'.
+
+    `backbone` (v0.11.0, a v5.1 block set): `backbone_status()`'s 'ok' or 'failed:<why>';
+    None when no v5.1 block is set (not checked). A failure is NOT READY: the warm-up's
+    first v5.1 exams need the backbone two epochs before the block.
 
     `v4` describes protocol v4's inputs when a v4 block applies (None: not
     scheduled), `v4_missing` what it lacks. Missing v4 inputs make the line
@@ -259,6 +284,11 @@ def ready_line(*, entries: int, newest: str, v3: str, archive: bool, collateral:
     if collateral is False:
         missing.append("DCAP collateral endpoint did not answer: check FUGAL_PCCS_URL "
                        "(default https://pccs.phala.network)")
+    if backbone is not None and backbone != "ok":
+        missing.append(f"v5.1 backbone {backbone[7:] or 'failed'}: from the v5.1 block this "
+                       "validator embeds each exam with the pinned Qwen3-0.6B on CPU; let it "
+                       "download (Hugging Face, ~1.5 GB) or set FUGAL_BACKBONE to a local copy "
+                       "of the pinned files")
     v4_missing = list(v4_missing or ())
     if v4 is not None and v4_missing and v4_due:
         missing.append("v4 MISSING: " + "; ".join(v4_missing))
@@ -275,5 +305,6 @@ def ready_line(*, entries: int, newest: str, v3: str, archive: bool, collateral:
                    + "; ".join(v4_missing))
     else:
         v4_part = f", v4 ok ({v4})"
+    v51_part = ", v5.1 backbone ok" if backbone == "ok" else ""
     return True, (f"READY: approved entries {entries}{newest_part}, {v3_part}, archive ok, "
-                  f"{coll}, role {role}{v4_part}")
+                  f"{coll}, role {role}{v4_part}{v51_part}")

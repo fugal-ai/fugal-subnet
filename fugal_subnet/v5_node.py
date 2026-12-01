@@ -212,6 +212,29 @@ class V5Node:
             return False
         return self.through is None or self.through < prev
 
+    def diverged(self, epoch: int, root_reveal: Mapping | None) -> bool:
+        """v0.11.0: whether this follower's state after epoch - 1 differs from
+        the state the root published in its reveal of epoch - 1 (the seat
+        state or the head book). A follower whose own exam is void (its spec
+        does not match the root's, e.g. it cannot hold a head's bytes) gathers
+        no evidence and would otherwise keep a different seat for good: the
+        2026-11-30 split, when the followers never saw the holder's upgrade.
+        False for the root, for a state not at epoch - 1 (`stale` handles
+        that), and when the root's reveal of epoch - 1 is not held or carries
+        no seat."""
+        if self.root or not root_reveal or self.through != int(epoch) - 1:
+            return False
+        seat = root_reveal.get(v5_epoch.SEAT_KEY)
+        if not isinstance(seat, Mapping) or "state" not in seat:
+            return False
+        mine_seat = self.seat.to_reveal()
+        mine_book = {h: f.to_reveal() for h, f in sorted(self.heads.items())}
+
+        def canon(x):
+            return json.dumps(x, sort_keys=True, separators=(",", ":"))
+        return (canon(mine_seat) != canon(seat["state"])
+                or canon(mine_book) != canon(root_reveal.get(v5_epoch.HEADS_KEY) or {}))
+
     def resync(self, reveals: Mapping[int, Mapping], epoch: int) -> bool:
         """Rebuild the state after epoch - 1 from the root's reveals
         ({epoch index: reveal}, covering the window, the SPEC_LAG epochs

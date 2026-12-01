@@ -84,6 +84,7 @@ STAGES = (
     "v5_epoch",
     "seat_v51",
     "v51_epoch",
+    "exam_remix_v51",
     "protocol_schedule",
 )
 
@@ -438,8 +439,61 @@ def run_pipeline(seed: int) -> dict:
         "v5_epoch": _digest(_v5_epoch(seed)),
         "seat_v51": _digest(_seat_v51(seed)),
         "v51_epoch": _digest(_v51_epoch(seed)),
+        "exam_remix_v51": _digest(_exam_remix_v51(seed)),
         "protocol_schedule": _digest(_protocol_schedule(seed)),
     }
+
+
+def _exam_remix_v51(seed: int) -> dict:
+    """v5.1's exam remix (arena_sets.remix_perm / remix_item) on seeded multiple-choice rows of
+    every remixed dataset, a spec carrying the orders and an artifact sha (its canonical JSON
+    and hash), and the epoch embeddings artifact (epoch_embeddings.encode / decode / close) on
+    seeded rows: what every validator and TD must compute identically."""
+    import random as _random
+
+    import numpy as _np
+
+    from fugal_subnet import epoch_embeddings as ee
+    from fugal_subnet import exam_v5
+    from fugal_subnet.benchmarks import arena_sets as A
+    rng = _random.Random(f"remix-{seed}")
+    key = hashlib.sha256(f"spec-key-{seed}".encode()).digest()
+    names = {"MMLUPro": "MMLUPro_law", "MMLU": "MMLU_management", "MedMCQA": "MedMCQA",
+             "PubMedQA": "PubMedQA", "OpenTDB": "OpenTDB_History", "GeoBench": "GeoBench",
+             "MusicTheoryBench": "MusicTheoryBench", "SocialiQA": "SocialiQA",
+             "Ethics": "Ethics_deontology", "MathQA": "MathQA",
+             "SuperGLUE-CausalReasoning": "SuperGLUE-CausalReasoning"}
+    out = {}
+    remix = {}
+    for d in sorted(A.REMIX_DATASETS):
+        for i in range(6):
+            n = 2 if d == "SuperGLUE-CausalReasoning" else rng.randint(3, 10)
+            g = rng.randrange(n)
+            gold = {"letter_lower": chr(97 + g), "float": f"{float(g)}"}.get(
+                A.REMIX_GOLD_STYLE.get(d, "index"), str(g))
+            row = A._row(names[d], "seeded", f"{seed}-{d}-{i}", f"Question {rng.random()!r}?",
+                         gold, context=("ctx " * rng.randint(0, 3)).strip(),
+                         options=[f"option {rng.random()!r}" for _ in range(n)])
+            item = A.to_item(row)
+            perm = A.remix_perm(key, item["question_id"], n)
+            got = A.remix_item(item, perm)
+            remix[item["question_id"]] = perm
+            out[item["question_id"]] = [list(perm), got["gold"],
+                                        hashlib.sha256(got["prompt"].encode()).hexdigest(),
+                                        hashlib.sha256(got["route_text"].encode()).hexdigest()]
+    rows = _np.asarray(_np.random.RandomState(seed).randn(5, ee.DIM), dtype=_np.float32)
+    rows /= _np.linalg.norm(rows, axis=1, keepdims=True)
+    data = ee.encode([f"q{i}" for i in range(5)], rows)
+    qs = sorted(remix)[:4]
+    spec = exam_v5.ExamSpec(epoch=26_800, questions=tuple(qs), picks={"h": ("m/a",) * len(qs)},
+                            baseline="m/a", baseline_questions=tuple(qs), cells=(),
+                            ring=(("hk", "ck"),), assignment={},
+                            remix={q: remix[q] for q in qs}, emb=ee.digest(data))
+    if exam_v5.ExamSpec.from_json(spec.to_json()) != spec:
+        raise SystemExit("the exam_remix_v51 stage's spec does not round trip")
+    return {"items": out, "artifact": ee.digest(data), "decoded": ee.decode(data)[0],
+            "close": [ee.close(rows, rows), ee.close(rows, rows + _np.float32(1e-3))],
+            "spec": spec.spec_hash()}
 
 
 def _protocol_schedule(seed: int) -> list:

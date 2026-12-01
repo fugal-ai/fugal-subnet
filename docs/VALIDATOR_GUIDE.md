@@ -48,7 +48,7 @@ validator:
 
 - Linux or WSL2
 - Python 3.11-3.12
-- CPU sufficient (no model inference required)
+- CPU sufficient (no model calls; from the v5.1 block a validator embeds each exam's questions with the pinned Qwen3-0.6B on CPU, ~3.5 GB RAM while it runs)
 - TAO for subnet registration
 - **At least `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet,
   as the chain reports it for your UID: alpha on this subnet plus root TAO
@@ -1013,6 +1013,26 @@ on the root, `exam_spec_v5`. A follower that disagrees with the root logs
 the void exam; send that line to the operators' channel. The `READY:` line
 is unchanged in this release (its v4 part); a v5 input problem shows in the
 first v5 epoch's log.
+
+## Protocol v5.1: the exam remix (v0.11.0, from `FINNEY_V5_1_BLOCK`)
+
+From the v5.1 block exam items are remixed each epoch so routers are scored on
+unseen variants (`docs/INVARIANTS.md`, "the exam remix and its agreed
+embeddings"). What changes for a validator:
+
+- **It runs the embedding model.** Each exam's candidate questions (about 200)
+  are embedded when the spec is built, on CPU with the pinned Qwen3-0.6B
+  (downloaded once from Hugging Face at its pinned revision and checked by
+  hash). Plan for **~3.5 GB more RAM** while it runs and a few minutes of one
+  CPU core per epoch.
+- **The root publishes the exam's embeddings** to its reveal bucket
+  (`<netuid>/emb/<epoch>.bin`) before its reveal. A follower computes its own,
+  fetches the root's from the reference bucket, checks they agree within a
+  small tolerance and uses the root's bytes, so every validator makes the
+  same picks. A follower that cannot get them (or gets ones that do not
+  agree) logs it and does not score that epoch; it catches up as after a
+  missing seat head. Keep the reference bucket reachable.
+- No pinned v5.1 embeddings file is needed.
 
 ## Protocol v2: flip procedure
 

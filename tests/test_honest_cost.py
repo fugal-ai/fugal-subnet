@@ -146,3 +146,22 @@ def test_token_means_and_pick_costs_read_the_runs_and_accuracy_does_not():
     acc = mi.accuracy_stats(state, [with_pairs], through=101, mix=(("arena", 1),))
     acc0 = mi.accuracy_stats(state, [base], through=101, mix=(("arena", 1),))
     assert acc == acc0
+
+
+# --- B*: failed coverage calls count at their run under v5.1 ---------------------------------
+
+
+def test_b_star_counts_a_v51_failed_coverage_call_as_wrong_at_its_run():
+    from fugal_subnet import v5_rules
+
+    v51 = 200 * v5_rules.BLOCKS_PER_EPOCH
+    rules = v5_epoch.WindowRules(201, v51)
+    ok = [Vote(201, f"q{i}", "m/a", "h", "c", 10000, 100, False) for i in range(3)]
+    ran = [Vote(201, "q-cut", "m/a", "h", "c", 0, 9000, True)]
+    old_fail = [Vote(150, "q-old", "m/a", "h", "c", 0, 0, True)]
+    recs = [v5_epoch.EpochRecord(201, None, {}, (), tuple(ok + ran)),
+            v5_epoch.EpochRecord(150, None, {}, (), tuple(old_fail))]
+    v5 = v5_epoch.baseline_table(recs, ["m/a"])["m/a"]
+    t = v5_epoch.baseline_table(recs, ["m/a"], rules)["m/a"]
+    assert (v5["n"], v5["accuracy"], v5["cost_nd"]) == (3, 1, 100)          # v5: failures out
+    assert (t["n"], t["accuracy"], t["cost_nd"]) == (4, Fraction(3, 4), (300 + 9000) // 4)

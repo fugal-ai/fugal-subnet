@@ -374,13 +374,21 @@ def baseline_table(records: Sequence[EpochRecord], full: Iterable[str],
                    rules: WindowRules | None = None) -> dict[str, dict]:
     """{entry: {"n", "accuracy", "cost_nd", "arena"}} over the window's
     coverage votes of FULL entries: one vote per (epoch, question, entry,
-    coldkey), failed calls left out; `rules` the deciding epoch's reading."""
+    coldkey), failed calls left out; `rules` the deciding epoch's reading.
+
+    v5.1 (`rules` and the vote's epoch under v5.1): a failed coverage call
+    counts, as a wrong answer at its run's price (honest_cost; the vote's
+    cost, `votes_from_proof(ran=)`): one call is the whole cell, so it is
+    v5.1's all-failed cell. B* then pays for its runs as a router's pick does.
+    A failed vote of an earlier epoch carries no run's price and stays out."""
     full = set(full)
     seen: set[tuple] = set()
     acc: dict[str, list[int]] = {}
     for r in records:
         for v in r.counted_coverage(rules):
-            if v.failed or v.entry not in full:
+            if v.entry not in full:
+                continue
+            if v.failed and not (rules is not None and rules.v51(v.epoch)):
                 continue
             k = (v.epoch, v.qid, v.entry, v.coldkey)
             if k in seen:
@@ -388,7 +396,7 @@ def baseline_table(records: Sequence[EpochRecord], full: Iterable[str],
             seen.add(k)
             s = acc.setdefault(v.entry, [0, 0, 0])
             s[0] += 1
-            s[1] += int(v.y)
+            s[1] += 0 if v.failed else int(v.y)
             s[2] += int(v.cost_nd)
     out = {}
     for e in sorted(acc):

@@ -6937,6 +6937,12 @@ Where it enters, each read only from the block (byte for byte v5 before):
   them. The keys are absent from a summary without failures and from every
   pre-block summary.
 
+- **B\*** (`v5_epoch.baseline_table` with the deciding epoch's `WindowRules`):
+  a failed coverage vote of a v5.1 epoch counts as a wrong answer at its
+  run's price (one call is the whole cell: v5.1's all-failed cell), so B\*
+  pays for its runs as a router's pick does; a failed vote of an earlier
+  epoch carries no run's price and stays out, as under v5.
+
 Registered: `honest_cost.RAN_RATE_TOKENS_PER_S`, `NANO`, `PICO`
 (consensus_v4 NOT_V4 v5-only, consensus_v5.REGISTERED). Check:
 `tests/test_honest_cost.py`.

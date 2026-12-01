@@ -299,6 +299,11 @@ class MenuParams:
     retired_keep: int = RETIRED_KEEP
     pick_prior_cells_entry: int = PICK_COST_PRIOR_CELLS_ENTRY
     pick_prior_cells_category: int = PICK_COST_PRIOR_CELLS_CATEGORY
+    def request_updates(self, epoch: int) -> bool:
+        """Whether the joins of `epoch` may carry request updates (v5.1:
+        `MenuParamsV51`, built by menu_rules.repin_params). Never on MenuParams
+        itself, so READER_PARAMS and every v4 constant stay as they were."""
+        return int(epoch) >= getattr(self, "request_updates_from", MAX_INT)
 
     def __post_init__(self):
         cats = [c for c, _ in self.mix]
@@ -1002,6 +1007,24 @@ def carry(state: MenuState) -> MenuState:
 READER_PARAMS = MenuParams(mix=(("any", 1),), min_category_accuracy_bp=0)
 
 
+@dataclass(frozen=True)
+class MenuParamsV51(MenuParams):
+    """MenuParams with v5.1's menu gates (menu_rules.repin_params): the first
+    epoch whose joins may carry a request update (a proposal re-pinning an
+    entry on the menu to other hosts, one revision up) and may re-admit an id
+    a health retirement left before its cooldown ends. A subclass, so the
+    compiled READER_PARAMS (a registered v4 constant) is unchanged. MAX_INT:
+    never."""
+
+    request_updates_from: int = MAX_INT
+
+
+def with_v51(params: MenuParams, **gates) -> MenuParamsV51:
+    """`params` as MenuParamsV51 with `gates` set (the rest kept)."""
+    base = {f.name: getattr(params, f.name) for f in dataclasses.fields(params)}
+    return MenuParamsV51(**{**base, **gates})
+
+
 def rejoin_gap_epochs(params: MenuParams | None = None) -> int:
     """The fewest epochs between a pair of one run of an id and a pair of its
     next run (4.4, "an id that comes back"). The last pair of a run is in the
@@ -1542,6 +1565,16 @@ def join_means(base: MenuState) -> tuple[int, int]:
     return ins[(len(ins) - 1) // 2], outs[(len(outs) - 1) // 2]
 
 
+def is_host_update(entry: Entry, request: Request) -> bool:
+    """v5.1: whether `request` is a request update of `entry` (section 4.4):
+    the same id, model and reasoning setting on a different pinned host order
+    or quantization."""
+    return (request.id == entry.id and request.model == entry.model
+            and request.reasoning == entry.reasoning
+            and (tuple(request.provider_order), request.quantization)
+            != (tuple(entry.provider_order), entry.quantization))
+
+
 def apply_joins(base: MenuState, joins: Iterable[NewEntry],
                 params: MenuParams | None = None) -> MenuState:
     """MenuState(E) from base(E) (what `menu_for_epoch` gives) and the
@@ -1552,7 +1585,12 @@ def apply_joins(base: MenuState, joins: Iterable[NewEntry],
     record; a record of its id in `retired` (whose cooldown has run out)
     leaves. `serial` + 1 when anything joins. Pure; ValueError for a join
     the menu cannot take (an id already on it, a request that is not one,
-    caps exceeded): `chain_proposals.check_delta` refuses those first."""
+    caps exceeded): `chain_proposals.check_delta` refuses those first.
+
+    v5.1 (`params.request_updates(E)`): a join of an id already on the menu
+    that only re-pins its hosts (`is_host_update`) is a request update: the
+    entry moves one revision up on the new hosts at the listed price and
+    limit, its pair counts and pick table restart, the rest stays."""
     joins = tuple(joins)
     if not joins:
         return base
@@ -1564,10 +1602,24 @@ def apply_joins(base: MenuState, joins: Iterable[NewEntry],
         if not isinstance(j, NewEntry) or not isinstance(j.request, Request):
             raise ValueError("a join is a NewEntry")
         r = j.request
-        if r.id in entries:
-            raise ValueError(f"{r.id} is on the menu already")
         if r.rev != 1:
             raise ValueError(f"{r.id}: an entry joins at revision 1")
+        if r.id in entries:
+            old = entries[r.id]
+            if not (params is not None and params.request_updates(base.epoch)
+                    and is_host_update(old, r)):
+                raise ValueError(f"{r.id} is on the menu already")
+            # v5.1: a request update (LIVE_MENU_V4.md 4.4): the same model and
+            # reasoning on other pinned hosts, one revision up, at the
+            # proposal's listed price and answer limit; its token means stay as
+            # the prior the new revision's pairs replace, its pair counts and
+            # pick table restart, and it keeps its place, grace and record.
+            entries[r.id] = dataclasses.replace(
+                old, rev=old.rev + 1, provider_order=r.provider_order,
+                quantization=r.quantization, max_tokens=r.max_tokens, price_in=j.price_in,
+                price_out=j.price_out, token_pairs=0, explore_pairs=0, pick=None,
+                proposer=j.proposer)
+            continue
         entries[r.id] = Entry(
             id=r.id, rev=1, model=r.model, reasoning=r.reasoning, max_tokens=r.max_tokens,
             provider_order=r.provider_order, quantization=r.quantization,

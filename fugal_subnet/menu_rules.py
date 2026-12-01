@@ -991,3 +991,36 @@ def shipped_list(kind: str, *, directory: Path | None = None,
     payload = (directory / name).read_bytes()
     signature = (directory / f"{name}.sig").read_bytes()
     return verify_signed_list(payload, signature, kind=kind, held_serial=0, signers=signers)
+
+
+# --- v5.1: request updates (re-pinning an entry to other hosts) ------------------------------
+#
+# ONE gate for the feature: the integrator re-gates it to another release's
+# block by changing `repin_first_epoch` alone (every node, validator and TD,
+# builds its menu params through `repin_params`).
+
+
+def repin_first_epoch(v51_block: int | None) -> int | None:
+    """The first epoch whose joins may carry a request update (a proposal
+    re-pinning an entry on the menu to other hosts) and re-admit an id a
+    health retirement left before its cooldown ends; None while off. Today
+    protocol v5.1's first epoch (v5_rules.first_epoch)."""
+    from fugal_subnet import v5_rules
+
+    return v5_rules.first_epoch(v51_block)
+
+
+def repin_active(epoch: int, v51_block: int | None) -> bool:
+    """Whether epoch `epoch`'s joins may carry request updates."""
+    first = repin_first_epoch(v51_block)
+    return first is not None and int(epoch) >= first
+
+
+def repin_params(params, v51_block: int | None):
+    """`params` (menu_state.MenuParams) with request updates open from
+    `repin_first_epoch` (menu_state.MenuParamsV51); `params` itself while off
+    (v5's reading)."""
+    from fugal_subnet import menu_state
+
+    first = repin_first_epoch(v51_block)
+    return params if first is None else menu_state.with_v51(params, request_updates_from=first)

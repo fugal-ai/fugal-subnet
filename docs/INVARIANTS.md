@@ -6947,6 +6947,38 @@ Registered: `honest_cost.RAN_RATE_TOKENS_PER_S`, `NANO`, `PICO`
 (consensus_v4 NOT_V4 v5-only, consensus_v5.REGISTERED). Check:
 `tests/test_honest_cost.py`.
 
+### v5.1: an entry is re-pinned to other hosts by a request update
+
+Under v5 an entry's hosts and quantization were part of its identity
+(`menu_state._IDENTITY`) and a proposal for an id on the menu was refused
+(`already_on_menu`), so a model whose pinned hosts stopped serving it could
+only be retired ("failing", "gone") and filed again after
+`PROPOSAL_COOLDOWN_EPOCHS`.
+
+From the gate (ONE helper, `menu_rules.repin_first_epoch`, today protocol
+v5.1's first epoch; `repin_params` builds every node's `menu_state.MenuParamsV51`
+from it, so the compiled `READER_PARAMS` and the v4 section are unchanged):
+
+- **Request update** (LIVE_MENU_V4.md 4.4): a proposal for an id on the menu
+  with the same model and reasoning setting and a different pinned host order
+  or quantization (`menu_state.is_host_update`) is admitted like a join
+  (`chain_proposals._verdict`: every rule of a join, its listed price and
+  answer limit, one per id per epoch, counted in the epoch's join limit but
+  adding no entry). `apply_joins` moves the entry one revision up on the new
+  hosts at the listed price and limit, restarts its pair counts and pick table
+  (the window reads pairs by revision), keeps its token means as the prior
+  the new revision's pairs replace, its place, `joined_epoch`, `scored_from`
+  and provisional record. The proposer is the update's.
+- **Health retirement is no bar to a return**: an id retired for "failing" or
+  "gone" may be filed again before its cooldown ends; every other reason's
+  cooldown stands.
+- Every node applies joins with the same params: the validator's menu node
+  and join step and audit, and the miner's TD (`td_v4.V4Session(menu_params=)`
+  through `epoch_menu` and `with_joins`); `check_delta` re-runs admission with
+  them. Closed (`MenuParams`), every verdict and every menu is v5's.
+
+Check: `tests/test_repin.py`.
+
 ### v5.1: the plausibility check has a noise floor and drops only what disagrees
 
 `v5_epoch.implausible` flags a coldkey whose exam labels stray from the

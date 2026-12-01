@@ -661,12 +661,24 @@ def _verdict(base: ms.MenuState, hotkey: str, proposal: str, coldkey: str | None
         return REFUSED + "effort_unsupported", raw, listing
     refusal = menu_rules.check_request(doc.request_dict(max_tokens), allowlist,
                                        host_limits={h.host: h.limit for h in listing})
-    if refusal is None and doc.id in occupied(base, ids_joined):
+    # v5.1 (`params.request_updates`): a proposal for an id on the menu that
+    # only re-pins its hosts is a request update (LIVE_MENU_V4.md 4.4), and an
+    # id a health retirement ("failing", "gone") left may come back on other
+    # hosts before its cooldown ends: a model whose hosts went away is not
+    # barred for the hosts' sake.
+    updates = params.request_updates(base.epoch)
+    on_menu = {e.id: e for e in base.entries}
+    update = (updates and doc.id in on_menu and doc.id not in ids_joined
+              and ms.is_host_update(on_menu[doc.id], doc.request(max_tokens)))
+    if refusal is None and doc.id in occupied(base, ids_joined) and not update:
         refusal = menu_rules.Refusal("already_on_menu", doc.id)
+    health_left = updates and any(r.id == doc.id and r.reason in ms.HEALTH_REASONS
+                                  for r in base.retired)
     if refusal is None:
         refusal = menu_rules.check_cooldown(
             doc.id, base.epoch,
-            retired={r.id: {"cooldown_until": r.cooldown_until} for r in base.retired},
+            retired={r.id: {"cooldown_until": r.cooldown_until} for r in base.retired
+                     if not (health_left and r.id == doc.id)},
             proposer_coldkey=coldkey, coldkey_cooldowns=base.cooldowns())
     if refusal is None and ms._cost(price_in, price_out, *ms.join_means(base)) <= 0:
         refusal = menu_rules.Refusal("no_cost", "its listed price makes a call cost nothing")
@@ -677,8 +689,10 @@ def _verdict(base: ms.MenuState, hotkey: str, proposal: str, coldkey: str | None
     joined = len(ids_joined)
     places = ({e.id for e in base.entries} | ids_joined
               | {r.id for r in base.retired if r.cooldown_until > base.epoch})
-    if (joined >= limit or len(base.entries) + joined + 1 > params.menu_cap
-            or len(base.provisional) + joined + 1 > params.max_provisional
+    # A request update takes a join of the epoch's limit but adds no entry.
+    new = len(ids_joined - set(on_menu)) + (0 if update else 1)
+    if (joined >= limit or len(base.entries) + new > params.menu_cap
+            or len(base.provisional) + new > params.max_provisional
             or len(places | {doc.id}) > params.retired_keep):
         return NO_PLACE, raw, listing
     taken[coldkey] = proposal

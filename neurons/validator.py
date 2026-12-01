@@ -1371,7 +1371,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             root_hotkey=root_hotkey, reveal_delay=reveal_delay, live=live,
             blocks_per_epoch=blocks_per_epoch, v4_block=v4_block, state_path=STATE_PATH,
             reveal_bucket=REVEAL_BUCKET, root_hotkeys=_cfg.root_hotkeys_v4(on_finney),
-            status=v4_status, wallet=wallet)
+            status=v4_status, wallet=wallet, v51_block=v51_block)
     # Protocol v4's published set (fugal_subnet/memo_sync.py): held beside the
     # state, brought forward at every v4 boundary, folded from each reveal
     # this validator writes; the root publishes the snapshots its reveals name.
@@ -3587,7 +3587,7 @@ def _v4_due_refusal(menu_node, live: bool) -> str | None:
 def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_hotkey,
                    reveal_delay: int, live: bool, blocks_per_epoch: int, v4_block: int,
                    state_path: str, reveal_bucket: str, root_hotkeys=None, status=None,
-                   wallet=None):
+                   wallet=None, v51_block: int | None = None):
     """The v4 menu node (and, on the root, its publisher), after the startup
     refusals of fugal_subnet/menu_publish.startup_refusals (_v4_refusals): a
     live validator that could not read or publish the menu in time does not
@@ -3603,6 +3603,8 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
     this node knows) for every epoch. `status` is _v4_status's, computed for
     the READY line; without it the refusals are computed here."""
     from fugal_subnet import menu_publish as mp
+    from fugal_subnet import menu_rules as mr
+    from fugal_subnet import menu_state as ms
     from fugal_subnet import reveal_sync
     from fugal_subnet.benchmarks.slicer import epoch_index_for_block
     from fugal_subnet.menu_state import MENU_LAG as ms_lag
@@ -3645,7 +3647,10 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
             subtensor, netuid, hotkeys, e, e * blocks_per_epoch),
         fetch_menu=(lambda h: reveal_sync.fetch_menu_bytes(h, bucket=bucket, netuid=netuid))
         if sources else None,
-        step_params=step_params,
+        step_params=(mr.repin_params(step_params, v51_block)
+                     if step_params is not None else None),
+        # v5.1: request updates in the joins (menu_rules.repin_params).
+        reader_params=mr.repin_params(ms.READER_PARAMS, v51_block),
         read_join=lambda e: mp.read_join_pointer(subtensor, netuid, hotkeys, e,
                                                  e * blocks_per_epoch),
         fetch_join=(lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid))
@@ -4911,6 +4916,7 @@ def _v4_join_step(*, subtensor, netuid: int, dendrite, menu_node, store, root_fi
         out = join_step.run_join_step(
             epoch=j, base=base.state, read=read, allowlist=allowlist, documents=docs,
             listings=listings, publish=publish, commit=root_fields.commit_join,
+            params=menu_node.reader_params,
             time_left=lambda: subtensor.get_current_block() < deadline)
         root_joins.record(j, out.pointer)
     except Exception as e:  # noqa: BLE001 - no joins this epoch, never a failed epoch
@@ -4942,7 +4948,8 @@ def _v4_join_audit(subtensor, netuid: int, *, menu_node, v4_menu, blocks_per_epo
         allowlist = (menu_node.lists.get(mr.KIND_MENU_ALLOWLIST, base.labs)
                      if base.labs.serial else None)
         return join_step.audit_join(base=base, read=read, root_delta_raw=raw,
-                                    root_pointer=pointer, allowlist=allowlist)
+                                    root_pointer=pointer, allowlist=allowlist,
+                                    params=menu_node.reader_params)
     except Exception as e:  # noqa: BLE001 - an audit that cannot run decides nothing
         logger.warning("The join audit of epoch %d could not run (%s)", v4_menu.epoch,
                        type(e).__name__)

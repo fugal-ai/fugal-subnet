@@ -120,16 +120,28 @@ def close(local, published) -> str | None:
     return None
 
 
+COMPUTE_THREADS_MAX = 4
+
+
 def compute(texts: Sequence[str], model_name: str | None = None) -> np.ndarray:
     """The pinned success-profile embeddings of `texts` (backbone.compute_hidden_states, batch
-    1, one intra-op thread whatever FUGAL_BACKBONE_THREADS says), float32 (n, DIM)."""
+    1, float32 (n, DIM)), on up to COMPUTE_THREADS_MAX intra-op threads (never more than the
+    host's CPUs, whatever FUGAL_BACKBONE_THREADS says).
+
+    Several threads are safe here although they are not bit-identical to one thread: only
+    the root's published bytes are used for picks, and every other validator checks its own
+    rows against them within `close`'s tolerance (1e-4), about a thousand times the
+    thread-order rounding (~1e-7). Measured 2026-12-01: ~3 s per exam text on one busy x86
+    thread, so one thread would take ~11 minutes for a ~212-text exam."""
+    import os
+
     import torch
 
     from fugal_subnet import backbone
 
     backbone.configure_determinism()
     before = torch.get_num_threads()
-    torch.set_num_threads(1)
+    torch.set_num_threads(max(1, min(COMPUTE_THREADS_MAX, os.cpu_count() or 1)))
     try:
         kw = {} if model_name is None else {"model_name": model_name}
         out = np.zeros((len(texts), DIM), dtype=np.float32)

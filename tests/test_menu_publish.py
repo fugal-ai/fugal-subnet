@@ -725,12 +725,12 @@ def test_nothing_on_the_v1_to_v3_path_imports_the_v4_menu():
                                       if isinstance(n, ast.ImportFrom) and n.module}
         assert not any("menu_state" in x or "menu_publish" in x or "menu_rules" in x
                        for x in names), rel
-    # The validator reaches the menu only inside its v4 helpers.
+    # The validator reaches the menu only inside its v4 (and v5) helpers.
     tree = ast.parse((root / "neurons/validator.py").read_text())
     for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
         uses = {a.name for n in ast.walk(fn) if isinstance(n, ast.ImportFrom) for a in n.names}
         if "menu_publish" in uses or "menu_inputs" in uses:
-            assert fn.name.startswith("_v4_"), fn.name
+            assert fn.name.startswith(("_v4_", "_v5_")), fn.name
 
 
 # --- the read side for miners and the product ----------------------------------------

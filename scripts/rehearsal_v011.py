@@ -38,7 +38,6 @@ import argparse
 import gzip
 import hashlib
 import json
-import os
 import random
 import sys
 import time
@@ -50,8 +49,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import numpy as np  # noqa: E402
-
 import rehearsal_v5 as R5  # noqa: E402
+
 from fugal_subnet import epoch_embeddings as ee  # noqa: E402
 from fugal_subnet import exam_v5, seat_v5, v5_epoch, v5_rules  # noqa: E402
 from fugal_subnet.benchmarks import arena_sets as A  # noqa: E402

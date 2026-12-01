@@ -180,6 +180,10 @@ class ExamSpec:
     # picks were made on (epoch_embeddings). Both absent from a v5 spec's JSON ("" / {}).
     remix: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
     emb: str = ""
+    # v5.1: the epoch's dense coverage, ((question, entry, hotkey), ...) sorted
+    # (dense_coverage.build); None before v5.1, and then absent from the JSON,
+    # so a v5 spec is v5's byte for byte.
+    coverage: tuple[tuple[str, str, str], ...] | None = None
 
     def to_json(self) -> str:
         doc = {
@@ -195,6 +199,8 @@ class ExamSpec:
         if self.emb:
             doc["emb"] = self.emb
             doc["remix"] = [[q, [int(i) for i in self.remix[q]]] for q in sorted(self.remix)]
+        if self.coverage is not None:
+            doc["coverage"] = [list(c) for c in self.coverage]
         return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
     def spec_hash(self) -> str:
@@ -227,11 +233,19 @@ class ExamSpec:
                 if q not in qset or len(p) < 2 or sorted(p) != list(range(len(p))):
                     raise ValueError(f"the spec's remix of {q[:24]} is not an order of an "
                                      "exam question's options")
+        coverage = None
+        if "coverage" in d:
+            coverage = tuple((str(q), str(e), str(h)) for q, e, h in d["coverage"])
+            ring_hks = {str(h) for h, _c in d["ring"]}
+            if len({(q, e) for q, e, _h in coverage}) != len(coverage):
+                raise ValueError("the spec's dense coverage names a cell twice")
+            if any(h not in ring_hks for _q, _e, h in coverage):
+                raise ValueError("the spec's dense coverage names a hotkey outside its ring")
         spec = cls(epoch=int(d["epoch"]), questions=questions, picks=picks,
                    baseline=str(d["baseline"]),
                    baseline_questions=tuple(str(q) for q in d["baseline_questions"]),
                    cells=cells, ring=tuple((str(h), str(c)) for h, c in d["ring"]),
-                   assignment=assignment, remix=remix, emb=emb)
+                   assignment=assignment, remix=remix, emb=emb, coverage=coverage)
         if spec.to_json() != s:
             raise ValueError("the exam spec is not in its canonical form")
         return spec

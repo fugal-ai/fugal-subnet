@@ -605,6 +605,8 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
     "fugal_subnet.exam_v5": (
         "EXAM_QUESTIONS", "EXAM_BASELINE_QUESTIONS", "EXAM_VOTES", "EXAM_CALLS_PER_HOTKEY",
         "HEAD_LAM_MAX", "Y_SCALE", "FAILED_CELL_MIN_VOTERS", "_NO_PICK"),
+    # v0.11.0: v5.1's dense coverage (dense_coverage; INVARIANTS.md)
+    "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
 }
 for _module, _names in _V5_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _V5_ONLY))
@@ -832,6 +834,8 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
     # consensus_v5)
     "fugal_subnet.honest_cost": ("717aad195aff7fd6", "4f53cda18c2baa0c"),
+    # v0.11.0: v5.1's dense coverage (v5 only, registered by consensus_v5)
+    "fugal_subnet.dense_coverage": ("a93726276a09afad", "4f53cda18c2baa0c"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),

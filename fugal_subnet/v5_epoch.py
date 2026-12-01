@@ -380,15 +380,27 @@ def baseline_table(records: Sequence[EpochRecord], full: Iterable[str],
     counts, as a wrong answer at its run's price (honest_cost; the vote's
     cost, `votes_from_proof(ran=)`): one call is the whole cell, so it is
     v5.1's all-failed cell. B* then pays for its runs as a router's pick does.
-    A failed vote of an earlier epoch carries no run's price and stays out."""
+    A failed vote of an earlier epoch carries no run's price and stays out.
+
+    Dense coverage (a vote of an epoch where dense_coverage.active, `rules`
+    given; today v5.1's block): one vote per (epoch, question, entry), the
+    median label and median cost of its coldkeys' votes: a dense coverage
+    cell counts once however many operators answered it, so correlated
+    repeats never inflate n."""
+    from fugal_subnet import dense_coverage as _dense
+
     full = set(full)
     seen: set[tuple] = set()
-    acc: dict[str, list[int]] = {}
+    acc: dict[str, list] = {}
+    cell: dict[tuple, list[Vote]] = {}
     for r in records:
         for v in r.counted_coverage(rules):
             if v.entry not in full:
                 continue
             if v.failed and not (rules is not None and rules.v51(v.epoch)):
+                continue
+            if rules is not None and _dense.active(v.epoch, rules.v51_block):
+                cell.setdefault((v.epoch, v.qid, v.entry), []).append(v)
                 continue
             k = (v.epoch, v.qid, v.entry, v.coldkey)
             if k in seen:
@@ -398,11 +410,21 @@ def baseline_table(records: Sequence[EpochRecord], full: Iterable[str],
             s[0] += 1
             s[1] += 0 if v.failed else int(v.y)
             s[2] += int(v.cost_nd)
+    for (_ep, _q, e), vs in sorted(cell.items()):
+        by_ck: dict[str, Vote] = {}
+        for v in sorted(vs, key=lambda x: (x.coldkey, x.hotkey)):
+            by_ck.setdefault(v.coldkey, v)
+        ys = sorted(Fraction(v.y) for v in by_ck.values())
+        cs = sorted(Fraction(v.cost_nd) for v in by_ck.values())
+        s = acc.setdefault(e, [0, 0, 0])
+        s[0] += 1
+        s[1] += exam_v5._median(ys)
+        s[2] += exam_v5._median(cs)
     out = {}
     for e in sorted(acc):
         n, ys, cs = acc[e]
-        a = Fraction(ys, Y_SCALE * n)
-        c = cs // n
+        a = Fraction(ys) / (Y_SCALE * n)
+        c = int(Fraction(cs) // n)
         out[e] = {"n": n, "accuracy": a, "cost_nd": c, "arena": _arena_exact(a, c)}
     return out
 
@@ -774,7 +796,8 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
               baseline: str, first_published: Callable[[str], int | None],
               used: Iterable[str] = (), v51_block: int | None = None,
               items_of: Callable[[str], dict] | None = None,
-              embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None
+              embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None,
+              cover_by_dataset: Mapping[str, Sequence[str]] | None = None
               ) -> tuple[ExamSpec, dict]:
     """(the spec of epoch + SPEC_LAG, its pick costs in nanodollars).
 
@@ -798,7 +821,16 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     the picks are made on `embed_of(exam epoch, candidates, route texts)` -> (rows, sha256),
     the embeddings agreed with the root (epoch_embeddings.EpochEmbedder; it raises
     EpochEmbeddingsUnavailable, which propagates), not on `hidden_of`'s pinned rows. The
-    spec carries the orders and the sha256."""
+    spec carries the orders and the sha256.
+
+    Dense coverage for the spec's epoch (dense_coverage.active; today v5.1's
+    block), with `cover_by_dataset` (the pool's coverage part by dataset,
+    arena_sets.partition): the spec carries the epoch's dense coverage (dense_coverage.build over the menu's FULL entries, the
+    ring and the spec's pick costs). Without it, or before v5.1, none (each
+    hotkey's own coverage draw, td_v5.coverage_v5)."""
+    import dataclasses
+
+    from fugal_subnet import dense_coverage
     from fugal_subnet import menu_state as _ms
     from fugal_subnet import task_profile
 
@@ -845,6 +877,10 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     spec = exam_v5.build_spec(spec_epoch, key, picks, entries, pool, ring, baseline,
                               owners=owners, v51=v51, remix=remix, emb=emb)
     costs = {e: int(c * NANO) for e, c in sorted(_ms.pick_costs(state_menu).items())}
+    if cover_by_dataset is not None and dense_coverage.active(spec_epoch, v51_block):
+        full = [e.id for e in state_menu.entries if _ms.is_full(e)]
+        spec = dataclasses.replace(spec, coverage=dense_coverage.build(
+            key, cover_by_dataset, weights_ppm, full, ring, costs))
     return spec, costs
 
 

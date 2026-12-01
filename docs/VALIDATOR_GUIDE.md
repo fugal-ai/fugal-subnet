@@ -1047,6 +1047,26 @@ the void exam; send that line to the operators' channel. The `READY:` line
 is unchanged in this release (its v4 part); a v5 input problem shows in the
 first v5 epoch's log.
 
+## Protocol v5.1: the exam remix (v0.11.0, from `FINNEY_V5_1_BLOCK`)
+
+From the v5.1 block exam items are remixed each epoch so routers are scored on
+unseen variants (`docs/INVARIANTS.md`, "the exam remix and its agreed
+embeddings"). What changes for a validator:
+
+- **It runs the embedding model.** Each exam's candidate questions (about 200)
+  are embedded when the spec is built, on CPU with the pinned Qwen3-0.6B
+  (downloaded once from Hugging Face at its pinned revision and checked by
+  hash). Plan for **~3.5 GB more RAM** while it runs and a few minutes of one
+  CPU core per epoch.
+- **The root publishes the exam's embeddings** to its reveal bucket
+  (`<netuid>/emb/<epoch>.bin`) before its reveal. A follower computes its own,
+  fetches the root's from the reference bucket, checks they agree within a
+  small tolerance and uses the root's bytes, so every validator makes the
+  same picks. A follower that cannot get them (or gets ones that do not
+  agree) logs it and does not score that epoch; it catches up as after a
+  missing seat head. Keep the reference bucket reachable.
+- No pinned v5.1 embeddings file is needed.
+
 ## Protocol v2: flip procedure
 
 Protocol v2 switches every validator from the v1 rules to the v2 rules at one

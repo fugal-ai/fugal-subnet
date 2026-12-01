@@ -1391,6 +1391,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         v5_node = _v5_setup(subtensor=subtensor, netuid=netuid, role=role, cfg=_cfg,
                             on_finney=on_finney, blocks_per_epoch=blocks_per_epoch,
                             reveal_bucket=REVEAL_BUCKET, state_path=STATE_PATH)
+    # v5.1's exam remix: the exam's embeddings, agreed with the root (or None
+    # while no v5.1 block applies).
+    v5_embedder = (_v5_epoch_embedder(netuid=netuid, role=role, cfg=_cfg, on_finney=on_finney,
+                                      reveal_bucket=REVEAL_BUCKET)
+                   if v5_block is not None and v51_block is not None else None)
     # The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): None until a
     # release compiles its start block for this chain (finney: none yet).
     schedule_tracker = _schedule_setup(
@@ -2108,6 +2113,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     boundary_hash_of=_v5_boundary_hash_reader(
                         subtensor, blocks_per_epoch, {epoch_index: str(block_hash)}),
                     head_fetch=_v4_head_publication(netuid),
+                    epoch_embedder=v5_embedder,
                     burn_uid=burn_uid,
                     published=v4_view,
                     pooled=_v4_pool(v4_menu.state, verified_proofs=verified_proofs,
@@ -4270,30 +4276,26 @@ def _v5_menu_category_of(v5_inputs: _V5Inputs | None) -> dict:
 def _v5_load_inputs(cfg, *, live: bool, v51_block: int | None = None) -> _V5Inputs:
     """Load the v5 pool (the v5.1 pool and its v5 view, arena_sets.EraPools) and
     its pinned routing embeddings (fetched from their URL when missing or
-    wrong). With no v5.1 block only the v5 view is ever read, on the v5 file
-    (EMBEDDINGS_V5_SHA256); with one, the v5.1 file (EMBEDDINGS_V5_1_SHA256),
-    whose rows for the v5 view's questions are the v5 file's, byte for byte.
-    A pin must exist: "TBD" means this release cannot run that era and is
-    refused."""
+    wrong): the v5 file (EMBEDDINGS_V5_SHA256), whose rows are the v5 view's
+    questions. An exam of an epoch at or after the v5.1 block is picked on
+    embeddings computed for it and agreed with the root (epoch_embeddings, the
+    exam remix), so no pinned file holds the v5.1 era's rows. A pin must exist:
+    "TBD" means this release cannot run protocol v5 and is refused."""
     from fugal_subnet import validator_setup
     from fugal_subnet.benchmarks import arena_sets
     from fugal_subnet.benchmarks.loader import load_pool
 
-    if v51_block is None:
-        pin_name, url_name = "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL"
-        path = os.getenv("FUGAL_EMBEDDINGS_V5_FILE", "data/embeddings/pool_v5.npz")
-    else:
-        pin_name, url_name = "EMBEDDINGS_V5_1_SHA256", "EMBEDDINGS_V5_1_URL"
-        path = os.getenv("FUGAL_EMBEDDINGS_V5_1_FILE", "data/embeddings/pool_v5_1.npz")
+    pin_name, url_name = "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL"
+    path = os.getenv("FUGAL_EMBEDDINGS_V5_FILE", "data/embeddings/pool_v5.npz")
     pin = getattr(cfg, pin_name, "TBD")
     if not pin or pin == "TBD":
         raise ValueError(f"config.{pin_name} is not pinned (TBD): this build cannot run "
-                         "protocol v5" + ("" if v51_block is None else ".1"))
+                         "protocol v5")
     pool = load_pool(5, strict=live)
     eras = arena_sets.EraPools(pool, v51_block)
     logger.info(validator_setup.ensure_embeddings(path, pin, getattr(cfg, url_name, None)))
     emb = Embeddings.load(path, pin)
-    needed = eras.pools[arena_sets.ERA_V5 if v51_block is None else arena_sets.ERA_V5_1]
+    needed = eras.pools[arena_sets.ERA_V5]
     missing = emb.covers([q["question_id"] for q in needed])
     if missing:
         raise ValueError(f"the v5 embeddings file has no row for {len(missing)} pool "
@@ -4330,6 +4332,38 @@ class V5HeadsMissing(RuntimeError):
     here (the loop retries; a node that stays behind resyncs from the root)."""
 
 
+class V5EmbeddingsMissing(V5HeadsMissing):
+    """v5.1's exam remix: the exam's embeddings could not be agreed with the
+    root's (epoch_embeddings.EpochEmbeddingsUnavailable): as V5HeadsMissing, the
+    epoch is not scored here rather than on a spec the root's would not match."""
+
+
+def _v5_epoch_embedder(*, netuid: int, role, cfg, on_finney: bool, reveal_bucket: str):
+    """This validator's epoch_embeddings.EpochEmbedder (v5.1's exam remix): the
+    root publishes to its own bucket and reads back; a follower reads the root's
+    (the reference bucket, as the schedule tracker); a validator with neither
+    (a chain where it runs alone) uses its own rows."""
+    from fugal_subnet import epoch_embeddings as ee
+    from fugal_subnet import menu_publish as mp
+    from fugal_subnet import reveal_sync
+
+    root = role is not None and role.root
+    bucket = ((reveal_bucket if root else "") or getattr(cfg, "REFERENCE_BUCKET", "")
+              or (reveal_sync.FINNEY_REFERENCE_BUCKET if on_finney else "")) or None
+    if role is None or bucket is None:
+        logger.info("v5.1 exam embeddings: computed here and used as they are (no root or "
+                    "reference bucket to agree with)")
+        return ee.EpochEmbedder(netuid=netuid, root=True, solo=True)
+
+    def fetch(key):
+        return reveal_sync.fetch_object(key, bucket=bucket, limit=ee.MAX_ARTIFACT_BYTES,
+                                        check=lambda b: True)
+    publish = mp.GcsStore(bucket).put if root else None
+    logger.info("v5.1 exam embeddings: %s gs://%s", "published to" if root else "agreed with",
+                bucket)
+    return ee.EpochEmbedder(netuid=netuid, root=root, fetch=fetch, publish=publish)
+
+
 def _v5_boundary_hash_reader(subtensor, blocks_per_epoch: int, known: dict[int, str]):
     """epoch index -> the block hash of its boundary (subtensor.get_block_hash),
     cached in `known` ({epoch index: hash}). Raises when the chain gives none."""
@@ -4347,7 +4381,7 @@ def _v5_boundary_hash_reader(subtensor, blocks_per_epoch: int, known: dict[int, 
 def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_proofs: dict,
               verified_heads: dict, head_hashes: dict, coldkey_of: dict, commit_blocks: dict,
               raw_commit_blocks: bool = True, v51_block: int | None = None,
-              boundary_hash_of=None, head_fetch=None,
+              boundary_hash_of=None, head_fetch=None, epoch_embedder=None,
               v5_inputs: _V5Inputs | None, burn_uid: int, pooled, published):
     """Protocol v5's scoring of one epoch (v5_epoch): the votes of the
     verified proofs, the seat and weights, and the spec of epoch + SPEC_LAG.
@@ -4442,7 +4476,11 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
         except ValueError:
             continue
     # The exam draws only the pool's exam part (coverage never touches it), on
-    # RouterArena's dataset shares.
+    # RouterArena's dataset shares. v5.1's exam remix (the exam's epoch at or
+    # after the block): the picks are made on embeddings agreed with the root.
+    exam_era = _v5_era(v5_inputs, epoch_index + v5_epoch.SPEC_LAG)
+    remix_on = (epoch_embedder is not None
+                and v5_rules.active(epoch_index + v5_epoch.SPEC_LAG, v51_block))
     try:
         next_spec, next_costs = v5_epoch.next_spec(
             epoch=epoch_index, nonce=nonce, decision=result.decision, heads=result.heads,
@@ -4456,8 +4494,13 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             first_published=first_published,
             used=v5_epoch.spec_questions([*(s for s, _c in node.specs.values()),
                                           *(r.spec for r in node.records), spec]),
-            v51_block=v51_block)
+            v51_block=v51_block,
+            items_of=exam_era.gold.__getitem__ if remix_on else None,
+            embed_of=epoch_embedder.embed if remix_on else None)
     except Exception as e:  # noqa: BLE001 - no exam then; never the epoch
+        from fugal_subnet.epoch_embeddings import EpochEmbeddingsUnavailable
+        if isinstance(e, EpochEmbeddingsUnavailable):
+            raise V5EmbeddingsMissing(f"epoch {epoch_index}: {e}; not scored here") from e
         logger.error("Epoch %d: the exam spec of epoch %d could not be built (%s: %s); that "
                      "epoch is coverage only", epoch_index, epoch_index + v5_epoch.SPEC_LAG,
                      type(e).__name__, e)

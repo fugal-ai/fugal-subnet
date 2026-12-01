@@ -6990,6 +6990,59 @@ the root's state. The root never re-anchors; a follower without the root's
 reveal of E - 1 scores on what it holds (logged). No released behaviour
 changes without a v5.1 block. Check: `tests/test_v5_follower_resync.py`.
 
+### I1/I3 — v5.1: the exam remix and its agreed embeddings (from `FINNEY_V5_1_BLOCK`)
+
+Owner decisions of 2026-12-01. From the first EXAM epoch at or after
+`config.v5_1_block` (`v5_rules.active(spec_epoch, ...)`; the spec of epoch E+2
+is built in epoch E), exam items are remixed each epoch so routers are scored
+on unseen variants. Before it every spec is v5's to the byte (no `emb` or
+`remix` key in its JSON).
+
+- **The task profile** (`fugal_subnet/task_profile.py`): an epoch's exam is
+  described by one profile (pool era, remixed datasets, grader, answer budget,
+  call deadline, coverage layout). `ARENA_V5` before the block,
+  `ARENA_V5_1` from it; their budget (None: each entry's `max_tokens`) and
+  deadline (`EXAM_CALL_DEADLINE_S_V5`) are today's values. `PROFILES` is in the
+  v5 section of the digest.
+- **What is remixed.** A candidate of `arena_sets.REMIX_DATASETS` (the
+  multiple-choice datasets graded by the chosen option's letter) whose pool item
+  carries its row (`metadata.mc`: context, question, options; the v5.1 pool
+  only, in its content hash; `view_v5` drops it so the v5 pool's hash is
+  unchanged). Its options are asked in the order
+  `arena_sets.remix_perm(spec key, question id, n)`: positions sorted by
+  HMAC-SHA256(spec key, "<REMIX_DOMAIN>:<id>:<round>:<i>"), the first
+  non-identity round. The spec key (`v5_epoch.spec_nonce`) exists only from the
+  epoch boundary, after every head the spec judges was committed.
+  `arena_sets.remix_item` re-renders the prompt and route text from the row
+  (`format_prompt`, `route_text`) and writes the gold, the same option's new
+  index, in its dataset's form (`REMIX_GOLD_STYLE`). The identity order gives
+  back the item exactly (checked on all 51,729 remixable items of the pool).
+- **The spec** (`exam_v5.ExamSpec`) carries `remix` {question: order} for the
+  questions it takes and `emb`, the sha256 of the embeddings the picks were
+  made on. The TD calls and grades each remixed cell as `remix_item(item,
+  order)` (`tee/harness._run_benchmark_v5`); B*'s cells are the same variants.
+- **The embeddings** (`fugal_subnet/epoch_embeddings.py`). No pinned file can
+  hold a remixed text's row, so each exam's candidates (remixed or not) are
+  embedded when the spec is built, with the pinned success profile on CPU,
+  batch 1, one thread (`epoch_embeddings.compute`; for an unremixed text this
+  is the pinned v5 file's row bit for bit). A forward pass is not identical
+  on every CPU, so one set of bytes is used: the root writes
+  `<netuid>/emb/<exam epoch id>.bin` to its bucket (create-only), reads it
+  back and uses those bytes; every other validator computes its own rows,
+  fetches the root's (waiting at most `wait_s`), checks they are the same
+  questions and within `TOLERANCE_MAX_ABS` / `TOLERANCE_MIN_COSINE` of its own,
+  and picks on the ROOT's bytes. When they cannot be had or are not close the
+  epoch is not scored there (`neurons/validator.V5EmbeddingsMissing`, as
+  `V5HeadsMissing`), never on rows the root's spec was not built on. A
+  validator with no root and no reference bucket (a chain it runs alone) uses
+  its own rows. The format (`epoch_embeddings.encode`) is canonical; replay
+  reads the published specs (picks included) and never runs the backbone.
+- **Validators load the backbone** from the block (about 3.2 GB of RAM while
+  embedding, a few minutes per exam on one thread). The v5.1 pool's pinned
+  embeddings file is no longer required (`EMBEDDINGS_V5_1_SHA256` stays
+  registered for an optional reference file); the v5 file still serves the
+  specs built before the block.
+
 ### I3 — v5.1: the seat follows the router file (from `FINNEY_V5_1_BLOCK`)
 
 Owner decisions of 2026-11-29 (`docs/decisions/OWNER_DECISIONS.md`): the

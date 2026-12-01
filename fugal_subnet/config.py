@@ -1830,8 +1830,6 @@ OPERATIONAL_ENV_VARS_V5 = (
     "FUGAL_POOL_CACHE_V5",
     "FUGAL_ARENA_CACHE_DIR",
     "FUGAL_EMBEDDINGS_V5_FILE",
-    # v0.11.0: the v5.1 embeddings file (checked against EMBEDDINGS_V5_1_SHA256).
-    "FUGAL_EMBEDDINGS_V5_1_FILE",
 )
 
 # Mechanism 1's consensus inputs, in a list of their own: CONSENSUS_ENV_INPUTS

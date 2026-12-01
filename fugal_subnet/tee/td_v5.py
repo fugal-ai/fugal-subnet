@@ -252,6 +252,8 @@ class V5EpochInputs:
     pool: tuple = ()                 # the v5 pool (arena_sets), every v5 call's question
     budget_s: float = EXAM_BUDGET_S
     call_deadline_s: int = EXAM_CALL_DEADLINE_S
+    # The epoch's task profile's answer budget (task_profile; None: each entry's max_tokens).
+    answer_budget: int | None = None
 
     def menu(self):
         return self.v4.menu()
@@ -297,8 +299,11 @@ class V5Session:
         v4_inputs = self.v4.inputs_for(epoch)
         if getattr(v4_inputs, "challenge", None) is not None:
             v4_inputs = dataclasses.replace(v4_inputs, challenge=None)
+        from fugal_subnet import task_profile
+        profile = task_profile.profile_for(epoch, self.v51_block)
         return V5EpochInputs(epoch=epoch, v4=v4_inputs, exam=self.exam(epoch),
-                             pool=self.pool_for(epoch))
+                             pool=self.pool_for(epoch), call_deadline_s=profile.deadline_s,
+                             answer_budget=profile.answer_budget)
 
     def pool_for(self, epoch: int) -> tuple:
         """The pool epoch `epoch`'s calls are made and graded on: the v5.1

@@ -70,7 +70,16 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     # by pool_manifest_v5.json's content hash, below).
     # v0.11.0: the v5.1 caps (the v5 pool is the v5.1 pool cut to CAP_TOTAL's caps).
     "fugal_subnet.benchmarks.arena_sets": ("POOL_SALT", "CAP_TOTAL", "CAP_TOTAL_V5_1",
-                                           "CAP_FLOOR"),
+                                           "CAP_FLOOR",
+                                           # v5.1's exam remix: what is remixed, how its gold
+                                           # is written, the order's domain
+                                           "REMIX_DATASETS", "REMIX_GOLD_STYLE",
+                                           "REMIX_DOMAIN"),
+    # v5.1: the task profiles (pool era, remix, answer budget, deadline, coverage layout)
+    "fugal_subnet.task_profile": ("PROFILES",),
+    # v5.1: the exam embeddings agreed with the root (format and tolerance)
+    "fugal_subnet.epoch_embeddings": ("FORMAT", "DIM", "TOLERANCE_MAX_ABS",
+                                      "TOLERANCE_MIN_COSINE", "MAX_ARTIFACT_BYTES"),
     "fugal_subnet.seat_v5": (
         "TAKE_MARGIN", "UPGRADE_MARGIN", "N_MIN", "N0", "CONTENDERS_MAX", "SEAT_SHARES",
         "HISTORY_MAX", "TAKE_UNITS", "UPGRADE_UNITS", "PAID_FRACTION",
@@ -169,12 +178,7 @@ def problems(package: Path | None = None, cfg=None) -> list[str]:
     if not pin or pin == "TBD":
         out.append("config.EMBEDDINGS_V5_SHA256 is not pinned (TBD): build and publish the v5 "
                    "routing embeddings, then pin their sha256 and EMBEDDINGS_V5_URL")
-    # v0.11.0: a release that compiles the v5.1 block must ship the v5.1 embeddings' pin
-    # and URL (a node with the block refuses to start without them).
-    if getattr(cfg, "FINNEY_V5_1_BLOCK", None) is not None:
-        pin51 = getattr(cfg, "EMBEDDINGS_V5_1_SHA256", None)
-        if not pin51 or pin51 == "TBD" or not getattr(cfg, "EMBEDDINGS_V5_1_URL", None):
-            out.append("FINNEY_V5_1_BLOCK is compiled but config.EMBEDDINGS_V5_1_SHA256 / "
-                       "EMBEDDINGS_V5_1_URL are not: build and publish the v5.1 routing "
-                       "embeddings (rows for the v5 pool copied from the v5 file), then pin them")
+    # v0.11.0: an exam from the v5.1 block is picked on embeddings computed for it and
+    # agreed with the root (epoch_embeddings); no v5.1 embeddings file is required
+    # (EMBEDDINGS_V5_1_SHA256 stays registered, an optional reference file for miners).
     return out

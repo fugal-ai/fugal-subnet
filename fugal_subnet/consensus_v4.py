@@ -942,6 +942,12 @@ NOT_SCANNED: dict[str, str] = {
                              "exam; its constants are in the v5 section (consensus_v5.REGISTERED)",
     "fugal_subnet.v5_node": "protocol v5 only: a validator's v5 state on disk (operational: the "
                             "kept head files' size bound and name pattern decide no score)",
+    "fugal_subnet.task_profile": "protocol v5 only: an epoch's task profile (the v5.1 exam "
+                                 "remix); its profiles are in the v5 section "
+                                 "(consensus_v5.REGISTERED)",
+    "fugal_subnet.epoch_embeddings": "protocol v5.1 only: the exam's embeddings agreed with the "
+                                     "root; its format and tolerance are in the v5 section "
+                                     "(consensus_v5.REGISTERED)",
 }
 
 # The pinned files a v4 epoch reads, by role: (path under fugal_subnet/,

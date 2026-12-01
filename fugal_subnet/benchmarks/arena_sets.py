@@ -597,15 +597,117 @@ def question_id(row) -> str:
     return f"arena_{ra_dataset_of(row['ra_name'])}_{h}"
 
 
+def _remixable_row(row) -> bool:
+    """A row whose options the exam remix may permute (REMIX_DATASETS, not the chess
+    multiple choice, at least two options, a gold that names one of them)."""
+    key = ra_dataset_of(row["ra_name"])
+    if key not in REMIX_DATASETS or "ChessInstruct" in row["ra_name"]:
+        return False
+    opts = row["Options"]
+    if len(opts) < 2 or len(opts) > 26:
+        return False
+    try:
+        return 0 <= _gold_index(key, row["Answer"]) < len(opts)
+    except ValueError:
+        return False
+
+
 def to_item(row) -> dict:
     key = ra_dataset_of(row["ra_name"])
     meta = {"ra_dataset": key, "ra_name": row["ra_name"], "source": row["source"],
             "source_id": row["source_id"]}
     if row["Metadata"]:
         meta["ra_metadata"] = row["Metadata"]
+    if _remixable_row(row):
+        # What remix_item re-renders a remixed item from (the v5.1 pool; view_v5 drops it).
+        meta["mc"] = {"context": row["Context"], "question": row["Question"],
+                      "options": [str(o) for o in row["Options"]]}
     return {"question_id": question_id(row), "benchmark": f"arena_{key}",
             "prompt": format_prompt(row), "route_text": route_text(row), "gold": row["Answer"],
             "grader_id": "arena", "metadata": meta}
+
+
+# --- the exam remix (protocol v5.1, task_profile.ARENA_V5_1) ------------------------------------
+# From the v5.1 block an exam item of these datasets is asked with its options in an order
+# drawn after the heads it judges were committed (the spec key, exam_v5/v5_epoch): routers
+# are scored on variants that did not exist when they were committed. The datasets are the
+# multiple-choice ones graded by the letter of the chosen option (graders_arena MCQ); the
+# gold is the chosen option's index in one of three written forms (REMIX_GOLD_STYLE).
+REMIX_DATASETS = frozenset({
+    "MMLUPro", "MMLU", "MedMCQA", "PubMedQA", "OpenTDB", "GeoBench", "MusicTheoryBench",
+    "SocialiQA", "Ethics", "MathQA", "SuperGLUE-CausalReasoning"})
+REMIX_GOLD_STYLE = {"MathQA": "letter_lower", "SuperGLUE-CausalReasoning": "float"}
+REMIX_DOMAIN = "fugal-exam-remix-v5.1"
+
+
+def _gold_index(key: str, gold) -> int:
+    style = REMIX_GOLD_STYLE.get(key, "index")
+    g = str(gold)
+    if style == "letter_lower":
+        if len(g) != 1 or not "a" <= g <= "z":
+            raise ValueError(f"a {key} gold is a lowercase letter, got {g!r}")
+        return ord(g) - ord("a")
+    if style == "float":
+        v = float(g)
+        if v != int(v) or f"{float(int(v))}" != g:
+            raise ValueError(f"a {key} gold is an integer written as a float, got {g!r}")
+        return int(v)
+    if not g.isdigit() or str(int(g)) != g:
+        raise ValueError(f"a {key} gold is an option index, got {g!r}")
+    return int(g)
+
+
+def _gold_of(key: str, index: int) -> str:
+    style = REMIX_GOLD_STYLE.get(key, "index")
+    if style == "letter_lower":
+        return chr(ord("a") + index)
+    if style == "float":
+        return f"{float(index)}"
+    return str(index)
+
+
+def remixable(item: dict) -> bool:
+    """True when `item` carries the multiple-choice structure remix_item permutes."""
+    meta = item.get("metadata") or {}
+    mc = meta.get("mc")
+    return (isinstance(mc, dict) and meta.get("ra_dataset") in REMIX_DATASETS
+            and isinstance(mc.get("options"), list) and len(mc["options"]) >= 2)
+
+
+def remix_perm(key: bytes, question_id: str, n: int) -> tuple[int, ...]:
+    """The option order of a remixed question: positions 0..n-1 sorted by
+    HMAC-SHA256(key, "<REMIX_DOMAIN>:<question id>:<round>:<i>"), the first round whose order
+    is not the identity. `perm[j]` is the original index of the option asked j-th. Pure."""
+    import hmac
+
+    if n < 2:
+        raise ValueError("a remix needs at least two options")
+    for rnd in range(64):
+        order = tuple(sorted(range(n), key=lambda i: hmac.new(
+            key, f"{REMIX_DOMAIN}:{question_id}:{rnd}:{i}".encode(), hashlib.sha256).digest()))
+        if order != tuple(range(n)):
+            return order
+    raise RuntimeError("no non-identity order in 64 rounds")    # probability < 2^-64
+
+
+def remix_item(item: dict, perm) -> dict:
+    """`item` asked with its options in the order `perm` (remix_perm): the prompt and route
+    text re-rendered from the stored row (format_prompt, route_text) and the gold remapped to
+    the same option in its dataset's written form. Pure; the identity order gives back the
+    item's own prompt, route text and gold."""
+    if not remixable(item):
+        raise ValueError(f"{item.get('question_id')} carries no multiple-choice structure")
+    meta = item["metadata"]
+    mc, key = meta["mc"], meta["ra_dataset"]
+    opts = list(mc["options"])
+    perm = tuple(int(i) for i in perm)
+    if sorted(perm) != list(range(len(opts))):
+        raise ValueError(f"{item['question_id']}: {perm} is not an order of {len(opts)} options")
+    old = _gold_index(key, item["gold"])
+    row = {"ra_name": meta["ra_name"], "Context": mc["context"], "Question": mc["question"],
+           "Options": [opts[i] for i in perm], "Answer": "", "Metadata": {}}
+    return {**item, "prompt": format_prompt(row), "route_text": route_text(row),
+            "gold": _gold_of(key, perm.index(old))}
 
 
 def code_items(v3_pool: list[dict]) -> list[dict]:
@@ -703,6 +805,14 @@ def _justice_gold_v5(item: dict) -> dict:
     return {**item, "gold": "1" if gold == "0" else "0"}
 
 
+def _without_mc(item: dict) -> dict:
+    """`item` without the v5.1 remix's stored row (v5's pool has none)."""
+    meta = item.get("metadata") or {}
+    if "mc" not in meta:
+        return item
+    return {**item, "metadata": {k: v for k, v in meta.items() if k != "mc"}}
+
+
 def view_v5(pool: list[dict], weights: dict[str, int] | None = None) -> list[dict]:
     """The v5 pool from the v5.1 pool: per dataset the first CAP_TOTAL caps in the pool's
     order (sha256(POOL_SALT:question_id)), Ethics_justice with v5's gold. Pure; equals
@@ -715,7 +825,7 @@ def view_v5(pool: list[dict], weights: dict[str, int] | None = None) -> list[dic
     out = []
     for key, items in sorted(by_key.items()):
         chosen = sorted(items, key=lambda q: _order(q["question_id"]))[:caps.get(key, CAP_FLOOR)]
-        out.extend(_justice_gold_v5(q) for q in chosen)
+        out.extend(_justice_gold_v5(_without_mc(q)) for q in chosen)
     out.sort(key=lambda q: q["question_id"])
     return out
 
@@ -827,7 +937,10 @@ def content_hash(pool: list[dict]) -> str:
         h.update(json.dumps([q["question_id"], q["prompt"], q["route_text"],
                              json.dumps(q["gold"], sort_keys=True, default=str), q["grader_id"],
                              q["benchmark"], meta.get("ra_dataset", ""),
-                             json.dumps(meta.get("checker"), sort_keys=True, default=str)],
+                             json.dumps(meta.get("checker"), sort_keys=True, default=str)]
+                            # v5.1: the remix's stored row, only on items that carry one (v5's
+                            # pool has none, so its hash is what it was)
+                            + ([json.dumps(meta["mc"], sort_keys=True)] if "mc" in meta else []),
                             separators=(",", ":"), sort_keys=True).encode("utf-8"))
         h.update(b"\n")
     return h.hexdigest()

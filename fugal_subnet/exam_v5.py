@@ -175,6 +175,11 @@ class ExamSpec:
     cells: tuple[tuple[str, str], ...]
     ring: tuple[tuple[str, str], ...]
     assignment: Mapping[tuple[str, str], tuple[str, ...]] = field(default_factory=dict)
+    # v5.1 (the exam remix, task_profile.ARENA_V5_1): {question: the option order it is
+    # asked in (arena_sets.remix_perm)} and the sha256 of the epoch embeddings artifact the
+    # picks were made on (epoch_embeddings). Both absent from a v5 spec's JSON ("" / {}).
+    remix: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    emb: str = ""
 
     def to_json(self) -> str:
         doc = {
@@ -187,6 +192,9 @@ class ExamSpec:
             "ring": [list(r) for r in self.ring],
             "assignment": [[q, e, list(self.assignment[(q, e)])] for q, e in self.cells],
         }
+        if self.emb:
+            doc["emb"] = self.emb
+            doc["remix"] = [[q, [int(i) for i in self.remix[q]]] for q in sorted(self.remix)]
         return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
     def spec_hash(self) -> str:
@@ -207,11 +215,23 @@ class ExamSpec:
                       for q, e, hks in d["assignment"]}
         if set(assignment) != set(cells):
             raise ValueError("the spec's assignment does not cover exactly its cells")
+        emb, remix = "", {}
+        if "emb" in d or "remix" in d:
+            emb = d.get("emb")
+            if not isinstance(emb, str) or len(emb) != 64 or any(
+                    c not in "0123456789abcdef" for c in emb):
+                raise ValueError("a v5.1 spec names its embeddings artifact by sha256")
+            remix = {str(q): tuple(int(i) for i in p) for q, p in d.get("remix", [])}
+            qset = set(questions)
+            for q, p in remix.items():
+                if q not in qset or len(p) < 2 or sorted(p) != list(range(len(p))):
+                    raise ValueError(f"the spec's remix of {q[:24]} is not an order of an "
+                                     "exam question's options")
         spec = cls(epoch=int(d["epoch"]), questions=questions, picks=picks,
                    baseline=str(d["baseline"]),
                    baseline_questions=tuple(str(q) for q in d["baseline_questions"]),
                    cells=cells, ring=tuple((str(h), str(c)) for h, c in d["ring"]),
-                   assignment=assignment)
+                   assignment=assignment, remix=remix, emb=emb)
         if spec.to_json() != s:
             raise ValueError("the exam spec is not in its canonical form")
         return spec
@@ -290,7 +310,8 @@ def _pickers(cells: Iterable[tuple[str, str]], questions: Sequence[str],
 def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]],
                menu: Iterable[str], pool: Sequence[str], ring: Iterable[tuple[str, str]],
                baseline: str, *, owners: Mapping[str, str] | None = None,
-               v51: bool = False) -> ExamSpec:
+               v51: bool = False, remix: Mapping[str, Sequence[int]] | None = None,
+               emb: str = "") -> ExamSpec:
     """One epoch's exam spec.
 
     `pool` is the candidate question ids in exam order (`draw_exam`, with
@@ -303,7 +324,11 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
     `v51` (protocol v5.1 for this exam's epoch, v5_rules): the exam is
     sized by referees and each cell is filled first from coldkeys whose own
     contender did not pick it; `owners` is {contender head: its owner's
-    coldkey} (the head book). False is v5's spec, byte for byte."""
+    coldkey} (the head book). False is v5's spec, byte for byte.
+
+    `remix` / `emb` (v5.1's exam remix, v5_epoch.next_spec): the option order of each
+    remixed candidate and the sha256 of the embeddings the picks were made on; the spec
+    keeps the orders of the questions it takes. Empty / "" is a spec without a remix."""
     entries = set(str(e) for e in menu)
     base = str(baseline) if str(baseline) in entries else _NO_PICK
     pool = [str(q) for q in pool]
@@ -349,7 +374,10 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
         baseline=base,
         baseline_questions=questions[:EXAM_BASELINE_QUESTIONS] if base else (),
         cells=cells_t, ring=ring_t,
-        assignment=_assign(nonce, cells_t, ring_t, votes, pickers=pickers))
+        assignment=_assign(nonce, cells_t, ring_t, votes, pickers=pickers),
+        remix={q: tuple(int(i) for i in (remix or {})[q]) for q in questions
+               if q in (remix or {})} if emb else {},
+        emb=str(emb))
 
 
 def assigned_cells(spec: ExamSpec, hotkey: str) -> list[tuple[str, str]]:

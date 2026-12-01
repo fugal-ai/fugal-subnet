@@ -2118,7 +2118,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     published=v4_view,
                     pooled=_v4_pool(v4_menu.state, verified_proofs=verified_proofs,
                                     expected=v4_expected, coldkey_of=coldkey_of, nonce=nonce,
-                                    flagged=frozenset(), shares=v4_shares))
+                                    flagged=frozenset(), shares=v4_shares,
+                                    dense=getattr(v5_exam[0], "coverage", None) is not None))
                 d = v2_result.decision
                 logger.info("v5 seat: %s, holder %s, history %s, paid %s, B* %s", d.event,
                             (d.holder or "none")[:16], [h[:12] for h in d.history],
@@ -4195,7 +4196,8 @@ def _v5_uid_checks(checks, expected, slice_gold: dict, gold_answers: dict):
 def _v5_gold(slice_gold: dict, gold_answers: dict, expected) -> dict:
     """The gold a v5 proof is graded against: the slice's, its coverage
     questions' and its exam cells' questions'."""
-    extra = set(expected.v4.exploration) | {q for q, _e in expected.exam_cells}
+    extra = (set(expected.v4.exploration) | {q for q, _e in expected.exam_cells}
+             | {q for q, _e in (expected.dense_cells or ())})
     return {**slice_gold, **{q: gold_answers[q] for q in sorted(extra) if q in gold_answers}}
 
 
@@ -4241,6 +4243,14 @@ def _v5_era(v5_inputs: _V5Inputs, epoch: int) -> _V5Era:
     if eras is None:
         return _V5Era(v5_inputs.pool, v5_inputs.gold, v5_inputs.exam_by_dataset)
     return _V5Era(*eras.view(int(epoch)))
+
+
+def _v5_cover(v5_inputs: _V5Inputs, epoch: int) -> dict:
+    """The coverage part of epoch `epoch`'s era pool by dataset
+    (arena_sets.partition): what v5.1's dense coverage draws from."""
+    from fugal_subnet.benchmarks import arena_sets
+
+    return arena_sets.partition(_v5_era(v5_inputs, epoch).pool)[1]
 
 
 def _v5_category_of(v5_inputs: _V5Inputs | None) -> dict:
@@ -4496,7 +4506,9 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
                                           *(r.spec for r in node.records), spec]),
             v51_block=v51_block,
             items_of=exam_era.gold.__getitem__ if remix_on else None,
-            embed_of=epoch_embedder.embed if remix_on else None)
+            embed_of=epoch_embedder.embed if remix_on else None,
+            # v5.1: the dense coverage is drawn from that era's coverage part
+            cover_by_dataset=_v5_cover(v5_inputs, epoch_index + v5_epoch.SPEC_LAG))
     except Exception as e:  # noqa: BLE001 - no exam then; never the epoch
         from fugal_subnet.epoch_embeddings import EpochEmbeddingsUnavailable
         if isinstance(e, EpochEmbeddingsUnavailable):
@@ -4587,19 +4599,28 @@ def _v4_odds_input(*, base, state, shares, expected: dict, verified_proofs: dict
 
 
 def _v4_pool(state, *, verified_proofs: dict, expected: dict, coldkey_of: dict, nonce: bytes,
-             flagged, shares=None) -> list:
+             flagged, shares=None, dense: bool = False) -> list:
     """The epoch's pooled exploration pairs under v4 (explore_pool.pool_pairs
     with both weight tables of the menu's shares and the v4 operator cap). A
     pair is private when its question is in that hotkey's private set
-    (V4Expected.private_ids)."""
+    (V4Expected.private_ids).
+
+    `dense` (v5.1, the epoch's spec carries dense coverage): a non-private
+    pair is a dense cell, drawn for EVERY full entry, so it weighs
+    WEIGHT_SCALE (its entry's inclusion probability is one on the dense
+    questions), not the cost shares' weight; dense cells are not private, so
+    no operator cap cuts them. The provisional entries' scattered cells keep
+    the private table."""
     from fugal_subnet import epoch_plan, explore_pool
+    from fugal_subnet.explore_weights import WEIGHT_SCALE
 
     if shares is None:
         shares = epoch_plan.explore_shares_v4(state)
     answers = _v4_answers(verified_proofs, expected, coldkey_of)
+    weights = ({e: WEIGHT_SCALE for e in state.ids()} if dense else shares.shared_weights())
     return explore_pool.pool_pairs(
         answers, nonce=nonce, coldkey_cap=explore_pool.coldkey_cap(4), flagged=flagged,
-        weights=shares.shared_weights(), private_weights=shares.private_weights())
+        weights=weights, private_weights=shares.private_weights())
 
 
 def _v4_counted_heads(seat, senior_bars) -> list[str]:

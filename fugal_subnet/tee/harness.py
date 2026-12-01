@@ -588,7 +588,10 @@ def _run_benchmark_v5(*, nonce, head_bytes, benchmark_pool, proxy, epoch_id, sou
        not called (as under v4).
     3. The calls: this hotkey's exam cells (`v5.exam.cells`, the root's spec
        checked in td_v5.ExamPolicy), then its coverage cells
-       (td_v5.coverage_v5, disjoint from the spec's questions), started in
+       (td_v5.coverage_plan: the spec's dense cells for this hotkey when the
+       spec carries dense coverage, then td_v5.coverage_v5's draw, disjoint
+       from the spec's questions, only on provisional entries in that case),
+       started in
        that order. None is started more than `v5.budget_s` after the first
        (`not_started`) and every one is held to at most `v5.call_deadline_s`,
        so the proof is ready before the validators' collection whatever a
@@ -661,8 +664,14 @@ def _run_benchmark_v5(*, nonce, head_bytes, benchmark_pool, proxy, epoch_id, sou
             logger.warning("Epoch %d: %d of this hotkey's %d exam cells name a question not in "
                            "this TD's pool or an entry not on the epoch's menu: not called",
                            v5.epoch, missing, len(exam.cells))
-    coverage = td_v5.coverage_v5(nonce_bytes, v5_pool, spec_questions | set(exam_qids),
-                                 state, hotkey)
+    dense, coverage = td_v5.coverage_plan(nonce_bytes, v5_pool, spec_questions | set(exam_qids),
+                                          state, hotkey,
+                                          spec=exam.spec if exam is not None else None)
+    # v5.1: the spec's dense coverage cells first (td_v5.coverage_plan already
+    # keeps only those in the pool and on the menu), then the scattered cells
+    # (all of them before v5.1; only provisional entries' from it).
+    for qid, eid in dense:
+        scheduled.append((pool_by_id[qid], eid, "coverage", requests[eid], eid))
     for qid in sorted(coverage):
         eid = coverage[qid]
         if eid not in requests:

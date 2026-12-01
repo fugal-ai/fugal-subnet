@@ -352,6 +352,11 @@ class V5Expected:
     v4: V4Expected
     spec_hash: str | None
     exam_cells: frozenset
+    # v5.1: the dense coverage cells (question, entry) this hotkey labels
+    # (td_v5.coverage_plan), None before v5.1. With them, `v4.coverage` holds
+    # only the scattered cells on provisional entries, and the coverage is
+    # checked as a set of cells (`_v5_coverage_check`), not a {question: entry} map.
+    dense_cells: frozenset | None = None
 
 
 def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: str,
@@ -380,11 +385,14 @@ def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: st
         on_menu = set(state.ids())
         cells = frozenset((q, e) for q, e in assigned_cells(spec, hotkey)
                           if q in in_pool and e in on_menu)
-    coverage = td_v5.coverage_v5(nonce, pool, spec_q, state, hotkey, index=index)
+    dense, coverage = td_v5.coverage_plan(nonce, pool, spec_q, state, hotkey, spec=spec,
+                                          index=index)
     v4 = V4Expected(state=state, menu_hash=ms.menu_hash(state), hotkey=hotkey, shared={},
                     cost_aware={}, coverage=dict(coverage), challenge=())
+    dense_cov = getattr(spec, "coverage", None) if spec is not None else None
     return V5Expected(v4=v4, spec_hash=(spec.spec_hash() if spec is not None else None),
-                      exam_cells=cells)
+                      exam_cells=cells,
+                      dense_cells=frozenset(dense) if dense_cov is not None else None)
 
 
 def questions_hash_v5(v5: V5Expected) -> str:
@@ -419,6 +427,22 @@ def _v5_exam_check(proof: BenchmarkProof, v5: V5Expected) -> str | None:
         missing = len(set(v5.exam_cells) - set(got))
         extra = len(set(got) - set(v5.exam_cells))
         return (f"The exam calls are not this hotkey's assigned cells ({missing} missing, "
+                f"{extra} not assigned)")
+    return None
+
+
+def _v5_coverage_check(proof: BenchmarkProof, v5: V5Expected) -> str | None:
+    """v5.1 with dense coverage: the coverage calls are exactly this hotkey's
+    dense cells and its scattered cells on provisional entries, as a set of
+    (question, entry) cells, each once."""
+    want = set(v5.dense_cells or ()) | set(v5.v4.coverage.items())
+    got = [(r.question_id, r.routed_model) for r in proof.exploration_results]
+    if len(got) != len(set(got)):
+        return f"{len(got) - len(set(got))} coverage cells answered twice"
+    if set(got) != want:
+        missing = len(want - set(got))
+        extra = len(set(got) - want)
+        return (f"The coverage calls are not this hotkey's coverage cells ({missing} missing, "
                 f"{extra} not assigned)")
     return None
 
@@ -825,7 +849,11 @@ def verify_proof(
     #     what the epoch's menu and the nonce assign (V4Expected).
     if v4 is not None:
         for check in (_v4_route_check, _v4_exploration_check):
-            why = check(proof, v4)
+            if (check is _v4_exploration_check and v5 is not None
+                    and v5.dense_cells is not None):
+                why = _v5_coverage_check(proof, v5)
+            else:
+                why = check(proof, v4)
             if why:
                 return VerifyResult(False, why)
 

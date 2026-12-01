@@ -15,7 +15,10 @@ replaces its challenge and its random exploration with two kinds of calls:
    validator recomputes from the same published inputs.
 2. **Coverage cells.** COVERAGE_CALLS cells of the pool's coverage part,
    drawn for this hotkey (`coverage_v5`): the training labels that let a new
-   or unpicked entry be learned at all.
+   or unpicked entry be learned at all. With dense coverage (the spec's
+   `coverage`, dense_coverage; `coverage_plan`), the spec's dense cells
+   assigned to this hotkey instead, plus its drawn cells on provisional
+   entries only.
 
 Every v5 call is on the v5 pool (benchmarks/arena_sets.py), sent the
 question's templated prompt and graded by graders_arena (`grade_y`).
@@ -218,6 +221,32 @@ def coverage_v5(nonce: bytes, pool: list[dict], excluded_ids: set[str], state, h
         return {}
     shares = epoch_plan.explore_shares_v4(state)
     return assign_by_share(coverage_nonce(mine), [by_id[q] for q in chosen_ids], shares.coverage)
+
+
+def coverage_plan(nonce: bytes, pool: list[dict], excluded_ids: set[str], state, hotkey: str,
+                  spec=None, index=None) -> tuple[list[tuple[str, str]], dict[str, str]]:
+    """(dense cells, scattered cells) this hotkey labels as coverage.
+
+    Before v5.1, or with no spec, or a spec without dense coverage
+    (`ExamSpec.coverage` None): no dense cells and `coverage_v5`'s draw.
+    With the spec's dense coverage (v5.1, dense_coverage): the spec's cells
+    assigned to this hotkey whose question is in the pool and whose entry is
+    on the epoch's menu (as exam cells: an entry retired since the spec was
+    built is not called), and of `coverage_v5`'s draw only the cells on
+    PROVISIONAL entries (a new entry's join labels). The TD and every
+    validator call this one function."""
+    scattered = coverage_v5(nonce, pool, excluded_ids, state, hotkey, index=index)
+    dense_cov = getattr(spec, "coverage", None) if spec is not None else None
+    if dense_cov is None:
+        return [], scattered
+    from fugal_subnet import dense_coverage
+
+    in_pool = {str(q["question_id"]) for q in pool}
+    on_menu = set(state.ids())
+    provisional = {e.id for e in state.entries if e.provisional}
+    dense = [(q, e) for q, e in dense_coverage.cells_for(dense_cov, hotkey)
+             if q in in_pool and e in on_menu]
+    return dense, {q: e for q, e in scattered.items() if e in provisional}
 
 
 def grade_y(question: dict, text: str) -> int:

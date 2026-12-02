@@ -270,7 +270,10 @@ def test_the_next_menu_is_read_at_its_boundary_like_every_node(monkeypatch):
     assert validator._v5_spec_menu(node, _Chain(0), epoch=301, blocks_per_epoch=360,
                                    retry_s=0) == "S"
     assert waited == [301 * 360] and node.calls == [301, 301]
+    # ten tries by default: five failures are survived, ten are not
     assert validator._v5_spec_menu(_Node(fail=5), _Chain(0), epoch=301, blocks_per_epoch=360,
+                                   retry_s=0) == "S"
+    assert validator._v5_spec_menu(_Node(fail=10), _Chain(0), epoch=301, blocks_per_epoch=360,
                                    retry_s=0) is None
     assert validator._v5_spec_menu(_Node(state=None), _Chain(0), epoch=301,
                                    blocks_per_epoch=360, retry_s=0) is None

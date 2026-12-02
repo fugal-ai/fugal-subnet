@@ -4877,12 +4877,15 @@ class _RootJoins:
 
 
 def _v5_spec_menu(menu_node, subtensor, *, epoch: int, blocks_per_epoch: int,
-                  attempts: int = 3, retry_s: float = 12.0):
+                  attempts: int = 10, retry_s: float = 30.0):
     """v0.12.0: MenuState(epoch) as every node reads it at its boundary
     (menu_publish.MenuNode.at_boundary: the root's menu commitment and its
     join delta for `epoch`), for the exam spec of epoch + 1
     (v5_epoch.spec_menu_epoch). Waits for the boundary block; None when the
-    menu cannot be read (the spec is then not built here). Never raises."""
+    menu cannot be read (the spec is then not built here). Never raises.
+    Retries for about 4.5 minutes (10 tries, 30 s apart): a node with no spec for
+    k+2 draws different candidates for k+3 and skips scoring one epoch before it
+    resyncs (rehearsal_v012, 2026-12-01), so a transient RPC error must not cost it."""
     if menu_node is None:
         return None
     try:

@@ -114,7 +114,9 @@ def scenario_v011_resume(dr, report, subtensor, netuid, wallets, procs_out, args
     first = str(start_idx * bpe)
     blocks = {"FUGAL_V2_ACTIVATION_BLOCK": first, "FUGAL_V3_ACTIVATION_BLOCK": first,
               "FUGAL_V4_ACTIVATION_BLOCK": first, "FUGAL_V5_ACTIVATION_BLOCK": str(A * bpe),
-              "FUGAL_V5_1_BLOCK": str(B * bpe)}
+              "FUGAL_V5_1_BLOCK": str(B * bpe),
+              # v0.12.0: v5.1 and v5.1.1 switch at the same block (one switch).
+              "FUGAL_V5_1_1_BLOCK": str(B * bpe)}
     base = {**blocks,
             "PATH": path, "CLOUDSDK_CONFIG": no_gcloud,
             "FUGAL_OPENROUTER_BASE": f"http://127.0.0.1:{w4.STUB_PORT}/v1",

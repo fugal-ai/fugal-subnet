@@ -72,6 +72,19 @@ These are non-negotiable. Violating any of them breaks the subnet:
    changing anything that affects scoring, determinism, or the miner interface.
    A consensus-affecting change updates it and adds an executable check.
 
+10. **Owner decisions are locked: `docs/decisions/OWNER_DECISIONS.md`.** It
+   lists what the subnet owner has decided, with dates and reasons. Never
+   change, weaken or drop a locked decision, and never let a redesign silently
+   lose a decided feature (v5 lost v4's ~144-minute new-model path this way).
+   If a change would touch one, stop and ask the owner. Changing one takes,
+   in the same pull request: the register row, its `locked-constants` line
+   when it names a constant, the `OWNER_DECISIONS_SHA256` pin in
+   `scripts/check_safety_invariants.py` with a dated history line, and the
+   owner's approval. CI's `check_owner_decisions` fails the build when a
+   named constant drifts from the register or the register changes without
+   its pin. `docs/HOW_IT_WORKS.md` explains the current system in plain
+   English and is updated with every release.
+
 ## SDK Version
 
 Bittensor SDK v10.x (10.0.0 - 10.x). Key behaviors:
@@ -158,6 +171,7 @@ Bittensor SDK v10.x (10.0.0 - 10.x). Key behaviors:
 ### Orchestrators
 - `neurons/validator.py` → the epoch loop: block-aligned, state-persistent, retried epochs are idempotent; picks v1 or v2 per epoch
 - `neurons/miner.py` → serves the head and proofs; holds a v2 head until the last v1 boundary, then commits it
+- `fugal_subnet/auto_propose.py` → v0.12.0, miner-side and operational: each epoch the miner proposes the newest model on OpenRouter's public listing the rules would admit (on by default, `--no-auto-propose`; an explicit `--v4-proposal` wins); no validator imports it
 
 ### Support
 - `epoch_logger.py`, `logging_setup.py` → structured JSONL epoch logs; logging that survives importing bittensor

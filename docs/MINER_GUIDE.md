@@ -148,8 +148,42 @@ as one shared direction plus a per-entry part (`W_m = w0 + V_m`, trained
 jointly) predicted better than rows fitted independently, by 0.40 Brier
 points (95% interval 0.12 to 0.68) on the seat's pooled pairs and 0.68 (0.52
 to 0.84) on raw exploration cells. Today's format holds such a head as it
-is: export `w0 + V_m` as row m. A 64-wide hidden layer or a different
-embedding model did not help at public-data scale.
+is: export `w0 + V_m` as row m. A different embedding model did not help.
+A hidden layer is now optional (v0.12.0, below): on held-out v5 pool
+questions a capped 64-wide hidden layer beat a capped linear head by +4.0
+Arena points [+2.0, +6.0], but on 771 unseen RouterArena questions the two
+tie (79.04 against 79.10). Use whichever your own exams favour.
+
+### Head format 2 and the row-norm caps (v0.12.0, from the v5.1.1 block)
+
+From protocol v5.1.1's block a head may take one of two forms; validators,
+the TD and the miner's startup check read both the same way
+(`head_eval.load_head_v4(v2_rules=True)`; before the block only format 1
+loads, exactly as today):
+
+- **Format 1 (linear):** `W` (rows x 1024), `b` (rows), as before. New: every
+  row of `W` must have L2 norm at most `HEAD_ROW_NORM_CAP_LINEAR`.
+- **Format 2 (hidden layer):** `head_format` = 2 (an integer), `W1` (H x
+  1024, 1 <= H <= 64), `b1` (H), `W2` (rows x H), `b2` (rows). Never together
+  with `W`, `b`. Every row of `W1` and `W2` must have L2 norm at most
+  `HEAD_ROW_NORM_CAP_HIDDEN`.
+  The other fields (`models`, `contract`, `profile_id`, `backbone_revision`,
+  `provenance`, `lam`) are as for format 1; float32 or float64 only.
+
+The logit is z = W2 relu(rn32(W1 h + b1)) + b2, where each hidden unit is
+summed exactly and rounded to float32 (nearest, ties to even) before the
+ReLU (`fugal_subnet/head_v2.py`). Train in float32 and you match it. Picks
+are priced exactly as for a linear head: each entry at its pick cost on the
+epoch's menu. The caps are `HEAD_ROW_NORM_CAP_LINEAR` = 10 and
+`HEAD_ROW_NORM_CAP_HIDDEN` = 3; a head over either is refused.
+
+**No trial.** A format-2 head is examined and can hold or take the seat from the
+block, like a linear head (`HEAD_V2_TRIAL_EPOCHS` = 0).
+
+**Reference trainer.** `scripts/train_head.py --v5 --models <entry ids> ...`
+trains a capped head by projected gradient: `--hidden-units 0` for format 1,
+`--hidden-units 64` for format 2; `--lam` sets the head's own lam. It
+reloads what it writes as validators do.
 
 ## Step 4: Run the Miner
 
@@ -217,10 +251,115 @@ container inside a confidential VM.
 | `--mock/--live` | `--mock` | Mock (default) or live TDX attestation |
 | `--log-level` | `INFO` | Logging level |
 | `--v4-proposal` | unset | Protocol v4 only: a menu entry this miner proposes (JSON). The miner serves it as a document and commits its hash beside its head (below); the root admits it at the next boundary when the rules pass it. Proposing costs nothing: the field measures the entry |
+| `--auto-propose/--no-auto-propose` | on | v0.12.0: each epoch, propose the newest model on OpenRouter's public listing that the rules and the signed list in force would admit (`FUGAL_AUTO_PROPOSE=0` turns it off; an explicit `--v4-proposal` always wins). Public pages only: no key, no model call, no spend. See "Automatic proposals" below |
 | `--v4-state-dir` | `results/v4` | Protocol v4 only: where the TD keeps its last accepted menu and the published set (`FUGAL_V4_STATE_DIR`) |
 | `--v4-anchor` | unset | Protocol v4 only, a last resort: a menu file to start from (`FUGAL_V4_ANCHOR`) |
 | `--v4-challenge` | `0` | Protocol v4 only [PAID when not 0]: the challenge the TD answers each epoch, 0 (none), 500 or 1000 questions (`FUGAL_V4_CHALLENGE`; below) |
 | `--check` | off | Run the startup checks (chain, protocol, v4 options and files, pool, code sandbox, registration), print the `READY:` line and exit (0 when ready); waits for no provisioning, embeds and serves nothing. Every start logs the same line (under v4: the seed, mix and list found, the published-set seed and the reveal it is observed through, the root's hotkey for the first v4 epoch, your proposal and challenge size, and whether the list the image ships allows your proposal) |
+
+### Moving to v0.12.0: new models in about two epochs
+
+<!-- lane: fast joins; the integrator fills the block if it moves off v5.1.1's -->
+
+**Automatic proposals (on by default).** Once an epoch your miner proposes
+the newest model on OpenRouter's public model listing
+(`https://openrouter.ai/api/v1/models`, read with no key) that the root
+would admit (`fugal_subnet/auto_propose.py`):
+
+- its lab and every pinned host are on the signed lab and host list in force
+  (the one your TD's menu names); it is not on the menu in any reasoning
+  setting; its id and your coldkey are not in cooldown; your miner has not
+  seen it fail to join in the last 48 epochs;
+- the request is conservative: one or two hosts from the list that the
+  model's public endpoints page lists with an answer limit, one quantization,
+  no service tier, no fallbacks; effort `medium` when every pinned host takes
+  `reasoning_effort`, else `{"enabled": true}`; it passes the compiled entry
+  rules and the price ceiling at its listed price.
+
+It proposes only when your box served a proof the epoch before (the root
+admits only a proposer with a verified proof), and at most one new proposal
+an epoch: a proposal stays until it joins, is retired, or waits three epochs
+without joining (then this miner leaves that model alone for 48 epochs). It
+calls no model and spends nothing; its log says what it proposed and why,
+and what it passed over. Its state is kept in `auto_propose.json` beside the
+TD's menu (`--v4-state-dir`).
+
+- **Turning it off.** `--no-auto-propose`, or `FUGAL_AUTO_PROPOSE=0`
+  (also `false`, `no`, `off`). An explicit proposal (`--v4-proposal`,
+  `FUGAL_V4_PROPOSAL` or the TD push's `v4_proposal`) always wins: with one,
+  the miner never proposes on its own. A TD's frozen compose takes no
+  environment, so in a TD the push's `v4_proposal` is the way to pin your
+  own choice.
+- **Why the menu does not churn.** Every automatic proposal meets the same
+  admission as a typed one: one join an epoch subnet-wide (two from ten
+  serving hotkeys), one proposal per coldkey an epoch, the join gates
+  (answered share, a category at the accuracy floor, useful, not a sibling,
+  a cost), a 48-epoch cooldown on a refused or failed id and on its
+  proposer's coldkey, and the menu cap of 64 entries. Many miners proposing
+  the same newest model cost nothing: the first admitted takes it, and the
+  rest are `already_on_menu`.
+- **How the proposal changes at run time.** The proposal document was never
+  part of what the TD attests: the miner builds it, serves it from its axon
+  and commits its sha256 beside its head. The automatic proposer swaps that
+  document between epochs and commits the new hash, exactly as restarting
+  with another `--v4-proposal` would; the root checks the bytes by hash and
+  every rule, as always.
+
+**A new model is examined one epoch sooner (from the v5.1.1 block).** The
+exam spec of epoch k + 2 is now built on the menu of k + 1 with its joins
+applied (read at k + 1's boundary, the same on every validator), instead of
+on the menu of k. A model admitted for epoch E (proposed in E - 1) is:
+
+| Epoch | Before v0.12.0 | From the v5.1.1 block |
+|---|---|---|
+| E - 1 | proposed; the root admits it at E's boundary minus 30 blocks | the same |
+| E | provisional; coverage aimed at it (join labels) | the same |
+| E + 1 | provisional, not in the exam | provisional, **in the exam**: a router with a row for it is scored on it |
+| E + 2 | full (decided on E's labels); first in the exam; no coverage label | full; in the exam; **keeps drawn coverage labels** |
+| E + 3 | full; no coverage label (its spec was built on the menu of E + 1, where it was still provisional) | **in the dense coverage**, plus drawn labels until the menu counts 100 pairs |
+| E + 4 | in the dense coverage from here | the same |
+
+A router that already carries a row for the new model (from public priors)
+is examined on it from E + 1, two epochs (about 144 minutes) after the epoch
+it was proposed in; a router retrained on the labels of E (published during
+E + 1) is verified at E + 2 and examined on its update at E + 4. Until a new entry's
+published pair count reaches 100, your TD also keeps its drawn coverage
+cells on it beside the dense ones (it pays for a few more calls on that
+entry, under the same coverage spend cap), so routers get labels for it
+in every epoch after it joins.
+
+### Moving to v0.11.0 (protocol v5.1, block N)
+<!-- lane: exam / cost / coverage: integrator fills N and final details -->
+
+v0.11.0 resumes miner pay, which v0.10.1 had paused. Until block N
+everything runs as before. From N:
+
+- **The exam is remixed.** Each multiple-choice exam question has its answer
+  options shuffled after routers are committed, and the correct letter is
+  remapped. The shuffle comes from the block-hash key that draws the
+  questions. Your router is scored on the remixed text, so train it to
+  recognise the *kind* of question (subject, format, difficulty), not
+  specific question texts. Shuffling does not change how hard a question is;
+  only its text differs.
+- **Dense coverage (v0.11.1, from block 9,642,240, epoch e00026784).** Your TD's coverage calls follow a layout in the exam
+  spec: every menu model answers the same few questions each epoch, spread
+  across miners. The call count and spend cap are unchanged. The grades are
+  published in the reveal, so each epoch adds complete comparisons of every
+  model on those questions to everyone's training data.
+- **Slow calls are priced honestly.** A call that hits the deadline used to
+  count as zero cost. It now counts at an estimate from that model's
+  measured speed. Models that occasionally write very long answers show
+  their true average cost in the menu, and routers see it in pick costs.
+- **Task profile.** Answer budget and call deadline are settings of the exam's
+  task profile. Today: each model's own answer limit and 600 seconds,
+  unchanged.
+- **Re-hosting a menu entry (v0.11.1, from block 9,642,240).** A proposal may name an entry already on the
+  menu, or one retired for failing or disappearing hosts, with new hosts
+  only. If admitted, the entry keeps its id at a new revision, and its cost
+  measurements restart.
+- **Flex tier (v0.11.1, from block 9,642,240).** If the owner's signed host list names Google AI Studio's
+  "flex" tier, Gemini entries can be re-hosted onto it (half price; it can
+  be slower).
 
 ### Moving to protocol v5 (v0.8.0, block 9,585,720)
 
@@ -398,7 +537,9 @@ earlier v4 builds) is refused, naming the field and what replaced it.
   from the push only: a value given both in the push and on the miner's own
   command line or environment stops the miner at start.
 - **Changing them** means a new push, which a TD takes once per start: stop
-  and start the instance, then push again.
+  and start the instance, then push again. (v0.12.0: with no proposal
+  pushed, the miner proposes on its own each epoch; see "Automatic
+  proposals" above.)
 - **An image from before protocol v4** refuses a push that carries any of
   them, as an unknown field. Push such an image without them.
 - **What you see.** After the push the miner logs its `READY:` line with the
@@ -1082,6 +1223,67 @@ measured image, so no operator input reaches it. When a date moves you do
 nothing: no new image, no freeze, no approved entry, no re-provisioning. Only
 a switch whose code is not yet in your image still needs a new image.
 
+## New model in one epoch: add_model_row.py
+
+When a new model joins the menu, a head with no row for it never routes to
+it. `scripts/add_model_row.py` adds that one row to the head you already
+run, without retraining the rest:
+
+```bash
+# The plan and the estimated cost: nothing is called, no key is read ($0)
+python scripts/add_model_row.py --head my_head.npz --model lab/new-model \
+    --hosts host-a --reasoning effort=medium --max-tokens 32000 \
+    --price-in 0.40 --price-out 1.60          # USD per million tokens
+
+# [PAID, at most --max-usd, default $2] call, grade, fit, write
+python scripts/add_model_row.py ... --live --max-usd 2 --out my_head_plus.npz
+```
+
+- **The request** (`--model`, `--hosts`, `--reasoning`, `--max-tokens`) is
+  the menu entry's: copy it from the entry as it appears on the menu (or
+  from your proposal). The entry id is `<model>@<effort>` (or the model alone
+  for a setting with no effort); `--entry` overrides it.
+- **The sample**: `--sample` questions (default 200) of the public v5.1 pool
+  on the exam's mix (each RouterArena dataset by its weight,
+  `exam_v5.draw_exam`). Code questions are left out unless `--allow-code`
+  (they need the code sandbox to grade).
+- **The calls** (`--live` only) are the TD's: the entry's request fields,
+  the harness system prompt and the question's templated prompt, sent to
+  OpenRouter with the key from `~/.fugal/openrouter.key` (read in process,
+  never printed). Each reply is graded by the subnet's arena graders
+  (`td_v5.grade_y`); a failed call is dropped, not counted wrong.
+  `--max-usd` is a hard ceiling: a call starts only if what was billed so far
+  plus every in-flight call's worst case (full answer budget at
+  `--price-out`) fits under it. The labels are written beside the output
+  (`.labels.json`); `--labels` refits from them without calling again.
+- **The fit** touches only the new row. A linear head gets a logistic row on
+  the question embeddings within `HEAD_ROW_NORM_CAP_LINEAR` (10); a format-2
+  head gets a new row of `W2` and `b2` on its frozen hidden layer (the exact
+  activations, `head_v2.activations_exact`) within
+  `HEAD_ROW_NORM_CAP_HIDDEN` (3). Every other row is copied bit for bit, so
+  every existing entry's odds are unchanged. The optional token means and
+  cost profile are dropped (no protocol from v4 on reads them). The new head
+  is reloaded with the validators' loader before it is written.
+- **Embeddings**: `--embeddings FILE` (an `.npz` with `question_ids` and `H`,
+  such as the pinned v5 pool file; only questions it covers are drawn), or
+  the pinned backbone embeds the drawn questions' route texts locally.
+
+**Timeline**, from protocol v5.1.1's block (v0.12.0), for a model listed on
+OpenRouter at epoch E − 1 (one epoch is 360 blocks, about 72 minutes):
+
+| epoch | what happens |
+|---|---|
+| E − 1 | the model is listed; a miner's auto-propose (or your own `--v4-proposal`) proposes it; the root admits it at E·360 − 30 |
+| E | it joins the menu (provisional); coverage calls on it start; run `add_model_row.py --live` now and push the new head |
+| E + 1 | the exam of E + 1 is built on MenuState(E): the new entry is in it, so a holder head that already carries its row is examined on it from this epoch, and takes over at its first verification |
+| E + 2 | the product (fugal-core's `follow_champion.py`) follows the holder's head |
+
+So a holder who adds the row as soon as the entry joins has the product
+using it about two epochs (about 144 minutes) after the model is listed.
+The new head is a new hash: under v5.1 the holder's own upgrade is seated by
+the seat's upgrade rule (keep the old head serving beside it until it is),
+and a format-2 head is judged exactly like a linear one (no trial).
+
 ## Updating Your Head
 
 Retrain on newer data, then re-provision: `dstack-cloud stop` and `start`
@@ -1468,9 +1670,10 @@ means one request is larger than the whole budget; it is logged as
   a head hash belongs to the coldkey that first committed it (the same bytes
   under another coldkey are an exact copy and earn nothing). A copy is never
   measurably better than its source, so copying cannot pay.
-- **Axon access** — in `--live` only hotkeys with at least
-  `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet, as the chain
-  reports it, can query you; a validator permit alone does not. Your head is
+- **Axon access** — in `--live` only hotkeys that hold a validator permit
+  AND at least `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet,
+  as the chain reports it, can query you (the permit too since v0.11.0);
+  neither alone does. Your head is
   served in full to whoever can, so this is a speed bump in front of dedup,
   not the defence. From v0.6.1 a verified head is also published by the
   root: with the reveal once it holds or has held a seat, otherwise 32 epochs

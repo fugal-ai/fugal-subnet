@@ -95,6 +95,30 @@ class V5Node:
             f.write(bytes(data))
         os.replace(tmp, path)
 
+    def ensure_heads(self, hashes, fetch: Callable[[str], bytes | None] | None) -> list[str]:
+        """Make sure the bytes of each head in `hashes` are held: a head not
+        held is fetched (`fetch(sha256)`, the root's head publication) and
+        kept when its bytes hash to its name and are not too big. Returns the
+        hashes still not held (v5.1: the epoch is then not scored here)."""
+        missing = []
+        for h in sorted({str(x) for x in hashes if x}):
+            if h in self.head_bytes:
+                continue
+            data = None
+            if fetch is not None and _SHA.match(h):
+                try:
+                    data = fetch(h)
+                except Exception as e:  # noqa: BLE001 - reported as missing
+                    logger.warning("Head %s: the publication could not be read (%s: %s)",
+                                   h[:16], type(e).__name__, e)
+            if (data is not None and len(data) <= MAX_HEAD_BYTES
+                    and hashlib.sha256(bytes(data)).hexdigest() == h):
+                self.keep_head(h, bytes(data))
+                logger.info("Head %s: bytes fetched from the head publication", h[:16])
+            else:
+                missing.append(h)
+        return missing
+
     def _load_heads(self) -> None:
         """Read back the kept bytes of the heads in the book: a file whose
         bytes do not hash to its name, or too big, is ignored."""
@@ -187,6 +211,29 @@ class V5Node:
         if prev < int(first_epoch):
             return False
         return self.through is None or self.through < prev
+
+    def diverged(self, epoch: int, root_reveal: Mapping | None) -> bool:
+        """v0.11.0: whether this follower's state after epoch - 1 differs from
+        the state the root published in its reveal of epoch - 1 (the seat
+        state or the head book). A follower whose own exam is void (its spec
+        does not match the root's, e.g. it cannot hold a head's bytes) gathers
+        no evidence and would otherwise keep a different seat for good: the
+        2026-11-30 split, when the followers never saw the holder's upgrade.
+        False for the root, for a state not at epoch - 1 (`stale` handles
+        that), and when the root's reveal of epoch - 1 is not held or carries
+        no seat."""
+        if self.root or not root_reveal or self.through != int(epoch) - 1:
+            return False
+        seat = root_reveal.get(v5_epoch.SEAT_KEY)
+        if not isinstance(seat, Mapping) or "state" not in seat:
+            return False
+        mine_seat = self.seat.to_reveal()
+        mine_book = {h: f.to_reveal() for h, f in sorted(self.heads.items())}
+
+        def canon(x):
+            return json.dumps(x, sort_keys=True, separators=(",", ":"))
+        return (canon(mine_seat) != canon(seat["state"])
+                or canon(mine_book) != canon(root_reveal.get(v5_epoch.HEADS_KEY) or {}))
 
     def resync(self, reveals: Mapping[int, Mapping], epoch: int) -> bool:
         """Rebuild the state after epoch - 1 from the root's reveals

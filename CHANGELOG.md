@@ -2,6 +2,99 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.0] - unreleased
+
+### Upgrade before block 9,642,240 (epoch e00026784): one switch to protocol v5.1 + v5.1.1, and the subnet resumes
+- **One release, one block.** v0.11.0 and v0.11.1 were never shipped on their own:
+  v0.12.0 carries both, and the v5.1 and v5.1.1 blocks are the same block
+  (`scripts/release.py blocks v5_1=BLOCK v5_1_1=BLOCK`). Upgrade before it.
+- **The pause ends at the v5.1 block.** `SUBNET_PAUSED` stays set in this
+  release, but with the v5.1 block compiled a validator runs its epochs in
+  full before the block (collection, exam specs, seat evidence, reveals) and
+  burns the whole miner weight of mechanism 0. From the block it pays under
+  protocol v5.1. A validator that never upgrades keeps burning (v0.10.1).
+- **Protocol v5.1** (the seat and exam fixes decided 2026-11-29): the seat
+  goes with the router file; the holder's update takes over at its first
+  verification with a fallback; a win needs 1,000 paired questions; vote cost
+  is the menu price times attested tokens; random referees with the
+  all-failed rule; the exam sized by coldkeys with a calmer plausibility
+  check; the ~95k question pool; the Ethics_justice answer key corrected; the
+  holder's router published with its reveal.
+- **Remixed exam items.** From the block, each multiple-choice exam item's
+  options are shuffled (its answer key remapped) with randomness that exists
+  only after the routers it judges were committed, so routers are scored on
+  unseen variants.
+- **Live exam embeddings.** From the block, the root validator computes the
+  epoch's exam embeddings and publishes them; every other validator
+  recomputes them, verifies them within a tolerance and uses the root's bytes.
+  **Validators now load the pinned Qwen3-0.6B backbone** (peak ~4.1 GB of RAM
+  while embedding, about 6 minutes per epoch on 2 CPUs; an 8 GB host is
+  recommended).
+- **Task profiles and honest cost:** see `docs/HOW_IT_WORKS.md`.
+- `scripts/set_v5_1_block.py` sets the block (also through `scripts/release.py
+  blocks v5_1=BLOCK`). The miner's TD reads the block from its image, so the
+  image is built after the block is set.
+- **Dense coverage.** From the block, each exam spec carries the epoch's coverage
+  layout: a few coverage questions answered by every full menu entry, spread
+  across the ring's hotkeys (the per-hotkey call budget and spend cap are
+  unchanged; new entries keep their scattered coverage for the join gates).
+  Validators check coverage as a set of (question, entry) cells; B* counts a
+  cell once, at its coldkeys' median. Every grade is published as before.
+- **Re-hosting by proposal.** A proposal may change only the hosts of an entry
+  already on the menu (or one retired for failing/gone hosts within 48
+  epochs): the entry keeps its id at the next revision, and its cost
+  measurements restart.
+- **Host service tiers.** A signed allowlist of format 3 may name a host's
+  service tier (e.g. `google-ai-studio/flex`); an entry may pin a tier only
+  when the list in force names it. The owner signs and publishes the list.
+- **The site follows the leader early.** From the block each reveal's seat
+  evidence carries every comparison's point estimate (`mean`, in the bound's
+  units) and a `site` section (holder, B\*, each contender against the holder
+  and B\*); `fugal_subnet/site_leader.serve_choice` reads it: fugalai.com
+  serves a challenger estimated ahead of the holder and B\* on 1,000+ paired
+  questions, else the holder, else B\* itself. Published only: seat and pay
+  are unchanged, and earlier reveals are byte for byte the same.
+- `scripts/set_v5_1_1_block.py` (also `scripts/release.py blocks v5_1_1=BLOCK`)
+  sets the v5.1.1 block; v0.12.0 sets it to the v5.1 block (one switch), and
+  the image is built after both are set.
+
+### New models in about two epochs
+- **A new model is examined the epoch after it joins.** From the v5.1.1 block
+  the exam spec of k+2 is built on the menu of k+1 with its joins applied,
+  read at k+1's boundary by every validator (`v5_epoch.spec_menu_epoch`);
+  validators write reveal k just after that boundary. A router that carries
+  a row for an entry admitted for E is examined on it at E+1 (was E+2).
+- **No coverage gap after the gates.** With dense coverage, a newly full
+  entry keeps its drawn coverage cells until the menu counts 100 pairs
+  (`dense_coverage.keeps_drawn`); before, it had no coverage label in its
+  first two full epochs.
+- **Fix: a re-pin of a provisional entry is refused** (`refused:provisional_repin`).
+  Admitted, it made every node refuse the epoch's whole join delta.
+
+### Miners
+- **Automatic proposals, on by default** (`--no-auto-propose` /
+  `FUGAL_AUTO_PROPOSE=0` to turn off; an explicit `--v4-proposal` wins): each
+  epoch, after serving a proof, the miner proposes the newest model on
+  OpenRouter's public listing that the signed list and the rules would admit.
+  Public pages only; no key, no model call, no spend.
+
+### Router heads
+- **Head format 2 (from the v5.1.1 block).** A head may carry one hidden layer
+  (`W1`, `b1`, `W2`, `b2`, H <= 64, `head_format` = 2), evaluated exactly on every
+  validator (exact products, `fsum`, float32 rounding, ReLU, the pinned odds table).
+  Picks are priced at each entry's pick cost, as for a linear head. It is optional:
+  on unseen RouterArena questions it ties a linear head, and the exam decides. Before
+  the block every head loads exactly as today. `fugal_subnet/head_v2.py`.
+- **Row-norm caps on every head (from the v5.1.1 block).** Each linear row within
+  `HEAD_ROW_NORM_CAP_LINEAR` = 10, each hidden-layer row within
+  `HEAD_ROW_NORM_CAP_HIDDEN` = 3, checked exactly; an over-cap head is refused.
+- **No trial for format-2 heads** (`HEAD_V2_TRIAL_EPOCHS` = 0): a hidden-layer head
+  competes for the seat from the block, like a linear one (verified across x86 and
+  aarch64, against fugal-core, and in both rehearsals). The head book marks a format-2 head with a sixth
+  `heads_v5` field.
+- **Reference trainer:** `scripts/train_head.py --v5` trains a capped linear or
+  hidden-layer head by projected gradient.
+
 ## [Unreleased]
 
 - **Relay image 2 (`inference-image-v2026.12.01`)** adds SayGM, Engy, Chutes
@@ -12,6 +105,13 @@ All notable changes to this project will be documented here. Releases follow [Se
   (compose hash `95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1`);
   image 1's frozen compose stays. Miners only: validators need nothing, and
   mechanism 0 is unchanged.
+
+## [0.10.1] - 2026-11-30
+
+### The subnet is paused
+- `config.SUBNET_PAUSED = True`: a validator on this release collects and
+  scores nothing, and every epoch sets the whole weight of mechanism 0 to the
+  burn UID (`neurons/validator._run_paused`). Mechanism 1 is unchanged.
 
 ## [0.10.0] - 2026-11-30
 

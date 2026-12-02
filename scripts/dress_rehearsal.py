@@ -672,7 +672,7 @@ def run_scenarios(args, report: Report) -> int:
     if "v3_flip" in want:
         # A third validator, started late from the root's reveals.
         coldkeys.append("dr_val3")
-    if "v4_flip" in want or "v4_seat_menu" in want or "v5_flip" in want:
+    if "v4_flip" in want or "v4_seat_menu" in want or "v5_flip" in want or "v011_resume" in want:
         # A fourth miner: the seat needs two contenders and two labellers.
         coldkeys.append("dr_m4")
     netuid, wallets = setup_subnet(subtensor, coldkeys)
@@ -693,6 +693,8 @@ def run_scenarios(args, report: Report) -> int:
         "v4_seat_menu": lambda p: _scenario_v4_seat_menu(report, subtensor, netuid, wallets, p,
                                                          args),
         "v5_flip": lambda p: _scenario_v5_flip(report, subtensor, netuid, wallets, p, args),
+        "v011_resume": lambda p: _scenario_v011_resume(report, subtensor, netuid, wallets, p,
+                                                       args),
         "inference_mech1": lambda p: _scenario_inference_mech1(report, subtensor, netuid, wallets,
                                                                pool_path, p, args),
     }
@@ -735,6 +737,13 @@ def _scenario_v5_flip(report, subtensor, netuid, wallets, procs, args):
 
     dress_rehearsal_v5.scenario_v5_flip(sys.modules[__name__], report, subtensor, netuid,
                                         wallets, procs, args)
+
+
+def _scenario_v011_resume(report, subtensor, netuid, wallets, procs, args):
+    from scripts import dress_rehearsal_v011
+
+    dress_rehearsal_v011.scenario_v011_resume(sys.modules[__name__], report, subtensor, netuid,
+                                              wallets, procs, args)
 
 
 def _scenario_inference_mech1(report, subtensor, netuid, wallets, pool_path, procs, args):
@@ -1925,7 +1934,8 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scenario", default="all",
                     choices=["a", "b", "c", "d", "e", "v2_flip", "v3_flip", "v4_flip",
-                             "v4_seat_menu", "v5_flip", "inference_mech1", "all"])
+                             "v4_seat_menu", "v5_flip", "v011_resume", "inference_mech1",
+                             "all"])
     ap.add_argument("--keep-chain", action="store_true",
                     help="Leave the chain container running afterwards")
     ap.add_argument("--epochs", type=int, default=12,
@@ -1944,7 +1954,9 @@ def main() -> int:
                     help="Local chain image (name[@digest]) instead of the scenario's pinned one")
     args = ap.parse_args()
     if args.v4_epoch_seconds is None:
+        from scripts.dress_rehearsal_v011 import EPOCH_SECONDS as V011_EPOCH_SECONDS
         args.v4_epoch_seconds = (V4_SEAT_EPOCH_SECONDS if args.scenario == "v4_seat_menu"
+                                 else V011_EPOCH_SECONDS if args.scenario == "v011_resume"
                                  else V4_FLIP_EPOCH_SECONDS)
 
     report = Report()
@@ -1958,7 +1970,7 @@ def main() -> int:
     try:
         from scripts.dress_rehearsal_v4 import ARCHIVE_PORT
         # v5_flip reuses v4_flip's world: its archive node and epoch length.
-        v4 = args.scenario in ("v4_flip", "v4_seat_menu", "v5_flip")
+        v4 = args.scenario in ("v4_flip", "v4_seat_menu", "v5_flip", "v011_resume")
         start_chain((ARCHIVE_PORT,) if v4 else (),
                     image=args.chain_image or (CHAIN_IMAGE_MECH1 if args.scenario
                                                == "inference_mech1" else None))

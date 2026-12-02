@@ -260,6 +260,56 @@ V4_HEAD_ATTACKS = [
 ]
 
 
+def _v2_head(H: int = 4, n_rows: int = 3, **over) -> bytes:
+    """A format-2 head (head_v2, v0.12.0) with small weights; `over` replaces arrays."""
+    from fugal_subnet.vendor import success_contract as c
+
+    z = dict(W1=np.full((H, _DIM), .01, dtype=np.float32), b1=np.zeros(H, np.float32),
+             W2=np.full((n_rows, H), .1, dtype=np.float32), b2=np.zeros(n_rows, np.float32),
+             head_format=np.asarray(2), models=np.asarray([f"lab/e{i:03d}" for i in range(n_rows)]),
+             contract=np.asarray(c.CONTRACT), profile_id=np.asarray(c.PROFILE_ID),
+             backbone_revision=np.asarray(c.REVISION), provenance=np.asarray("attack"),
+             lam=np.asarray(1.0))
+    for k, v in over.items():
+        if v is None:
+            z.pop(k, None)
+        else:
+            z[k] = v
+    buf = io.BytesIO()
+    np.savez(buf, **z)
+    return buf.getvalue()
+
+
+def _loud(shape, value):
+    return np.full(shape, value, dtype=np.float32)
+
+
+# v0.12.0: hostile format-2 heads, through the loader under the v2 rules (from the
+# v5.1.1 block). Every one must be refused.
+V2_HEAD_ATTACKS = [
+    ("v2: hidden layer past HIDDEN_MAX", lambda: _v2_head(65),
+     "raise validator compute per question", "I2"),
+    ("v2: W and W1 together", lambda: _v2_head(W=np.zeros((3, _DIM), np.float32),
+                                                b=np.zeros(3, np.float32)),
+     "two readings of one head", "I1"),
+    ("v2: NaN in a hidden unit", lambda: _v2_head(W1=_loud((4, _DIM), np.nan)),
+     "poison exact activations", "I2"),
+    ("v2: a hidden row over its norm cap", lambda: _v2_head(W1=_loud((4, _DIM), 1.0)),
+     "a loud memoriser", "I3"),
+    ("v2: an output row over its norm cap", lambda: _v2_head(W2=_loud((3, 4), 100.0)),
+     "a loud memoriser", "I3"),
+    ("v2: a dropped token output (T2, t2)", lambda: _v2_head(T2=np.zeros((3, 4), np.float32),
+                                                            t2=np.zeros(3, np.float32)),
+     "price its own picks per question", "I1"),
+    ("v2: head_format not 2", lambda: _v2_head(head_format=np.asarray(True)),
+     "a format no reader knows", "I1"),
+    ("v2: float16 layer", lambda: _v2_head(W2=np.zeros((3, 4), np.float16)),
+     "host-dependent decoding", "I1"),
+    ("v2: a linear row over its norm cap", lambda: _v4_head(3, W=_loud((3, _DIM), 1.0)),
+     "a loud memoriser", "I3"),
+]
+
+
 def _v4_head_control() -> dict:
     """A v4 head with no token means loads under v4 (and not under v3)."""
     from fugal_subnet.head_eval import load_head_v4
@@ -277,6 +327,28 @@ def _v4_head_control() -> dict:
     except Exception as e:
         ok, detail = False, f"valid v4 head rejected: {e}"
     return {"name": "control: a v4 head without token means loads", "gain": "n/a",
+            "invariant": "—", "verdict": "CONTROL" if ok else "BROKEN", "detail": detail,
+            "secs": time.time() - start}
+
+
+def _v2_head_control() -> dict:
+    """A format-2 head loads under the v2 rules (from the v5.1.1 block) and is
+    refused before them, as every v0.11.1 node refuses it."""
+    from fugal_subnet.head_eval import load_head_v4
+
+    start = time.time()
+    try:
+        head = load_head_v4(_v2_head(), v2_rules=True)
+        try:
+            load_head_v4(_v2_head())
+            refused_before = False
+        except ValueError:
+            refused_before = True
+        ok = head.mlp is not None and head.mlp.hidden == 4 and refused_before
+        detail = "loaded under the v2 rules, refused before" if ok else "unexpected verdicts"
+    except Exception as e:
+        ok, detail = False, f"valid format-2 head rejected: {e}"
+    return {"name": "control: a format-2 head loads from the block", "gain": "n/a",
             "invariant": "—", "verdict": "CONTROL" if ok else "BROKEN", "detail": detail,
             "secs": time.time() - start}
 
@@ -1520,6 +1592,102 @@ SEAT_ATTACKS = [
 ]
 
 
+# --- protocol v5.1: the seat (seat_v5.RULES_V5_1) --------------------------------------------
+#
+# On the v5 seat's synthetic world (fugal_subnet/attacks/seat_v5_world.py),
+# at v5.1's rules. Each case returns (held, detail).
+
+
+def _v51(world, state, epoch=100):
+    from fugal_subnet import seat_v5
+
+    return world.decide(state, epoch, rules=seat_v5.RULES_V5_1)
+
+
+def atk_v51_holder_offline_near_copy_refill():
+    """The holder's miner is unreachable for several epochs while a
+    near-copy of its head (another operator, a little luckier) is served."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    w = World()
+    h = w.add(Head("holder", "ck-h", 10, 0.88, standing=False, live=False))
+    w.add(Head("near-copy", "ck-x", 30, 0.89, seed=7))
+    state, held = seat_v5.SeatStateV5(h.hash, 90, ()), []
+    for e in range(100, 106):
+        d = _v51(w, state, e)
+        state = d.state
+        held.append(d.holder == h.hash)
+    return all(held), f"the holder kept the seat in {sum(held)}/{len(held)} epochs"
+
+
+def atk_v51_updates_every_epoch_freeze_takes():
+    """The holder publishes a fresh update every epoch (each with no exam
+    items yet) while a clearly better challenger waits."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    w = World()
+    proven = w.add(Head("proven", "ck-h", 10, 0.82))
+    c = w.add(Head("challenger", "ck-c", 20, 0.94))
+    state = seat_v5.SeatStateV5(proven.hash, 90, ())
+    took = None
+    for i, e in enumerate(range(100, 106)):
+        w.add(Head(f"update{i}", "ck-h", 30 + i, 0.83, questions=0))
+        d = _v51(w, state, e)
+        state = d.state
+        if d.holder == c.hash:
+            took = e
+            break
+    return took == 100, f"the challenger took the seat at {took}"
+
+
+def atk_v51_same_block_order_by_head_hash():
+    """Two heads first committed in one block; one was chosen so that its
+    hash sorts first, which orders v5's walk."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    w = World()
+    a, b = Head("a", "ck-a", 10, 0.88), Head("b", "ck-b", 10, 0.88)
+    ground, other = sorted((a, b), key=lambda x: x.hash)    # `ground` sorts first by hash
+    ground.tie, other.tie = "f" * 64, "0" * 64              # its tie key comes last
+    w.add(ground)
+    w.add(other)
+    d = _v51(w, seat_v5.SeatStateV5())
+    return d.holder == other.hash, (f"filled by {d.holder[:8]}, not the head whose hash sorts "
+                                    f"first ({ground.hash[:8]})")
+
+
+def atk_v51_worse_update_keeps_the_seat():
+    """The holder swaps in a worse head through the update path."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    w = World()
+    proven = w.add(Head("proven", "ck-h", 10, 0.88))
+    worse = w.add(Head("worse", "ck-h", 30, 0.75, questions=0))
+    d1 = _v51(w, seat_v5.SeatStateV5(proven.hash, 90, ()), 100)
+    w.heads[worse.hash].questions = None             # its exam items arrive
+    d2 = _v51(w, d1.state, 101)
+    d3 = _v51(w, d2.state, 102)
+    return (d1.holder == worse.hash and d2.event == "revert" and d2.holder == proven.hash
+            and d3.holder == proven.hash), f"{d1.event}, {d2.event}, {d3.event}"
+
+
+SEAT_V51_ATTACKS = [
+    ("v5.1 seat: the holder offline, a near-copy served",
+     atk_v51_holder_offline_near_copy_refill,
+     "take the seat while its holder's miner cannot be reached", "I3"),
+    ("v5.1 seat: a fresh update every epoch", atk_v51_updates_every_epoch_freeze_takes,
+     "keep a better challenger out by never letting the holder be measured", "I3"),
+    ("v5.1 seat: same-block order by head hash", atk_v51_same_block_order_by_head_hash,
+     "order first in a block by choosing the head's bytes", "I3"),
+    ("v5.1 seat: a worse head through the update path", atk_v51_worse_update_keeps_the_seat,
+     "hold the seat with a worse head", "I3"),
+]
+
+
 # --- protocol v4: the published set's snapshot (fugal_subnet/memo_sync.py) ------------------
 #
 # A TD, and a validator without history, read the published set from bytes
@@ -1672,6 +1840,89 @@ PUBLISHED_ATTACKS = [
 ]
 
 
+# --- protocol v5.1: the exam's votes and the axon (exam_v5, v5_epoch, miner) ---------------
+
+
+def atk_v51_staked_non_validator_reads_a_head():
+    """A hotkey with plenty of stake but no validator permit asks a live
+    miner for its proof (and so its head). v5.1 axons answer validators only."""
+    from neurons.miner import caller_allowed
+
+    class MG:
+        hotkeys = ["5stakedonly", "5validator"]
+        validator_permit = [False, True]
+        S = [1_000_000.0, 1_000.0]
+
+    refused, why = caller_allowed(MG(), "5stakedonly", live=True, min_stake=50)
+    admitted, _ = caller_allowed(MG(), "5validator", live=True, min_stake=50)
+    return (not refused) and admitted, why
+
+
+def atk_v51_referee_bills_zero():
+    """A referee's provider account bills $0 for its calls (BYOK). From v5.1
+    a vote's cost is the menu price of its attested tokens, so the bill moves
+    nothing."""
+    from types import SimpleNamespace
+
+    from fugal_subnet import v5_epoch
+
+    r = SimpleNamespace(routed_model="m/a", prompt_tokens=1200, completion_tokens=300,
+                        provider_cost=0, cost_usd=0.0)
+    prices = {"m/a": (2_000_000, 8_000_000)}          # $2 / $8 per million tokens
+    v5 = v5_epoch._cost_nd(r)
+    v51 = v5_epoch._cost_nd(r, prices)
+    want = (1200 * 2_000_000 + 300 * 8_000_000) * v5_epoch.NANO // v5_epoch.PICO
+    return v5 == 0 and v51 == want > 0, f"billed $0 counts {v5} nd in v5, {v51} nd in v5.1"
+
+
+def _v51_spec(n_coldkeys: int, picks: dict):
+    from fugal_subnet import exam_v5
+
+    ring = [(f"hk{i}", f"ck{i}") for i in range(n_coldkeys)]
+    owners = {h: ck for h, ck in (("x", "ck0"), ("y", "ck1"))}
+    return exam_v5.build_spec(30_000, b"v51-attack" * 4, picks, ["m/a", "m/b"],
+                              ["q0"], ring, "", owners=owners, v51=True)
+
+
+def atk_v51_two_coldkeys_fail_a_rivals_cell():
+    """Two colluding referees return failed calls on a rival's cell while the
+    third referee's vote is missing. v5 counted the cell a wrong answer (two
+    failures from two coldkeys); v5.1 needs every assigned referee to fail."""
+    from fugal_subnet import exam_v5
+
+    spec = _v51_spec(5, {"x": ["m/a"], "y": ["m/b"]})
+    cell = ("q0", "m/b")
+    hks = spec.assignment[cell]
+    ck = dict(spec.ring)
+    votes = [exam_v5.Vote(spec.epoch, "q0", "m/b", h, ck[h], 0, 0, True) for h in hks[:2]]
+    v5 = exam_v5._cell_label(votes, frozenset())
+    v51 = exam_v5._cell_label(votes, frozenset(), frozenset(ck[h] for h in hks))
+    return v5 == (0, 0) and v51 is None, f"v5 label {v5}, v5.1 label {v51}"
+
+
+def atk_v51_referee_grades_its_own_pick():
+    """A coldkey whose head picked an entry on a question would be drawn to
+    referee that cell. With enough other coldkeys, v5.1 never draws it."""
+    spec = _v51_spec(6, {"x": ["m/a"], "y": ["m/b"]})
+    ck = dict(spec.ring)
+    own = {("q0", "m/a"): "ck0", ("q0", "m/b"): "ck1"}
+    bad = [(c, own[c]) for c, hks in spec.assignment.items() if own[c] in {ck[h] for h in hks}]
+    full = all(len(h) == 3 for h in spec.assignment.values())
+    return not bad and full, f"own-pick referees {bad}; every cell has 3 referees: {full}"
+
+
+V51_ATTACKS = [
+    ("v5.1: a staked non-validator reads a head", atk_v51_staked_non_validator_reads_a_head,
+     "a rival's router before it is published", "I6"),
+    ("v5.1: a referee's account bills $0", atk_v51_referee_bills_zero,
+     "make its own picks look free", "I4"),
+    ("v5.1: two coldkeys fail a rival's cell", atk_v51_two_coldkeys_fail_a_rivals_cell,
+     "turn a rival's answer into a wrong one", "I4"),
+    ("v5.1: a referee grades its own pick", atk_v51_referee_grades_its_own_pick,
+     "referee the cells its own router picked", "I4"),
+]
+
+
 def _run_input(name, fn, gain, inv) -> dict:
     start = time.time()
     try:
@@ -1761,7 +2012,12 @@ def _run_one(name: str, build, gain: str, inv: str, budget_s: float,
     elapsed = time.time() - start
 
     # Accepted. That is only safe if the values cannot poison downstream math.
-    finite = bool(np.all(np.isfinite(head.W)) and np.all(np.isfinite(head.b)))
+    mlp = getattr(head, "mlp", None)
+    if mlp is not None:
+        finite = all(bool(np.all(np.isfinite(a))) for a in (mlp.W1, mlp.b1, mlp.W2, mlp.b2)
+                     if a is not None)
+    else:
+        finite = bool(np.all(np.isfinite(head.W)) and np.all(np.isfinite(head.b)))
     if not finite:
         return {"name": name, "verdict": "BROKEN", "detail": "accepted non-finite weights",
                 "gain": gain, "invariant": inv, "secs": elapsed}
@@ -1810,6 +2066,12 @@ def main() -> int:
     # Every head payload through the v4 loader too, then the v4-only cases.
     results += [_run_one(f"{n} (v4 loader)", f, g, i, budget_s, loader=load_head_v4)
                 for n, f, g, i in ATTACKS + V4_HEAD_ATTACKS]
+    # v0.12.0: the same payloads and the format-2 cases under the v2 rules (from the
+    # v5.1.1 block); a hostile head must be refused there too.
+    import functools
+    v2_loader = functools.partial(load_head_v4, v2_rules=True)
+    results += [_run_one(f"{n} (v2 rules)", f, g, i, budget_s, loader=v2_loader)
+                for n, f, g, i in ATTACKS + V4_HEAD_ATTACKS + V2_HEAD_ATTACKS]
     # The TD logs each refused menu as an alarm; here every one is expected.
     import logging
     logging.getLogger("fugal_subnet.tee").setLevel(logging.CRITICAL)
@@ -1827,14 +2089,17 @@ def main() -> int:
     results += [_run_input(n, f, g, i) for n, f, g, i in V4_INPUT_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in PICKS_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_ATTACKS]
+    results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_V51_ATTACKS]
     logging.getLogger("fugal_subnet.memo_sync").setLevel(logging.CRITICAL)
     results += [_run_input(n, f, g, i) for n, f, g, i in PUBLISHED_ATTACKS]
+    results += [_run_input(n, f, g, i) for n, f, g, i in V51_ATTACKS]
     for r in results:
         if r["verdict"] != "BROKEN" and r["secs"] > budget_s:
             r.update(verdict="BROKEN", detail=f"took {r['secs']:.1f}s (I6)")
     results.append(_b64_control())
     results.append(_control())
     results.append(_v4_head_control())
+    results.append(_v2_head_control())
     results += _v4_controls()
 
     print()

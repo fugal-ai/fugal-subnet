@@ -28,7 +28,10 @@ import numpy as np
 def _parts(head) -> tuple[np.ndarray, np.ndarray, list[str]]:
     if isinstance(head, dict):
         return np.asarray(head["W"]), np.asarray(head["b"]), list(head["models"])
-    return np.asarray(head.W), np.asarray(head.b), list(head.models)
+    from fugal_subnet.head_eval import linear_rows
+
+    W, b = linear_rows(head)          # a format-2 head (head_v2) has no rows to compare
+    return np.asarray(W), np.asarray(b), list(head.models)
 
 
 def relative_distance(head_a, head_b, min_overlap: float = 0.8) -> float:

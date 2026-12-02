@@ -1815,6 +1815,10 @@ OPERATIONAL_ENV_VARS = (
 CONSENSUS_ENV_INPUTS_V5 = (
     # Off finney only, as v4's: finney compiles FINNEY_V5_ACTIVATION_BLOCK.
     "FUGAL_V5_ACTIVATION_BLOCK",
+    # Off finney only: the v5.1 block (finney compiles FINNEY_V5_1_BLOCK).
+    "FUGAL_V5_1_BLOCK",
+    # Off finney only: the v5.1.1 block (finney compiles FINNEY_V5_1_1_BLOCK).
+    "FUGAL_V5_1_1_BLOCK",
     # Off finney only: where the schedule fold starts (finney compiles
     # FINNEY_SCHEDULE_FROM_BLOCK; docs/decisions/SIGNED_SCHEDULE.md).
     "FUGAL_SCHEDULE_FROM_BLOCK",
@@ -1828,6 +1832,10 @@ OPERATIONAL_ENV_VARS_V5 = (
     "FUGAL_POOL_CACHE_V5",
     "FUGAL_ARENA_CACHE_DIR",
     "FUGAL_EMBEDDINGS_V5_FILE",
+    # v0.12.0, read by neurons/miner.py: whether the miner proposes the newest
+    # admissible model each epoch (fugal_subnet/auto_propose.py). A proposal is
+    # judged by the root under every rule, as one an operator typed.
+    "FUGAL_AUTO_PROPOSE",
 )
 
 # Mechanism 1's consensus inputs, in a list of their own: CONSENSUS_ENV_INPUTS
@@ -1885,6 +1893,55 @@ FINNEY_V5_ACTIVATION_BLOCK: int | None = 9585720
 # so every earlier v5 epoch replays as published. Another chain applies the
 # fix from its v5 block (v5_commit_fix_block).
 FINNEY_V5_COMMIT_FIX_BLOCK: int | None = 9587520
+# v0.11.0, protocol v5.1 (docs/decisions/OWNER_DECISIONS.md, 2026-11-29): from
+# this block (an epoch boundary) the v5.1 rules apply (fugal_subnet/v5_rules.py):
+# the seat follows the router file, a holder's update takes the seat when first
+# verified, cost is the menu price of attested tokens, and the rest listed
+# there. Before it every v5 epoch replays as published. None until a release
+# compiles it; another chain reads FUGAL_V5_1_BLOCK (as the v5 block).
+FINNEY_V5_1_BLOCK: int | None = 9642240
+_v5_1 = os.getenv("FUGAL_V5_1_BLOCK", "").strip()
+V5_1_BLOCK_ENV: int | None = None
+V5_1_BLOCK_MALFORMED: str | None = None
+if _v5_1:
+    _v5_1_digits = _v5_1[1:] if _v5_1.startswith("-") else _v5_1
+    if _v5_1_digits.isascii() and _v5_1_digits.isdigit():
+        V5_1_BLOCK_ENV = int(_v5_1)
+    else:
+        V5_1_BLOCK_MALFORMED = _v5_1
+# v0.11.1, protocol v5.1.1 (docs/decisions/OWNER_DECISIONS.md, 2026-12-01): from
+# this block (an epoch boundary strictly after FINNEY_V5_1_BLOCK) dense coverage
+# (dense_coverage.active), re-pinning an entry's hosts by a request update
+# (menu_rules.repin_first_epoch) and signed host service tiers
+# (menu_rules.tier_first_epoch) apply. Before it a v5.1 epoch is v0.11.0's byte for
+# byte. None until a release compiles it; another chain reads FUGAL_V5_1_1_BLOCK.
+FINNEY_V5_1_1_BLOCK: int | None = 9642240
+_v5_1_1 = os.getenv("FUGAL_V5_1_1_BLOCK", "").strip()
+V5_1_1_BLOCK_ENV: int | None = None
+V5_1_1_BLOCK_MALFORMED: str | None = None
+if _v5_1_1:
+    _v5_1_1_digits = _v5_1_1[1:] if _v5_1_1.startswith("-") else _v5_1_1
+    if _v5_1_1_digits.isascii() and _v5_1_1_digits.isdigit():
+        V5_1_1_BLOCK_ENV = int(_v5_1_1)
+    else:
+        V5_1_1_BLOCK_MALFORMED = _v5_1_1
+# --- v5.1 seat constants (seat_v5) ---
+# v5.1 (owner, 2026-11-29; docs/decisions/OWNER_DECISIONS.md): every seat
+# comparison (a take, a holder's update, its fallback, the bound over B*) is
+# decided on at least this many paired questions (v5: N_MIN_V5 = 2000), so a
+# clearly better router wins about twice as soon. N0 is unchanged.
+N_MIN_V5_1 = 1000
+# How many heads the seat remembers having reverted from (most recent first):
+# a reverted head cannot come back by the holder's update path.
+SEAT_REVERTED_MAX_V5_1 = 8
+# --- v5.1 exam, vote and cost constants (exam_v5, v5_epoch) ---
+# The plausibility test's variance multiplier from v5.1 (v5_epoch.implausible):
+# on the published v5 votes (e26600-e26706, 537 coldkey-epochs with >= 8
+# shared cells) the statistic's sd is ~1.23 and its largest |z| 5.97, so at
+# z = 4 four honest-looking coldkey-epochs were flagged; x 5/2 (z_eff ~6.3)
+# flags none of them. An exact fraction (canonical text).
+IMPLAUSIBLE_VAR_FACTOR_V5_1 = "5/2"
+# --- v5.1 pool constants (benchmarks.arena_sets) ---
 _v5_activation = os.getenv("FUGAL_V5_ACTIVATION_BLOCK", "").strip()
 V5_ACTIVATION_BLOCK_ENV: int | None = None
 V5_ACTIVATION_BLOCK_MALFORMED: str | None = None
@@ -1931,10 +1988,14 @@ UPGRADE_MARGIN_V5 = "-1/4"
 # the rest goes to the burn uid every epoch. 1/2 = miners keep half of their
 # 41%; the other half burns.
 MINER_PAID_FRACTION_V5 = "1/2"
-# The subnet pause (owner decision 2026-11-30). While True, a validator on
-# this release scores nothing: every epoch it sets 100% of mechanism 0 to
-# the burn uid (neurons/validator._run_paused). Not an env
-# variable: a release sets it, and the release that resumes the subnet clears it.
+# The subnet pause (owner decision 2026-11-30). While True and no protocol
+# v5.1 block is set, a validator on this release scores nothing: every epoch it
+# sets 100% of mechanism 0 to the burn uid (neurons/validator._run_paused).
+# v0.11.0 (owner decision 2026-12-01): the pause ends at the v5.1 block. With
+# FINNEY_V5_1_BLOCK set, the validator runs its epochs in full before the block
+# (specs, seat evidence, reveals) and burns the whole miner weight
+# (neurons/validator._resume_pending); from the block it pays under v5.1. Not an
+# env variable: a release sets it.
 SUBNET_PAUSED = True
 # Contenders scored per epoch (the newest standing head per coldkey).
 CONTENDERS_MAX_V5 = 24
@@ -1942,6 +2003,23 @@ CONTENDERS_MAX_V5 = 24
 SPEC_LAG_V5 = 2
 # A v5 head's own lam (the price a pick weighs cost at): in (0, this].
 HEAD_LAM_MAX_V5 = 10000
+# v0.12.0, head format 2 (fugal_subnet/head_v2.py; from protocol v5.1.1's block,
+# config.v5_1_1_block): every head row's L2 norm is capped, checked exactly at load
+# (a head over a cap is refused). A linear head: each row of W. A hidden-layer head:
+# each row of W1 (a hidden unit) and of W2 (an entry's output row). Exact rationals
+# as strings (Fraction). Set 2026-12-01 from the RouterArena projection (771 unseen
+# questions): capped linear 79.10; capped 64-wide hidden layer 79.04 at cap 3,
+# 78.10 at cap 5; on the pool a memoriser's edge at cap 3 is +1.5 points.
+HEAD_ROW_NORM_CAP_LINEAR = "10"
+HEAD_ROW_NORM_CAP_HIDDEN = "3"
+# A hidden-layer (format 2) head is examined and its results published from the
+# v5.1.1 block, and cannot hold or take the seat until this many epochs after the
+# block's first epoch (seat_v5.SeatRules.v2_trial). 0 (owner, 2026-12-02): no trial.
+# Format 2 was verified across x86/aarch64, against fugal-core and in both
+# rehearsals, and every current head is refused at the switch anyway (row-norm
+# caps), so a trial would only tilt the restart toward linear heads. The mechanism
+# stays, tested, should a later format need one.
+HEAD_V2_TRIAL_EPOCHS = 0
 # Labels are integers 0..Y_SCALE_V5 (RouterArena metrics may be fractional).
 Y_SCALE_V5 = 10000
 # A TD's exam/coverage calls: none starts later than EXAM_BUDGET_S_V5 seconds
@@ -1977,6 +2055,32 @@ COVERAGE_PARTITION_V5 = "1/5"
 EMBEDDINGS_V5_SHA256: str = "3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04"
 EMBEDDINGS_V5_URL: str | None = (
     "https://storage.googleapis.com/fugal-reveals/embeddings/v5/embeddings-3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04.npz")
+# v0.11.0, protocol v5.1: the v5.1 pool's routing embeddings
+# (arena_sets.CAP_TOTAL_V5_1). Its rows for the v5 pool's 63,411 questions are
+# the v5 file's, copied byte for byte (so a pick before the v5.1 block is the
+# same on either file); only the new questions' rows are computed, by the same
+# method. "TBD" until the file is built and published: a node with a v5.1 block
+# refuses to start without it (validator._v5_load_inputs).
+EMBEDDINGS_V5_1_SHA256: str = "TBD"
+EMBEDDINGS_V5_1_URL: str | None = None
+
+
+def v5_1_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5.1 applies from (FINNEY_V5_1_BLOCK on finney;
+    FUGAL_V5_1_BLOCK on any other chain), or None: v5.1 is off."""
+    if V5_1_BLOCK_MALFORMED is not None:
+        raise ValueError(f"FUGAL_V5_1_BLOCK={V5_1_BLOCK_MALFORMED!r} is not a block number")
+    return _chain_block(genesis_hash, FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, "FUGAL_V5_1_BLOCK")
+
+
+def v5_1_1_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5.1.1 (v0.11.1: dense coverage, request updates, host
+    service tiers) applies from (FINNEY_V5_1_1_BLOCK on finney; FUGAL_V5_1_1_BLOCK on
+    any other chain), or None: those rules are off. Never without a v5.1 block."""
+    if V5_1_1_BLOCK_MALFORMED is not None:
+        raise ValueError(f"FUGAL_V5_1_1_BLOCK={V5_1_1_BLOCK_MALFORMED!r} is not a block number")
+    return _chain_block(genesis_hash, FINNEY_V5_1_1_BLOCK, V5_1_1_BLOCK_ENV,
+                        "FUGAL_V5_1_1_BLOCK")
 
 
 def v5_commit_fix_block(genesis_hash: str | None) -> int | None:

@@ -59,6 +59,8 @@ def install(monkeypatch) -> None:
         valid=True, unverifiable=False, reason="", warnings=[]))
     # The next exam is built from the reserve: not what these tests are about.
     monkeypatch.setattr(v5_epoch, "next_spec", lambda **kw: (None, {}))
+    monkeypatch.setattr(v5_epoch, "spec_draft", lambda **kw: None)
+    monkeypatch.setattr(v5_epoch, "spec_on_menu", lambda draft, menu: (None, {}))
 
 
 def qid(kind: str, *parts) -> str:

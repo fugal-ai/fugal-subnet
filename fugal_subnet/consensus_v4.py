@@ -581,6 +581,10 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
     "fugal_subnet.config": (
         "FINNEY_V5_ACTIVATION_BLOCK", "V5_ACTIVATION_BLOCK_ENV", "V5_ACTIVATION_BLOCK_MALFORMED",
         "FINNEY_V5_COMMIT_FIX_BLOCK",
+        "FINNEY_V5_1_BLOCK", "V5_1_BLOCK_ENV", "V5_1_BLOCK_MALFORMED",
+        "FINNEY_V5_1_1_BLOCK", "V5_1_1_BLOCK_ENV", "V5_1_1_BLOCK_MALFORMED",
+        "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
+        "IMPLAUSIBLE_VAR_FACTOR_V5_1",
         "ARENA_A_REF_V5", "EXAM_QUESTIONS_V5", "EXAM_BASELINE_QUESTIONS_V5", "EXAM_VOTES_V5",
         "EXAM_CALLS_PER_HOTKEY_V5", "COVERAGE_CALLS_V5", "WINDOW_EPOCHS_V5", "N_MIN_V5", "N0_V5",
         "TAKE_MARGIN_V5", "UPGRADE_MARGIN_V5", "MINER_PAID_FRACTION_V5", "CONTENDERS_MAX_V5",
@@ -588,10 +592,15 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "HEAD_LAM_MAX_V5", "Y_SCALE_V5", "EXAM_BUDGET_S_V5", "EXAM_CALL_DEADLINE_S_V5",
         "BASELINE_MIN_PAIRS_V5", "FRESH_RESERVE_EPOCHS_V5", "COVERAGE_PARTITION_V5",
         "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL",
+        "EMBEDDINGS_V5_1_SHA256", "EMBEDDINGS_V5_1_URL",
         # v5's own env lists: kept out of CONSENSUS_ENV_INPUTS / OPERATIONAL_ENV_VARS
         # (registered above) so the v4 digest stays the v0.7.0 value.
         "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"),
     "fugal_subnet.benchmarks.loader": ("DEFAULT_POOL_FILE_V5",),
+    "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
+    "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
+    # v5.1 (gated: menu_rules.tier_first_epoch): the allowlist format naming tiers.
+    "fugal_subnet.menu_rules": ("ALLOWLIST_FORMAT_TIERS",),
     "fugal_subnet.arena_score": (
         "Y_SCALE", "UNITS_PER_POINT", "A_REF", "NANO", "ARENA_BETA", "ARENA_COST_MAX_PER_1K",
         "ARENA_COST_MIN_PER_1K", "NANO_PER_QUERY_PER_USD_PER_1K", "COST_MAX_ND", "COST_MIN_ND",
@@ -599,8 +608,20 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
     "fugal_subnet.exam_v5": (
         "EXAM_QUESTIONS", "EXAM_BASELINE_QUESTIONS", "EXAM_VOTES", "EXAM_CALLS_PER_HOTKEY",
         "HEAD_LAM_MAX", "Y_SCALE", "FAILED_CELL_MIN_VOTERS", "_NO_PICK"),
-    "neurons.validator": ("V5_MENU_CATEGORY",),
+    # v0.11.0: v5.1's dense coverage (dense_coverage; INVARIANTS.md)
+    "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
 }
+# v0.12.0: head format 2, the row-norm caps and the trial (head_v2; from protocol
+# v5.1.1's block, so v5 only, registered by consensus_v5). A v4 epoch loads no
+# head under these rules (head_eval.load_head_v4's v2_rules stays False there).
+_V5_NAMES["fugal_subnet.config"] += ("HEAD_ROW_NORM_CAP_LINEAR", "HEAD_ROW_NORM_CAP_HIDDEN",
+                                     "HEAD_V2_TRIAL_EPOCHS")
+_V5_NAMES["fugal_subnet.head_v2"] = (
+    "HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "V2_REQUIRED_FIELDS", "V2_PARAM_FIELDS",
+    "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN", "TRIAL_EPOCHS", "_ROUNDING_CASES")
+NOT_V4.setdefault("fugal_subnet.head_v2", {}).update({
+    "_ROUNDING_OK": "a cache: the host's binary32 rounding was checked",
+})
 for _module, _names in _V5_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _V5_ONLY))
 
@@ -812,9 +833,27 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and its activation's five (FINNEY_INFERENCE_LEDGER_ON_BLOCK, _OFF_BLOCK,
     # FINNEY_INFERENCE_LEDGER_URL, INFERENCE_LEDGER_ON_BLOCK_ENV, _OFF_BLOCK_ENV:
     # mechanism 1 only, in no digest)
+    # and (v0.11.0) FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, V5_1_BLOCK_MALFORMED
+    # and (v0.11.1) FINNEY_V5_1_1_BLOCK, V5_1_1_BLOCK_ENV, V5_1_1_BLOCK_MALFORMED
+    # (protocol v5.1's block: v5 only, registered by consensus_v5)
+    # and (v0.11.0, v5.1's seat) N_MIN_V5_1, SEAT_REVERTED_MAX_V5_1 (v5 only)
+    # and (v5.1) IMPLAUSIBLE_VAR_FACTOR_V5_1 (the plausibility test's noise
+    # floor: v5 only, registered by consensus_v5)
+    # and (v0.11.0, lane L3) EMBEDDINGS_V5_1_SHA256, EMBEDDINGS_V5_1_URL (the v5.1
+    # pool's embeddings: v5 only, registered by consensus_v5)
     # and SUBNET_PAUSED (v0.10.1, the subnet pause: a paused validator runs no
     # epoch, so nothing scored, proved or digested reads it)
-    "fugal_subnet.config": ("f137ebd018806d03", "2b9b61905b4c5c4f"),
+    # and (v0.12.0) HEAD_ROW_NORM_CAP_LINEAR, HEAD_ROW_NORM_CAP_HIDDEN,
+    # HEAD_V2_TRIAL_EPOCHS (head format 2's caps and trial: v5 only, from the
+    # v5.1.1 block, registered by consensus_v5)
+    "fugal_subnet.config": ("ca20373360625c11", "2b9b61905b4c5c4f"),
+    # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
+    "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
+    # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
+    # consensus_v5)
+    "fugal_subnet.honest_cost": ("717aad195aff7fd6", "4f53cda18c2baa0c"),
+    # v0.11.0: v5.1's dense coverage (v5 only, registered by consensus_v5)
+    "fugal_subnet.dense_coverage": ("a93726276a09afad", "4f53cda18c2baa0c"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),
@@ -822,6 +861,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.exam_v5": ("324515b25eb537cb", "4f53cda18c2baa0c"),
     "fugal_subnet.head_archive": ("1ee99a516c64ffb9", "4f53cda18c2baa0c"),
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
+    # v0.12.0: head format 2 (v5 only, from the v5.1.1 block; registered by consensus_v5;
+    # the token table and its caches dropped 2026-12-01)
+    "fugal_subnet.head_v2": ("2650cd0dfc40e55f", "4f53cda18c2baa0c"),
     "fugal_subnet.head_publisher": ("9a42d3792535d56c", "4f53cda18c2baa0c"),
     # Mechanism 1's activation by block (INVARIANTS.md, M5): the schedule
     # names, the scorer names, the burn reasons, the key and block forms;
@@ -848,7 +890,8 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.memo_sync": ("cc229d7269dec539", "4f53cda18c2baa0c"),
     "fugal_subnet.memo_v4": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
     "fugal_subnet.menu_publish": ("32ae87c52a8e7157", "4f53cda18c2baa0c"),
-    "fugal_subnet.menu_rules": ("8ea7d2c6618ce6d0", "4f53cda18c2baa0c"),
+    # v0.11.0 (v5.1, gated): ALLOWLIST_FORMAT_TIERS, a v5-only name (consensus_v5)
+    "fugal_subnet.menu_rules": ("6c868779058c48f2", "4f53cda18c2baa0c"),
     "fugal_subnet.menu_state": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
     "fugal_subnet.odds_score": ("0152d266727f25dc", "4f53cda18c2baa0c"),
     "fugal_subnet.payout": ("4f53cda18c2baa0c", "4f53cda18c2baa0c"),
@@ -882,7 +925,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.validator_setup": ("9af859d9fe09d19f", "4f53cda18c2baa0c"),
     "neurons.miner": ("cd54bd02c0ef3108", "4f53cda18c2baa0c"),
     # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
-    "neurons.validator": ("4eae4af7339adc1d", "4f53cda18c2baa0c"),
+    # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,
+    # registered by consensus_v5 there, so the v5 section never imports this script)
+    "neurons.validator": ("fc0d1bd92ad244c9", "4f53cda18c2baa0c"),
 }
 
 # Every module whose constants are classified above: the v4 modules, and the
@@ -923,6 +968,16 @@ NOT_SCANNED: dict[str, str] = {
                              "exam; its constants are in the v5 section (consensus_v5.REGISTERED)",
     "fugal_subnet.v5_node": "protocol v5 only: a validator's v5 state on disk (operational: the "
                             "kept head files' size bound and name pattern decide no score)",
+    "fugal_subnet.task_profile": "protocol v5 only: an epoch's task profile (the v5.1 exam "
+                                 "remix); its profiles are in the v5 section "
+                                 "(consensus_v5.REGISTERED)",
+    "fugal_subnet.epoch_embeddings": "protocol v5.1 only: the exam's embeddings agreed with the "
+                                     "root; its format and tolerance are in the v5 section "
+                                     "(consensus_v5.REGISTERED)",
+    "fugal_subnet.auto_propose": "a miner's own choice of the proposal it serves (v0.12.0, "
+                                 "operational): no validator imports it, and the root judges "
+                                 "the proposal under every rule (chain_proposals) as one an "
+                                 "operator typed",
 }
 
 # The pinned files a v4 epoch reads, by role: (path under fugal_subnet/,

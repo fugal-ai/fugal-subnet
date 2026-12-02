@@ -1,8 +1,10 @@
-"""Protocol v5's part of the consensus digest (skeleton).
+"""Protocol v5's part of the consensus digest.
 
 Like consensus_v4: v5's constants and pinned files form a separate `v5`
-section of the fingerprint, present only for an epoch at or after the v5
-activation block, so a v1-v4 epoch's digest is byte for byte what it was.
+section of the fingerprint. It is live from protocol v5.1 (v0.11.0): an epoch
+at or after config.v5_1_block carries it in its record and its digest
+(fingerprint.environment_fingerprint(v51=True)); every earlier epoch's record
+and digest are byte for byte what they were.
 
     activation  the compiled finney block and the variable other chains read
     constants   every name in REGISTERED, read off its module, canonical JSON
@@ -44,8 +46,19 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "BOUND_A_ALPHA_V4", "BOUND_LN2_UP_V4", "BOUND_UNITS_PER_POINT_V4",
         # the pool's exam/coverage split and the routing embeddings' pin
         "COVERAGE_PARTITION_V5", "EMBEDDINGS_V5_SHA256",
+        # v0.11.0: the v5.1 pool's embeddings (rows for the v5 pool's questions copied)
+        "EMBEDDINGS_V5_1_SHA256",
         # v0.8.1: raw commitment blocks from this block
         "FINNEY_V5_COMMIT_FIX_BLOCK",
+        # v0.11.0: protocol v5.1 from this block (v5_rules)
+        "FINNEY_V5_1_BLOCK",
+        "FINNEY_V5_1_1_BLOCK",
+        # v5.1's seat: the minimum paired questions and the reverted heads kept
+        "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
+        # v5.1: the plausibility test's noise floor (v5_epoch.implausible)
+        "IMPLAUSIBLE_VAR_FACTOR_V5_1",
+        # v0.12.0 (from the v5.1.1 block): every head's row-norm caps and format 2's trial
+        "HEAD_ROW_NORM_CAP_LINEAR", "HEAD_ROW_NORM_CAP_HIDDEN", "HEAD_V2_TRIAL_EPOCHS",
         # the protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): where the
         # fold starts, its lead and the switches it may set
         "FINNEY_SCHEDULE_FROM_BLOCK", "SCHEDULE_LEAD_EPOCHS", "SCHEDULE_SWITCHES",
@@ -58,18 +71,53 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     ),
     # The v5 pool's keyed order and exam/coverage split (its content is pinned
     # by pool_manifest_v5.json's content hash, below).
-    "fugal_subnet.benchmarks.arena_sets": ("POOL_SALT",),
+    # v0.11.0: the v5.1 caps (the v5 pool is the v5.1 pool cut to CAP_TOTAL's caps).
+    "fugal_subnet.benchmarks.arena_sets": ("POOL_SALT", "CAP_TOTAL", "CAP_TOTAL_V5_1",
+                                           "CAP_FLOOR",
+                                           # v5.1's exam remix: what is remixed, how its gold
+                                           # is written, the order's domain
+                                           "REMIX_DATASETS", "REMIX_GOLD_STYLE",
+                                           "REMIX_DOMAIN"),
+    # v5.1: the task profiles (pool era, remix, answer budget, deadline, coverage layout)
+    "fugal_subnet.task_profile": ("PROFILES",),
+    # v5.1: the exam embeddings agreed with the root (format and tolerance)
+    "fugal_subnet.epoch_embeddings": ("FORMAT", "DIM", "TOLERANCE_MAX_ABS",
+                                      "TOLERANCE_MIN_COSINE", "MAX_ARTIFACT_BYTES"),
     "fugal_subnet.seat_v5": (
         "TAKE_MARGIN", "UPGRADE_MARGIN", "N_MIN", "N0", "CONTENDERS_MAX", "SEAT_SHARES",
         "HISTORY_MAX", "TAKE_UNITS", "UPGRADE_UNITS", "PAID_FRACTION",
+        # v5.1 (from FINNEY_V5_1_BLOCK)
+        "N_MIN_V5_1", "REVERTED_MAX",
     ),
-    # The v5 menu step's one category (validator._v5_menu_category_of).
-    "neurons.validator": ("V5_MENU_CATEGORY",),
+    # A cell whose usable votes all failed counts as a wrong answer at no cost
+    # only with this many coldkeys among them.
+    "fugal_subnet.exam_v5": ("FAILED_CELL_MIN_VOTERS",),
+    # v0.11.0: the v5.1 switch (its block is FINNEY_V5_1_BLOCK, above).
+    "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
+    # v0.11.0 (v5.1): a failed call is priced at what it could have produced
+    # while it ran (honest_cost.ran_tokens).
+    "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
+    # v0.12.0: head format 2 (from the v5.1.1 block): the format's fields and bounds,
+    # the caps and the trial, the binary32 rounding every host is held to.
+    "fugal_subnet.head_v2": ("HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "V2_REQUIRED_FIELDS",
+                             "V2_PARAM_FIELDS", "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN",
+                             "TRIAL_EPOCHS", "_ROUNDING_CASES"),
+    # v0.11.0: v5.1's dense coverage (per-hotkey call budget, spend cap, key domain).
+    "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
+    # v5.1 (gated: menu_rules.tier_first_epoch): a signed list naming host tiers.
+    "fugal_subnet.menu_rules": ("ALLOWLIST_FORMAT_TIERS",),
     "fugal_subnet.v5_epoch": (
         "WINDOW_EPOCHS", "SPEC_LAG", "STANDING_EPOCHS", "Y_SCALE", "BASELINE_MIN_PAIRS",
-        "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "NANO", "EPOCH_INTERVAL",
+        "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "IMPLAUSIBLE_VAR_FACTOR_V5_1", "NANO",
+        "PICO", "EPOCH_INTERVAL",
         "FRESH_RESERVE_EPOCHS", "BLOCKS_PER_EPOCH", "SENIORITY_BASE",
         "SPEC_KEY", "COSTS_KEY", "RECORD_KEY", "SEAT_KEY", "BASELINE_KEY", "HEADS_KEY",
+        # the v5 menu step's one category (validator._v5_menu_category_of)
+        "MENU_CATEGORY",
+        # v5.1: the tie key's domains (tie_key, backfill_tie)
+        "TIE_DOMAIN", "TIE_BACKFILL_DOMAIN",
+        # v5.1: the subsets whose gold it corrects (WindowRules.old_gold)
+        "REGRADED_SUBSETS_V5_1",
     ),
 }
 
@@ -81,6 +129,8 @@ PINNED_FILES: dict[str, tuple[str, bool]] = {
     "graders_arena": ("graders_arena.py", True),
     "arena_prompts": ("benchmarks/arena_prompts.json", True),
     "pool_manifest_v5": ("benchmarks/pool_manifest_v5.json", True),
+    # v0.11.0: the v5.1 pool (its v5 view is pool_manifest_v5's pool)
+    "pool_manifest_v5_1": ("benchmarks/pool_manifest_v5_1.json", True),
     "exclusions_routerarena": ("benchmarks/exclusions_routerarena.json", True),
 }
 
@@ -140,4 +190,7 @@ def problems(package: Path | None = None, cfg=None) -> list[str]:
     if not pin or pin == "TBD":
         out.append("config.EMBEDDINGS_V5_SHA256 is not pinned (TBD): build and publish the v5 "
                    "routing embeddings, then pin their sha256 and EMBEDDINGS_V5_URL")
+    # v0.11.0: an exam from the v5.1 block is picked on embeddings computed for it and
+    # agreed with the root (epoch_embeddings); no v5.1 embeddings file is required
+    # (EMBEDDINGS_V5_1_SHA256 stays registered, an optional reference file for miners).
     return out

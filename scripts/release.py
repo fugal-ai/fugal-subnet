@@ -60,11 +60,13 @@ COMPOSE_IMAGE_RE = re.compile(r"^(    image: )ghcr\.io/fugal-ai/fugal-miner@sha2
                               re.M)
 # The compiled blocks a release may set with this tool, and the setter that
 # writes each everywhere it is written (config.py, the finney compose, docs).
-SETTERS = {"v4": "set_v4_activation_block.py", "v5": "set_v5_activation_block.py"}
+SETTERS = {"v4": "set_v4_activation_block.py", "v5": "set_v5_activation_block.py",
+           "v5_1": "set_v5_1_block.py", "v5_1_1": "set_v5_1_1_block.py"}
 COMPILED = (("v2", "FINNEY_V2_ACTIVATION_BLOCK"), ("v3", "FINNEY_V3_ACTIVATION_BLOCK"),
             ("odds_seat", "FINNEY_ODDS_SEAT_BLOCK"), ("menu_b", "FINNEY_MENU_B_BLOCK"),
             ("v4", "FINNEY_V4_ACTIVATION_BLOCK"), ("v5", "FINNEY_V5_ACTIVATION_BLOCK"),
-            ("v5_commit_fix", "FINNEY_V5_COMMIT_FIX_BLOCK"),
+            ("v5_commit_fix", "FINNEY_V5_COMMIT_FIX_BLOCK"), ("v5_1", "FINNEY_V5_1_BLOCK"),
+            ("v5_1_1", "FINNEY_V5_1_1_BLOCK"),
             ("schedule_from", "FINNEY_SCHEDULE_FROM_BLOCK"))
 
 
@@ -290,8 +292,12 @@ def do_blocks(args) -> int:
         earlier = {k: v for k, v in compiled.items()
                    if k not in ("schedule_from", "v5_commit_fix") and k != name
                    and [c[0] for c in COMPILED].index(k) < [c[0] for c in COMPILED].index(name)}
+        # v0.12.0: v5.1.1 may equal v5.1 (one switch), never precede it.
+        same = earlier.pop("v5_1", None) if name == "v5_1_1" else None
         problems, warnings = check_block(block, head=head, lead_epochs=config.SCHEDULE_LEAD_EPOCHS,
                                          min_notice_epochs=args.min_notice_epochs, after=earlier)
+        if same is not None and block < same:
+            problems.append(f"{block} is before v5_1 ({same})")
         say(f"{name}: {compiled.get(name)} -> {block:,} (epoch e{epoch_of(block):08d}, "
             f"{eta(block, head)})")
         for w in warnings:

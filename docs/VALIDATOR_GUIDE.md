@@ -48,13 +48,19 @@ validator:
 
 - Linux or WSL2
 - Python 3.11-3.12
-- CPU sufficient (no model inference required)
+- CPU sufficient (no model inference required). **From v0.11.0 (protocol
+  v5.1, block N)** a validator also runs the pinned 0.6B embedding model on
+  CPU, for a few minutes per epoch, to embed that epoch's exam questions.
+  Plan for about 4 GB of extra RAM while it embeds, so **8 GB on the host** (see "v0.11.0: live
+  exam embeddings" below)
+<!-- lane: exam (epoch embeddings): confirm RAM/time on the validator host -->
+
 - TAO for subnet registration
 - **At least `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet,
   as the chain reports it for your UID: alpha on this subnet plus root TAO
-  at the 0.18 root weight, after childkey inheritance.** A validator permit
-  alone does not qualify. In `--live` a miner's axon answers only hotkeys at
-  or above that floor; below it you receive no proofs and see "No valid
+  at the 0.18 root weight, after childkey inheritance, and a validator
+  permit.** Neither alone qualifies. In `--live` a miner's axon (v0.11.0 and
+  later) answers only hotkeys with a permit and at or above that floor; below it you receive no proofs and see "No valid
   proofs received" every epoch with no error on either side. The validator
   warns at startup when its own stake is below the floor
 - Reliable server with good uptime
@@ -236,6 +242,35 @@ seat and window start empty at the block.
 image is approved; a validator still on v0.5.0 after the block keeps the old
 menu and diverges. Running your own finney node (`--network ws://…`) is fine:
 the release's entries and default endpoints follow the chain's genesis hash.
+
+### v0.11.0: what changes for a validator (protocol v5.1, from block N)
+<!-- lane: exam / cost / coverage: integrator fills N, file names and exact settings -->
+
+- **The subnet resumes.** v0.10.1 paused miner pay. v0.11.0 scores and pays
+  again from block N. Until N, v0.11.0 behaves exactly like the running
+  release.
+- **Live exam embeddings.** Exam questions are remixed every epoch, with
+  multiple-choice options shuffled after routers are committed, so their
+  embeddings cannot come from the pinned file. From block N:
+  - The **root** embeds the epoch's exam candidates with the pinned 0.6B
+    model and publishes the result (`70/<epoch_id>/emb.npz`) before its
+    reveal. Its hash is in the exam spec.
+  - **Every other validator** embeds the same texts itself, fetches the
+    root's file, checks the two agree within the published tolerance, and
+    then routes with the root's exact numbers.
+  - A validator that cannot fetch the root's file, or finds it out of
+    tolerance, **does not score that epoch**. It logs why, and does not
+    drift onto a different result.
+  - The model is the same pinned Qwen3-0.6B used everywhere else, with files
+    checked by hash. It runs on CPU in float32, batch 1, on up to 4 threads:
+    measured 6.4 minutes for a 212-question exam on 2 CPUs. Peak RAM while
+    embedding is about 4.1 GB, released afterwards; **an 8 GB host is
+    recommended** (the pool load also peaks at ~2 GB for ~15 s at startup).
+- **v0.11.1 (from block 9,642,240, epoch e00026784):** dense coverage
+  (every menu model answers the same few coverage questions each epoch; proof
+  checks expect that layout), re-hosting a menu entry by proposal, and host
+  service tiers (such as Gemini "flex") when the owner's signed list names them.
+  Upgrade to v0.11.1 before that block. Nothing else to set.
 
 ### Minimum mainnet environment (finney, netuid 70)
 
@@ -1014,6 +1049,26 @@ the void exam; send that line to the operators' channel. The `READY:` line
 is unchanged in this release (its v4 part); a v5 input problem shows in the
 first v5 epoch's log.
 
+## Protocol v5.1: the exam remix (v0.11.0, from `FINNEY_V5_1_BLOCK`)
+
+From the v5.1 block exam items are remixed each epoch so routers are scored on
+unseen variants (`docs/INVARIANTS.md`, "the exam remix and its agreed
+embeddings"). What changes for a validator:
+
+- **It runs the embedding model.** Each exam's candidate questions (about 200)
+  are embedded when the spec is built, on CPU with the pinned Qwen3-0.6B
+  (downloaded once from Hugging Face at its pinned revision and checked by
+  hash). Plan for **~4 GB more RAM** while it runs (an 8 GB host) and about
+  6 minutes of 2 CPUs per epoch.
+- **The root publishes the exam's embeddings** to its reveal bucket
+  (`<netuid>/emb/<epoch>.bin`) before its reveal. A follower computes its own,
+  fetches the root's from the reference bucket, checks they agree within a
+  small tolerance and uses the root's bytes, so every validator makes the
+  same picks. A follower that cannot get them (or gets ones that do not
+  agree) logs it and does not score that epoch; it catches up as after a
+  missing seat head. Keep the reference bucket reachable.
+- No pinned v5.1 embeddings file is needed.
+
 ## Protocol v2: flip procedure
 
 Protocol v2 switches every validator from the v1 rules to the v2 rules at one
@@ -1214,7 +1269,7 @@ finishes in minutes, and prints the overrides it used.
 verification. The epoch is skipped and logged. If it happens every epoch,
 check your stake first: in `--live` miners answer only hotkeys with at least
 `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet as the chain
-reports it, a permit alone does not qualify, and a refused query looks exactly
+reports it and a validator permit (neither alone qualifies), and a refused query looks exactly
 like an absent miner from your side. The startup log says so when it applies.
 
 **Refused at startup on finney** — the message names the cause:

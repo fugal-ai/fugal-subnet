@@ -125,6 +125,8 @@ def cmd_prepare(args) -> int:
         raise SystemExit(f"{args.draft}: {e}") from None
     fields = {name: (draft.first_party_dict() if name == "first_party"
                      else sorted(getattr(draft, name))) for name in mr._LIST_FIELDS[kind]}
+    if getattr(draft, "tiers", None):
+        fields["tiers"] = sorted(draft.tiers)      # format 3 (gated: tier_first_epoch)
     payload = mr.canonical_list_bytes(kind, args.serial, **fields)
     mr.parse_unsigned_list(payload, kind)
     out = Path(args.out) if args.out else mr.SIGNED_LISTS_DIR / mr.SHIPPED_LISTS[kind]

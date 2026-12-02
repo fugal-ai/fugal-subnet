@@ -15,7 +15,10 @@ replaces its challenge and its random exploration with two kinds of calls:
    validator recomputes from the same published inputs.
 2. **Coverage cells.** COVERAGE_CALLS cells of the pool's coverage part,
    drawn for this hotkey (`coverage_v5`): the training labels that let a new
-   or unpicked entry be learned at all.
+   or unpicked entry be learned at all. With dense coverage (the spec's
+   `coverage`, dense_coverage; `coverage_plan`), the spec's dense cells
+   assigned to this hotkey instead, plus its drawn cells on provisional
+   entries only.
 
 Every v5 call is on the v5 pool (benchmarks/arena_sets.py), sent the
 question's templated prompt and graded by graders_arena (`grade_y`).
@@ -220,6 +223,36 @@ def coverage_v5(nonce: bytes, pool: list[dict], excluded_ids: set[str], state, h
     return assign_by_share(coverage_nonce(mine), [by_id[q] for q in chosen_ids], shares.coverage)
 
 
+def coverage_plan(nonce: bytes, pool: list[dict], excluded_ids: set[str], state, hotkey: str,
+                  spec=None, index=None) -> tuple[list[tuple[str, str]], dict[str, str]]:
+    """(dense cells, scattered cells) this hotkey labels as coverage.
+
+    Before v5.1, or with no spec, or a spec without dense coverage
+    (`ExamSpec.coverage` None): no dense cells and `coverage_v5`'s draw.
+    With the spec's dense coverage (v5.1, dense_coverage): the spec's cells
+    assigned to this hotkey whose question is in the pool and whose entry is
+    on the epoch's menu (as exam cells: an entry retired since the spec was
+    built is not called), and of `coverage_v5`'s draw only the cells on
+    PROVISIONAL entries (a new entry's join labels) and, v0.12.0, on NEWLY
+    FULL entries still under PROPOSAL_USEFUL_MIN_PAIRS pairs
+    (dense_coverage.keeps_drawn), less any (question, entry) cell this
+    hotkey already labels as a dense cell (each cell is answered once). The
+    TD and every validator call this one function."""
+    scattered = coverage_v5(nonce, pool, excluded_ids, state, hotkey, index=index)
+    dense_cov = getattr(spec, "coverage", None) if spec is not None else None
+    if dense_cov is None:
+        return [], scattered
+    from fugal_subnet import dense_coverage
+
+    in_pool = {str(q["question_id"]) for q in pool}
+    on_menu = set(state.ids())
+    kept = {e.id for e in state.entries if dense_coverage.keeps_drawn(e)}
+    dense = [(q, e) for q, e in dense_coverage.cells_for(dense_cov, hotkey)
+             if q in in_pool and e in on_menu]
+    mine = set(dense)
+    return dense, {q: e for q, e in scattered.items() if e in kept and (q, e) not in mine}
+
+
 def grade_y(question: dict, text: str) -> int:
     """One reply's label, an integer 0..Y_SCALE: the pinned arena grader
     (graders_arena.grade, RouterArena's metrics; METEOR is fractional). A code
@@ -252,6 +285,12 @@ class V5EpochInputs:
     pool: tuple = ()                 # the v5 pool (arena_sets), every v5 call's question
     budget_s: float = EXAM_BUDGET_S
     call_deadline_s: int = EXAM_CALL_DEADLINE_S
+    # The epoch's task profile's answer budget (task_profile; None: each entry's max_tokens).
+    answer_budget: int | None = None
+    # v0.12.0 (head_v2.active: from protocol v5.1.1's block): the head is read
+    # under the v2 rules (format 2 accepted, every head's rows capped), as
+    # every validator reads it (tee/verify.expected_v5).
+    head_v2_rules: bool = False
 
     def menu(self):
         return self.v4.menu()
@@ -262,13 +301,21 @@ class V5Session:
     accepted, read and checked as under v4) and its exam policy."""
 
     def __init__(self, *, v4_session, exam: ExamPolicy, first_epoch: int,
-                 protocol_of=None, blocks_per_epoch: int | None = None, pool=()):
+                 protocol_of=None, blocks_per_epoch: int | None = None, pool=(),
+                 v51_block: int | None = None, v511_block: int | None = None):
         self.v4 = v4_session
+        # v0.12.0: protocol v5.1.1's block (head_v2.active: the head rules).
+        self.v511_block = v511_block
         self.exam = exam
-        # The v5 pool (loader.load_pool(5), verified against its manifest):
-        # the exam cells' and coverage's questions. The v4 session keeps the
-        # v3 pool its menu plan draws on.
+        # The v5.1 pool (loader.load_pool(5), verified against both manifests):
+        # the exam cells' and coverage's questions. Each epoch reads the pool
+        # of its era (arena_sets.era_of: the v5 view before the v5.1 block,
+        # with v5's gold and caps), so coverage draws and grades are a v5
+        # node's until the block. The v4 session keeps the v3 pool its menu
+        # plan draws on.
         self.pool = tuple(pool)
+        self.v51_block = v51_block
+        self._era_pools: dict[str, tuple] = {}
         self.first_epoch = int(first_epoch)
         # `protocol_of(boundary_block) -> int` is the one source of an epoch's
         # protocol, slicer.protocol_version_for_boundary (the miner binds it
@@ -291,7 +338,25 @@ class V5Session:
         v4_inputs = self.v4.inputs_for(epoch)
         if getattr(v4_inputs, "challenge", None) is not None:
             v4_inputs = dataclasses.replace(v4_inputs, challenge=None)
-        return V5EpochInputs(epoch=epoch, v4=v4_inputs, exam=self.exam(epoch), pool=self.pool)
+        from fugal_subnet import task_profile
+        profile = task_profile.profile_for(epoch, self.v51_block)
+        from fugal_subnet import head_v2
+        return V5EpochInputs(epoch=epoch, v4=v4_inputs, exam=self.exam(epoch),
+                             pool=self.pool_for(epoch), call_deadline_s=profile.deadline_s,
+                             answer_budget=profile.answer_budget,
+                             head_v2_rules=head_v2.active(epoch, self.v511_block))
+
+    def pool_for(self, epoch: int) -> tuple:
+        """The pool epoch `epoch`'s calls are made and graded on: the v5.1
+        pool from the v5.1 block, its v5 view (arena_sets.view_v5) before."""
+        from fugal_subnet.benchmarks import arena_sets
+
+        era = arena_sets.era_of(int(epoch), self.v51_block)
+        if era == arena_sets.ERA_V5_1 or not self.pool:
+            return self.pool
+        if era not in self._era_pools:
+            self._era_pools[era] = tuple(arena_sets.view_v5(list(self.pool)))
+        return self._era_pools[era]
 
     def ran(self, inputs: V5EpochInputs, proof) -> object:
         """Record the menu `proof` ran on (td_v4.V4Session.ran)."""

@@ -279,6 +279,9 @@ class V4Expected:
     # The epoch's challenge list, in order (epoch_plan.challenge_list_v4: the
     # scored slice first). A challenge of n answers its first n.
     challenge: tuple[str, ...] = ()
+    # v0.12.0 (head_v2.active: from protocol v5.1.1's block): the head is read
+    # under the v2 rules (format 2 accepted, every head's rows capped).
+    head_v2_rules: bool = False
 
     @property
     def exploration(self) -> dict[str, str]:
@@ -352,14 +355,23 @@ class V5Expected:
     v4: V4Expected
     spec_hash: str | None
     exam_cells: frozenset
+    # v5.1: the dense coverage cells (question, entry) this hotkey labels
+    # (td_v5.coverage_plan), None before v5.1. With them, `v4.coverage` holds
+    # only the scattered cells on provisional and newly full entries
+    # (dense_coverage.keeps_drawn), and the coverage is
+    # checked as a set of cells (`_v5_coverage_check`), not a {question: entry} map.
+    dense_cells: frozenset | None = None
 
 
 def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: str,
-                spec=None, index=None) -> V5Expected:
+                spec=None, index=None, v511_block: int | None = None) -> V5Expected:
     """`V5Expected` for `hotkey` in v5 epoch `epoch` on menu `state`, with
     `spec` the exam spec the root published for the epoch (None: coverage
     only). The coverage cells are td_v5.coverage_v5's, drawn outside the
-    spec's questions, exactly as the TD draws them. Pure."""
+    spec's questions, exactly as the TD draws them. `v511_block`: from that
+    block's first epoch the head is read under the v2 rules (head_v2.active).
+    Pure."""
+    from fugal_subnet import head_v2
     from fugal_subnet import menu_state as ms
     from fugal_subnet.exam_v5 import assigned_cells
     from fugal_subnet.tee import td_v5
@@ -380,11 +392,15 @@ def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: st
         on_menu = set(state.ids())
         cells = frozenset((q, e) for q, e in assigned_cells(spec, hotkey)
                           if q in in_pool and e in on_menu)
-    coverage = td_v5.coverage_v5(nonce, pool, spec_q, state, hotkey, index=index)
+    dense, coverage = td_v5.coverage_plan(nonce, pool, spec_q, state, hotkey, spec=spec,
+                                          index=index)
     v4 = V4Expected(state=state, menu_hash=ms.menu_hash(state), hotkey=hotkey, shared={},
-                    cost_aware={}, coverage=dict(coverage), challenge=())
+                    cost_aware={}, coverage=dict(coverage), challenge=(),
+                    head_v2_rules=head_v2.active(int(epoch), v511_block))
+    dense_cov = getattr(spec, "coverage", None) if spec is not None else None
     return V5Expected(v4=v4, spec_hash=(spec.spec_hash() if spec is not None else None),
-                      exam_cells=cells)
+                      exam_cells=cells,
+                      dense_cells=frozenset(dense) if dense_cov is not None else None)
 
 
 def questions_hash_v5(v5: V5Expected) -> str:
@@ -419,6 +435,23 @@ def _v5_exam_check(proof: BenchmarkProof, v5: V5Expected) -> str | None:
         missing = len(set(v5.exam_cells) - set(got))
         extra = len(set(got) - set(v5.exam_cells))
         return (f"The exam calls are not this hotkey's assigned cells ({missing} missing, "
+                f"{extra} not assigned)")
+    return None
+
+
+def _v5_coverage_check(proof: BenchmarkProof, v5: V5Expected) -> str | None:
+    """v5.1 with dense coverage: the coverage calls are exactly this hotkey's
+    dense cells and its scattered cells on provisional and newly full entries
+    (dense_coverage.keeps_drawn), as a set of
+    (question, entry) cells, each once."""
+    want = set(v5.dense_cells or ()) | set(v5.v4.coverage.items())
+    got = [(r.question_id, r.routed_model) for r in proof.exploration_results]
+    if len(got) != len(set(got)):
+        return f"{len(got) - len(set(got))} coverage cells answered twice"
+    if set(got) != want:
+        missing = len(want - set(got))
+        extra = len(set(got) - want)
+        return (f"The coverage calls are not this hotkey's coverage cells ({missing} missing, "
                 f"{extra} not assigned)")
     return None
 
@@ -556,7 +589,8 @@ def _v4_head_check(head_bytes: bytes | None, v4: V4Expected) -> str | None:
     11.1). head_eval.v4_head_verdict, the one rule the TD and the miner use."""
     from fugal_subnet.head_eval import v4_head_verdict
     try:
-        return v4_head_verdict(head_bytes, v4.state)
+        return v4_head_verdict(head_bytes, v4.state,
+                               v2_rules=bool(getattr(v4, "head_v2_rules", False)))
     except (KeyError, TypeError) as e:
         return f"Incompatible success head: {e}"
 
@@ -825,7 +859,11 @@ def verify_proof(
     #     what the epoch's menu and the nonce assign (V4Expected).
     if v4 is not None:
         for check in (_v4_route_check, _v4_exploration_check):
-            why = check(proof, v4)
+            if (check is _v4_exploration_check and v5 is not None
+                    and v5.dense_cells is not None):
+                why = _v5_coverage_check(proof, v5)
+            else:
+                why = check(proof, v4)
             if why:
                 return VerifyResult(False, why)
 

@@ -4,6 +4,14 @@
 Real matrices require explicit model column IDs and either questions or a profile
 cache. Export is offline; live admission additionally requires the reviewed
 benchmark manifest. --synthetic is test-only and cannot produce a deployable bundle.
+
+--v5 (v0.12.0) writes a protocol v5 head instead: rows keyed by menu entry id
+(--models), the head's own --lam, no token manifest, every row within the
+row-norm caps validators enforce from the v5.1.1 block (projected gradient,
+success_training.fit_capped). --hidden-units 0 is a linear head (format 1);
+H in 1..64 a hidden-layer head (format 2, head_v2). Picks are priced at each
+entry's pick cost on the epoch's menu either way. This is the reference
+trainer miners start from.
 """
 from __future__ import annotations
 
@@ -35,7 +43,15 @@ def main():
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--n-questions", type=int, default=300)
+    p.add_argument("--v5", action="store_true",
+                   help="Write a capped protocol v5 head (rows by entry id; v0.12.0 caps)")
+    p.add_argument("--hidden-units", type=int, default=0,
+                   help="--v5: 0 for a linear head, 1..64 for a hidden-layer head (format 2)")
+    p.add_argument("--lam", type=float, default=1.0, help="--v5: the head's own lam")
+    p.add_argument("--lr", type=float, default=.01)
     args = p.parse_args()
+    if args.v5:
+        return main_v5(p, args)
     if args.synthetic and args.manifest:
         # It used to be silently ignored, which made the documented commands
         # look like they built a v2-scoreable test head. They never did.
@@ -98,6 +114,59 @@ def main():
     path.with_suffix(".report.json").write_text(json.dumps(report, indent=2))
     path.with_suffix(".tokens.json").write_text(json.dumps(manifest, indent=2))
     print(f"Saved {path}; selected epoch {epoch} by validation BCE. Test Brier {report['test_brier']:.6f}")
+
+
+def main_v5(p, args):
+    """A capped protocol v5 head (format 1 or 2), validated as validators read it
+    from the v5.1.1 block (head_eval.load_head_v4(v2_rules=True))."""
+    from fugal_subnet import head_eval, head_v2
+    from fugal_subnet.success_training import fit_capped
+
+    if not 0 <= args.hidden_units <= head_v2.HIDDEN_MAX:
+        p.error(f"--hidden-units must be 0..{head_v2.HIDDEN_MAX}")
+    if args.synthetic:
+        rng = np.random.default_rng(args.seed)
+        questions = [f"test-only-{i}" for i in range(args.n_questions)]
+        h = rng.normal(size=(len(questions), 1024)).astype(np.float32)
+        h /= np.linalg.norm(h, axis=1, keepdims=True)
+        y = rng.integers(0, 2, (len(h), len(args.models))).astype(float)
+        provenance = "synthetic-test-only"
+    else:
+        with np.load(args.matrix, allow_pickle=False) as z:
+            if list(z["models"]) != args.models:
+                p.error("matrix model-column alignment mismatch")
+            questions = list(z["questions"].astype(str))
+            y = z["matrix"].astype(float)
+        if args.hidden_states:
+            h = contract.load_cache(args.hidden_states, questions)
+        else:
+            from fugal_subnet.backbone import compute_hidden_states
+            h = compute_hidden_states(questions)
+        provenance = json.dumps({"matrix_sha256": contract.file_hash(args.matrix),
+                                 "seed": args.seed, "hidden_units": args.hidden_units})
+    train, val, _test = grouped_split(questions, args.seed)
+    arrays, epoch, history = fit_capped(
+        h, y, train, val, hidden_units=args.hidden_units,
+        cap_linear=float(head_v2.ROW_NORM_CAP_LINEAR),
+        cap_hidden=float(head_v2.ROW_NORM_CAP_HIDDEN),
+        epochs=args.epochs, lr=args.lr, seed=args.seed)
+    if args.hidden_units:
+        z = head_v2.make_head_v2(arrays["W1"], arrays["b1"], arrays["W2"], arrays["b2"],
+                                 args.models, provenance, args.lam)
+    else:
+        z = head_v2.make_head_linear(arrays["W"], arrays["b"], args.models, provenance, args.lam)
+    path = Path(args.output)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(path, **z)
+    head_eval.load_head_v4(path.read_bytes(), v2_rules=True)      # as validators read it
+    report = {"format": 2 if args.hidden_units else 1, "hidden_units": args.hidden_units,
+              "selected_epoch": epoch, "lam": args.lam,
+              "caps": {"linear": str(head_v2.ROW_NORM_CAP_LINEAR),
+                       "hidden": str(head_v2.ROW_NORM_CAP_HIDDEN)},
+              "history": history, "provenance": provenance,
+              "head_sha256": contract.file_hash(path)}
+    path.with_suffix(".report.json").write_text(json.dumps(report, indent=2))
+    print(f"Saved {path} (format {report['format']}); selected epoch {epoch} by validation loss")
 
 
 if __name__ == "__main__":

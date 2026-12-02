@@ -75,7 +75,32 @@ POOL_V5_DATA_SHA256 = {
     # RouterArena's instruction template), so the content hash moved; prompts, golds, ids
     # and exclusions are byte-identical.
     "pool_manifest_v5.json": "5daf2b1aa555fe371d52aea6326b994cc680b56eb8074297813b8c3264474320",
+    # v0.11.0 (lane L3, 2026-11-30): the v5.1 pool, CAP_TOTAL_V5_1 = 150,000 and the source
+    # Ethics_justice gold: 95,464 questions; its v5 view is pool_manifest_v5.json's pool to the
+    # byte (1b2c853e..., 63,411). Exclusions unchanged. v0.11.0 (exam remix, 2026-12-01): the
+    # 51,729 multiple-choice items carry their row (metadata.mc, in the content hash, dropped
+    # by view_v5): content hash 6fc97afa... (was d99abf08...).
+    "pool_manifest_v5_1.json": "db15dcd725741a15130e5bfe74a279f535fdc3fc72eba2b33d699efaaea164a0",
 }
+# The owner's decisions register (docs/decisions/OWNER_DECISIONS.md): what the
+# subnet owner has decided, in plain English, and the constants those
+# decisions fix (its `locked-constants` block, held by check_owner_decisions).
+# Pinned so a decided rule cannot be changed, or dropped from the register,
+# without a diff the owner reviews: changing it means the register, this pin
+# and the owner's approval in one pull request. History:
+#   92fb40c1...  2026-11-30, first version (the owner asked for the register on
+#                2026-11-29, with the v5.1 plan)
+#   0a1d1d96...  2026-12-01, the pause (11-30) and the owner's v0.11.0 decisions
+#                (remix, live embeddings, task profiles, honest cost, dense
+#                coverage, re-hosting, service tiers, pause ends at the v5.1 block)
+#   8a0da92c...  2026-12-01, the owner's v0.12.0 decisions (one release/one switch,
+#                head format 2 + row-norm caps, per-question tokens and the paid
+#                challenge rejected, new models in ~2 epochs, auto-propose,
+#                pay unchanged, no private reserve)
+#   82587805...  2026-12-02, no format-2 trial (HEAD_V2_TRIAL_EPOCHS 40 -> 0)
+OWNER_DECISIONS_SHA256 = "82587805cbf5e2534e36ad953a3ab89142807a42fd2e075fd210637de9c67406"
+OWNER_DECISIONS_PATH = ROOT / "docs" / "decisions" / "OWNER_DECISIONS.md"
+
 # The price table is the consensus cost denominator: every validator prices
 # every proof against it, so an unreviewed edit silently re-scores the whole
 # subnet. Pinned for the same reason graders.py is. Changing prices is a
@@ -548,6 +573,87 @@ def check_pool_v5_data_pinned(errors: list[str]) -> None:
         if actual != pin:
             errors.append(f"fugal_subnet/benchmarks/{name}: hash {actual[:16]}... does not match "
                           f"the pin {pin[:16]}... (it decides the v5 exam pool or its prompts)")
+
+
+def _owner_decision_lines(text: str) -> list[tuple[int, str]] | None:
+    """(line number, line) of every non-blank, non-comment line in the
+    register's `locked-constants` block, or None when it has no such block."""
+    lines = text.splitlines()
+    try:
+        start = next(i for i, ln in enumerate(lines) if ln.strip() == "```locked-constants")
+    except StopIteration:
+        return None
+    out = []
+    for i in range(start + 1, len(lines)):
+        ln = lines[i].strip()
+        if ln.startswith("```"):
+            return out
+        if ln and not ln.startswith("#"):
+            out.append((i + 1, ln))
+    return None
+
+
+def check_owner_decisions(errors: list[str], path: Path | None = None,
+                          pin: str | None = None) -> None:
+    """The owner's decisions register (docs/decisions/OWNER_DECISIONS.md).
+
+    1. The file hashes to OWNER_DECISIONS_SHA256 (CRLF read as LF), so a
+       decision cannot be edited or dropped without the pin moving with it.
+    2. Every line of its `locked-constants` block is `module.NAME = <Python
+       literal>` and the constant has exactly that value and type now. A line
+       starting `PENDING ` is a constant a release in progress adds: checked
+       for form only.
+    """
+    import ast
+    import importlib
+
+    path = OWNER_DECISIONS_PATH if path is None else Path(path)
+    pin = OWNER_DECISIONS_SHA256 if pin is None else pin
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        errors.append(f"{path.name} is missing: the owner's decisions register must exist")
+        return
+    actual = hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+    if actual != pin:
+        errors.append(
+            f"{path.name}: hash {actual[:16]}... does not match the pin {pin[:16]}... "
+            "(OWNER_DECISIONS_SHA256). A locked owner decision changed: that needs the "
+            "owner's approval, and the pin updated in the same pull request with a dated "
+            "history line")
+    lines = _owner_decision_lines(raw.decode("utf-8"))
+    if lines is None:
+        errors.append(f"{path.name}: no closed ```locked-constants block")
+        return
+    for lineno, line in lines:
+        pending = line.startswith("PENDING ")
+        body = line[len("PENDING "):] if pending else line
+        name, sep, value = body.partition("=")
+        name, value = name.strip(), value.strip()
+        module, _, attr = name.rpartition(".")
+        if not sep or not module or not attr.isidentifier() or not value:
+            errors.append(f"{path.name}:{lineno}: not `module.NAME = value`: {line!r}")
+            continue
+        try:
+            want = ast.literal_eval(value)
+        except (ValueError, SyntaxError):
+            errors.append(f"{path.name}:{lineno}: {value!r} is not a Python literal")
+            continue
+        if pending:
+            continue
+        try:
+            have = getattr(importlib.import_module(module), attr)
+        except ImportError:
+            errors.append(f"{path.name}:{lineno}: module {module} does not import")
+            continue
+        except AttributeError:
+            errors.append(f"{path.name}:{lineno}: {name} does not exist, but a locked owner "
+                          "decision names it")
+            continue
+        if type(have) is not type(want) or have != want:
+            errors.append(f"{path.name}:{lineno}: {name} is {have!r}, but a locked owner "
+                          f"decision fixes it at {want!r}. Changing it needs the owner's "
+                          "approval and the register updated in the same pull request")
 
 
 def check_epoch_id_single_source(errors: list[str]) -> None:
@@ -1682,6 +1788,9 @@ MINER_COMPOSE_BLOCKS = (
     ("FUGAL_V3_ACTIVATION_BLOCK", "FINNEY_V3_ACTIVATION_BLOCK"),
     ("FUGAL_V4_ACTIVATION_BLOCK", "FINNEY_V4_ACTIVATION_BLOCK"),
     ("FUGAL_V5_ACTIVATION_BLOCK", "FINNEY_V5_ACTIVATION_BLOCK"),
+    # v0.11.0: the TD keys v5.1's pool, coverage and grading on this block.
+    ("FUGAL_V5_1_BLOCK", "FINNEY_V5_1_BLOCK"),
+    ("FUGAL_V5_1_1_BLOCK", "FINNEY_V5_1_1_BLOCK"),
 )
 
 
@@ -2728,8 +2837,9 @@ def v4_release_blockers(root: Path | None = None, cfg=None, *, signers: bytes | 
                 (package / "config.py").read_text(encoding="utf-8"))}
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
-            # Only earlier protocols' blocks must precede v4's (v5's comes after).
-            if finney_name not in ("FINNEY_V4_ACTIVATION_BLOCK", "FINNEY_V5_ACTIVATION_BLOCK") \
+            # Only earlier protocols' blocks must precede v4's (v5's, its commit fix and
+            # v5.1/v5.1.1's come after).
+            if not finney_name.startswith(("FINNEY_V4_ACTIVATION_BLOCK", "FINNEY_V5_")) \
                     and earlier is not None and int(block) <= int(earlier):
                 out.append(f"block: FINNEY_V4_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
@@ -2979,8 +3089,10 @@ def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
                 (package / "config.py").read_text(encoding="utf-8"))}
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
-            if finney_name != "FINNEY_V5_ACTIVATION_BLOCK" and earlier is not None \
-                    and block <= int(earlier):
+            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0) come after v5's.
+            if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
+                                   "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK") \
+                    and earlier is not None and block <= int(earlier):
                 out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
 
@@ -3068,6 +3180,7 @@ def main(argv: list[str] | None = None) -> None:
     check_pool_v3_data_pinned(errors)
     check_pinned_arena_grader(errors)
     check_pool_v5_data_pinned(errors)
+    check_owner_decisions(errors)
     check_routing_data_mirrors_data(errors)
     check_price_table_pinned(errors)
     check_price_table_v2_pinned(errors)

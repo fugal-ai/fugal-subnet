@@ -107,6 +107,7 @@ def reveal_epoch(
     protocol_version: int = 1,
     v2_fields: dict | None = None,
     frame_excluded_coldkeys: list[str] | None = None,
+    v51: bool = False,
 ) -> bool:
     """Verify the commitment and publish the full epoch artifact.
 
@@ -143,7 +144,8 @@ def reveal_epoch(
     # A v4 epoch's record carries the v4 section (every v4 constant and
     # pinned file, fugal_subnet/consensus_v4.py); a v1-v3 epoch's is exactly
     # what it was before v4 was built.
-    fingerprint = environment_fingerprint(protocol_version=protocol_version)
+    # From protocol v5.1 (v51) it also carries the v5 section (consensus_v5).
+    fingerprint = environment_fingerprint(protocol_version=protocol_version, v51=v51)
 
     reveal = {
         "routing_protocol": identity(),

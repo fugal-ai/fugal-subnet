@@ -26,7 +26,7 @@ here, and a check that enforces it.**
 
 | | Invariant | Enforced by |
 |---|---|---|
-| **I1** | **Determinism.** Same epoch inputs ⟹ byte-identical scores on any honest validator. | `scripts/check_determinism.py` (both modes, in CI — 42 stages: the live path, and `menu_derivation`, `seat_v4`, `explore_shares_v4`, `endpoint_vote`, `token_means`, `provisional_gates`, `retirement`, `menu_publication`, `head_odds_v4`, `pool_mix_v4`, `bound_v4`, `pick_cost_v4`, `picks_v4`, `memo_v4`, `v4_replay` and `published_v4` for the v4 menu state, the labels, odds and seat, exploration, the menu step's inputs, the menu's publication, heads, the question mix, the seat's one bound, the pick-cost table, the real-picks check, the memorisation check, a re-anchor's replay of its own epochs and the published set as nodes move it, built ahead of v4; `protocol_schedule` for the signed schedule's fold; the v5 stages, with `seat_v51` and `v51_epoch` for v5.1's seat and epoch), `fugal_subnet/determinism.py`, `check_safety_invariants.check_epoch_id_single_source`, `slicer.protocol_version_for_boundary` (`tests/test_v2_activation.py`), TEE proof verification (all validators verify the same attested proof) |
+| **I1** | **Determinism.** Same epoch inputs ⟹ byte-identical scores on any honest validator. | `scripts/check_determinism.py` (both modes, in CI — 47 stages: the live path, and `menu_derivation`, `seat_v4`, `explore_shares_v4`, `endpoint_vote`, `token_means`, `provisional_gates`, `retirement`, `menu_publication`, `head_odds_v4`, `pool_mix_v4`, `bound_v4`, `pick_cost_v4`, `picks_v4`, `memo_v4`, `v4_replay` and `published_v4` for the v4 menu state, the labels, odds and seat, exploration, the menu step's inputs, the menu's publication, heads, the question mix, the seat's one bound, the pick-cost table, the real-picks check, the memorisation check, a re-anchor's replay of its own epochs and the published set as nodes move it, built ahead of v4; `protocol_schedule` for the signed schedule's fold; the v5 stages, with `seat_v51` and `v51_epoch` for v5.1's seat and epoch and `site_evidence_v511` for v0.12.0's site evidence), `fugal_subnet/determinism.py`, `check_safety_invariants.check_epoch_id_single_source`, `slicer.protocol_version_for_boundary` (`tests/test_v2_activation.py`), TEE proof verification (all validators verify the same attested proof) |
 | **I2** | **Bounded ingestion.** No miner-supplied bytes reach deserialization, allocation, or execution without size, shape, and value bounds. | `run_miner_attacks.py`, `tests/test_head_properties.py`, `tests/test_head_v4.py`, `check_safety_invariants.py` (no-pickle) |
 | **I3** | **Monotonic incentive.** A miner cannot raise its score except by routing better or more cheaply, and **no policy that does not read the question can score above zero**. Artifact-keyed evidence with miss=0 prevents selective publication; the burn-in ramp prevents penalty-washing by reset. | Constant-policy frontier (`frontier.py`, `tests/test_frontier.py`, `tests/test_degenerate_constant_policy.py`), the v2 copy rule (`copy_rule.py`, `tests/test_copy_rule.py`), the v2 champion rule (`champion.py`, `tests/test_champion.py`; constant policies are no longer zero by construction in v2, see its entry), commit-reveal, behavioural dedup (global model index), evidence accumulation, `run_attacks.py`, `run_tee_attacks.py` |
 | **I4** | **Non-interference.** A miner cannot lower another miner's score, prevent them being scored, or move the reference they are scored against — including by being present or absent. | `tests/test_non_interference.py`, TEE architecture (no shared model pool), nonce-derived exploration targets, reference frame pooled over time, coldkey-median shared grades from v2 (`tests/test_shared_grades.py`) |
@@ -7223,6 +7223,54 @@ determinism stages `head_v2_forward` and `head_v2_picks`
 (`scripts/check_determinism.py --perturb`), the "(v2 rules)" cases of
 `run_miner_attacks`. The constants are in the v5 digest (`consensus_v5.REGISTERED`:
 config's caps and trial, `head_v2`'s format bounds and rounding cases).
+
+### v0.12.0: the site evidence (point estimates; from `FINNEY_V5_1_1_BLOCK`)
+
+Owner-approved 2026-12-02: the product (fugalai.com, fugal-core's
+`follow_champion`) serves the router the published evidence ESTIMATES is best,
+while pay keeps the proof. ONE gate: `seat_v5.rules_for(epoch, v51_block,
+v511_block)` sets `SeatRules.site` from protocol v5.1.1's block
+(`v5_rules.active(epoch, v511_block)`; off while unset). Before it the seat
+evidence is byte for byte v0.11.1's: no `mean`, no `site`.
+
+From the gate, published in the reveal's `seat_v5.evidence` (and recomputed by
+every follower from the same window, so identical everywhere):
+
+- **`mean` on every bound document** (`{"n", "lower", "passes", "mean"}`:
+  `vs_baseline`, `paid_vs_baseline`, `vs_holder`, `vs_fallback`,
+  `b_over_holder`, `fallback_over_holder`, `holder_over_upgrade`,
+  `b_over_upgrade`, `paid_through_fallback`, and the `site` bounds):
+  `seat_v5.mean_units`, the bound's point estimate, `total // n` (the mean
+  paired difference rounded down, exact integer division) in the same units as
+  `lower` (1 / `BOUND_UNITS_PER_POINT_V4` of an S-point); null with no items. A
+  bound over B* negates its items, so its mean is `(-total) // n`.
+- **`site`**: `holder` (the holder as decided this epoch, or null),
+  `baseline` (B*'s entry id, "" with none), `holder_vs_baseline` (the
+  holder's bound over B*, margin 0; null with no holder) and `challengers`
+  (per other contender of `seat_v5.select`, sorted by head hash: `vs_holder`,
+  its bound over the decided holder at the take margin, and `vs_baseline`,
+  over B* at 0; empty with no holder).
+
+**It decides nothing.** The site section is computed after the seat, pay and
+the evidence above are decided (`decide`, step 6), from the same pure item
+callables and the same bound cache; no seat, pay, weight, state, spec or
+digest reads `mean` or `site`. Comparisons the walk did not make (a contender
+earlier than a take against the new holder) are computed for publication only.
+
+**The site's rule** (`fugal_subnet/site_leader.serve_choice`, not consensus;
+fugal-core carries a port held to it by a parity test): a challenger with at
+least `MIN_PAIRS` = 1,000 paired questions against the holder and a positive
+`mean` over both the holder and B* (the largest lead over the holder, then over
+B*, then the lower hash); else the holder if its `mean` over B* is positive;
+else B*'s entry itself (also with no holder); with no B*, the holder or
+nothing.
+
+Checks: `tests/test_site_leader.py` (the rule; the evidence changes no decision
+and is absent before the block; in `score_epoch` only from the block),
+`scripts/check_determinism.py` (stage `site_evidence_v511`: the same seat with
+and without the evidence, and the serve choice), `scripts/rehearsal_v012.py`
+(absent before B, published from B, root and follower reveals identical, the
+site follows the better format-2 head during its trial).
 
 ### v5 state: rebuilt from the root's reveals
 

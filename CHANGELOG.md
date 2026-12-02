@@ -47,6 +47,13 @@ All notable changes to this project will be documented here. Releases follow [Se
 - **Host service tiers.** A signed allowlist of format 3 may name a host's
   service tier (e.g. `google-ai-studio/flex`); an entry may pin a tier only
   when the list in force names it. The owner signs and publishes the list.
+- **The site follows the leader early.** From the block each reveal's seat
+  evidence carries every comparison's point estimate (`mean`, in the bound's
+  units) and a `site` section (holder, B\*, each contender against the holder
+  and B\*); `fugal_subnet/site_leader.serve_choice` reads it: fugalai.com
+  serves a challenger estimated ahead of the holder and B\* on 1,000+ paired
+  questions, else the holder, else B\* itself. Published only: seat and pay
+  are unchanged, and earlier reveals are byte for byte the same.
 - `scripts/set_v5_1_1_block.py` (also `scripts/release.py blocks v5_1_1=BLOCK`)
   sets the v5.1.1 block; v0.12.0 sets it to the v5.1 block (one switch), and
   the image is built after both are set.

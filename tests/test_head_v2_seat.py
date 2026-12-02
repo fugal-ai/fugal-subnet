@@ -23,9 +23,10 @@ def _reasons(d, head):
 def test_rules_carry_the_trial_only_inside_its_window():
     assert seat_v5.rules_for(89, V51_BLOCK, V511_BLOCK) is seat_v5.RULES_V5_1
     r = seat_v5.rules_for(90, V51_BLOCK, V511_BLOCK)
-    assert r.v51 and r.v2_trial_until == 90 + head_v2.TRIAL_EPOCHS
-    assert seat_v5.rules_for(90 + head_v2.TRIAL_EPOCHS, V51_BLOCK, V511_BLOCK) is \
-        seat_v5.RULES_V5_1
+    assert r.v51 and r.site and r.v2_trial_until == 90 + head_v2.TRIAL_EPOCHS
+    # after the trial: v5.1's rules with the site evidence (from the same block)
+    assert seat_v5.rules_for(90 + head_v2.TRIAL_EPOCHS, V51_BLOCK, V511_BLOCK) == \
+        dataclasses.replace(seat_v5.RULES_V5_1, site=True)
     assert seat_v5.rules_for(200, V51_BLOCK, None) is seat_v5.RULES_V5_1
 
 

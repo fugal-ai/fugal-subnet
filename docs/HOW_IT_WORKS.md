@@ -228,6 +228,25 @@ fugalai.com follows the seat: it reads the root's published results, fetches
 the holder's published router file, checks its hash, and serves it. A user's
 question is routed by the champion router to the model it picks.
 
+**What the site serves is not who is paid** (from block N, v0.12.0). Pay waits
+for proof: a challenger is paid only once its lower bound clears the holder by
+the margin on enough questions, which takes hours to a day. The site does not
+wait. Each reveal also publishes the point estimate (`mean`) of every
+comparison and a `site` section (`docs/INVARIANTS.md`, "the site evidence"),
+and the site serves, in order (`fugal_subnet/site_leader.py`):
+
+1. a challenger that is clearly ahead on the published evidence: at least
+   1,000 paired questions against the holder, and an estimated lead over both
+   the holder and B\*;
+2. otherwise the holder;
+3. if neither has an estimated lead over B\* (no router is estimated to beat
+   the best single model), or there is no holder, B\* itself: every question
+   goes to that one model.
+
+The site can serve a router only once its file is published: the holder's
+with the results that name it, any other after the publication hold. Until
+then it serves the next choice down the list.
+
 ## 11. Where to look next
 
 - Running a miner: `docs/MINER_GUIDE.md`

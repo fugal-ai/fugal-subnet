@@ -759,7 +759,9 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
 
     v0.12.0 (`v511_block`, head_v2.trial): for HEAD_V2_TRIAL_EPOCHS epochs
     from protocol v5.1.1's block a format-2 head (`Served.v2`, kept in the
-    book as `HeadFacts.v2`) cannot hold or take the seat (seat_v5.SeatRules)."""
+    book as `HeadFacts.v2`) cannot hold or take the seat (seat_v5.SeatRules).
+    From that block the seat evidence also carries each bound's `mean` and
+    the `site` section (B* named in it): published only, decides nothing."""
     rules = seat_v5.rules_for(epoch, v51_block, v511_block)
     if raw_commit_blocks:
         heads = raw_commit_book(heads)
@@ -778,7 +780,7 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
                                      commit_epoch if raw_commit_blocks else commit_epoch_v080,
                                      window_rules)
     decision = seat_v5.decide(state, epoch, contenders(book, served, epoch), items, base_items,
-                              rules=rules)
+                              rules=rules, baseline=base)
     uids, weights = seat_v5.weights(decision, serving_uids(book, served), burn_uid=burn_uid)
     reveal = {
         SEAT_KEY: {"state": decision.state.to_reveal(), "evidence": _jsonable(decision.evidence)},

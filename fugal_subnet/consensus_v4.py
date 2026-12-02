@@ -957,6 +957,10 @@ NOT_SCANNED: dict[str, str] = {
     "fugal_subnet.epoch_embeddings": "protocol v5.1 only: the exam's embeddings agreed with the "
                                      "root; its format and tolerance are in the v5 section "
                                      "(consensus_v5.REGISTERED)",
+    "fugal_subnet.auto_propose": "a miner's own choice of the proposal it serves (v0.12.0, "
+                                 "operational): no validator imports it, and the root judges "
+                                 "the proposal under every rule (chain_proposals) as one an "
+                                 "operator typed",
 }
 
 # The pinned files a v4 epoch reads, by role: (path under fugal_subnet/,

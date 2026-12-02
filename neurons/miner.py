@@ -135,6 +135,13 @@ def caller_allowed(metagraph, caller, *, live: bool, min_stake: float | None = N
                    "The miner serves its proposal document from its axon and commits the "
                    "document's sha256 on chain beside its head; the root admits it at the next "
                    "boundary when the rules pass it. Nothing is called or spent for it.")
+@click.option("--auto-propose/--no-auto-propose",
+              default=lambda: _auto_propose_default(os.getenv("FUGAL_AUTO_PROPOSE")),
+              help="v0.12.0, on by default (FUGAL_AUTO_PROPOSE=0 turns it off): each epoch "
+                   "propose the newest model on OpenRouter's public listing that the rules "
+                   "and the signed list in force would admit, when this box served a proof "
+                   "the epoch before (fugal_subnet/auto_propose.py). Reads public pages only; "
+                   "calls no model and spends nothing. An explicit --v4-proposal wins.")
 @click.option("--v4-state-dir", default=lambda: os.getenv("FUGAL_V4_STATE_DIR") or None,
               help="Protocol v4 only: where the TD keeps the last menu it accepted "
                    "(menu.json). Default results/v4 under the working directory: "
@@ -165,7 +172,8 @@ def caller_allowed(metagraph, caller, *, live: bool, min_stake: float | None = N
 def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
          await_provisioning,
          benchmark_pool, mock, log_level, check=False, v4_proposal=None,
-         v4_state_dir=None, v4_anchor=None, v4_challenge="0", v4_challenge_usd=None):
+         v4_state_dir=None, v4_anchor=None, v4_challenge="0", v4_challenge_usd=None,
+         auto_propose=True):
     logging.basicConfig(
         level=getattr(logging, log_level.upper()),
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
@@ -497,11 +505,16 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
 
     # Protocol v4: the proposal document this box serves, whose sha256 it
     # commits beside its head (chain_proposals); only the root asks for it.
-    proposal_doc = _proposal_document(v4_spec, my_hotkey) if protocol >= 4 else None
+    # v0.12.0: held in `proposal` so the automatic proposer can change it
+    # between epochs (an explicit proposal never changes).
+    proposal = {"doc": _proposal_document(v4_spec, my_hotkey) if protocol >= 4 else None}
+    auto_proposer = _auto_proposer(protocol, auto_propose, v4_spec, hotkey=my_hotkey,
+                                   coldkey=_coldkey_of(metagraph, my_uid),
+                                   state_dir=_v4_state_dir(v4_state_dir))
 
     def commit_now() -> bool:
         if protocol >= 4:
-            return _ensure_fields(subtensor, wallet, netuid, weights_hash, proposal_doc)
+            return _ensure_fields(subtensor, wallet, netuid, weights_hash, proposal["doc"])
         return ensure_commitment(subtensor, wallet, netuid, weights_hash)
 
     committed = False
@@ -533,11 +546,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
     axon = bt.Axon(wallet=wallet, port=port,
                     external_ip=external_ip or None)
     axon.attach(forward_fn=forward, blacklist_fn=blacklist)
-    if proposal_doc is not None:
+    if proposal["doc"] is not None or auto_proposer is not None:
         from fugal_subnet.protocol import FugalProposalSynapse
 
         def forward_proposal(synapse: FugalProposalSynapse) -> FugalProposalSynapse:
-            return _serve_proposal(synapse, proposal_doc)
+            return _serve_proposal(synapse, proposal["doc"])
 
         def blacklist_proposal(synapse: FugalProposalSynapse) -> Tuple[bool, str]:
             caller = getattr(synapse.dendrite, "hotkey", None)
@@ -572,7 +585,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
 
     # Now that the axon is serving, commit the head hash. Retried in the loop
     # below if the chain rate-limits this one.
-    if not committed or proposal_doc is not None:
+    if not committed or proposal["doc"] is not None:
         committed = commit_now()
     if not committed:
         logger.warning("Weights hash NOT committed on-chain yet — will retry.")
@@ -626,6 +639,13 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
 
                 last_epoch_index = epoch_index
                 _advance_schedule(schedule_tracker, epoch_index)
+                # v0.12.0: the automatic proposal for this epoch (at most one
+                # new one; served and committed before the root's read).
+                if auto_proposer is not None and _auto_propose_step(
+                        auto_proposer, proposal, epoch_index=epoch_index,
+                        session=(v5_session.v4 if v5_session is not None else v4_session),
+                        current_proof=current_proof):
+                    committed = commit_now()
                 if protocol >= 4:
                     # v4: the epoch's menu, entries and prices are the
                     # session's (V4Session.inputs_for), not a pinned table.
@@ -706,6 +726,56 @@ def _serve_proposal(synapse, document: bytes | None):
     return synapse
 
 
+def _auto_propose_default(value) -> bool:
+    """FUGAL_AUTO_PROPOSE: on unless it says 0, false, no or off."""
+    from fugal_subnet.auto_propose import enabled_from_env
+
+    return enabled_from_env(value)
+
+
+def _auto_proposer(protocol: int, enabled: bool, spec, *, hotkey: str, coldkey=None,
+                   state_dir=None):
+    """The automatic proposer (fugal_subnet.auto_propose.AutoProposer), or None:
+    off, before protocol v4, or with an explicit proposal (which always wins)."""
+    if int(protocol) < 4:
+        return None
+    if spec is not None:
+        if enabled:
+            logger.info("Auto-propose: off, this miner proposes %s explicitly", spec.id)
+        return None
+    if not enabled:
+        logger.info("Auto-propose: off (--no-auto-propose / FUGAL_AUTO_PROPOSE=0)")
+        return None
+    from fugal_subnet.auto_propose import AutoProposer
+
+    logger.info("Auto-propose: on; each epoch the newest admissible model on the public "
+                "listing is proposed (turn off with --no-auto-propose or FUGAL_AUTO_PROPOSE=0)")
+    return AutoProposer(hotkey=hotkey, coldkey=coldkey, state_dir=state_dir)
+
+
+def _auto_propose_step(auto_proposer, proposal: dict, *, epoch_index: int, session,
+                       current_proof: dict) -> bool:
+    """Run the automatic proposer for `epoch_index` on the menu the session
+    last accepted and the signed list it names; put the document it chose in
+    `proposal`. True when the served document changed (the caller commits
+    its hash). Never raises."""
+    from fugal_subnet.benchmarks.slicer import epoch_id_for_block
+
+    try:
+        menu = getattr(session, "previous", None) if session is not None else None
+        allowlist = session.allowlist(menu.labs) if menu is not None else None
+        with current_proof["lock"]:
+            served = epoch_id_for_block(int(epoch_index) - 1) in current_proof.get("served", ())
+        doc = auto_proposer.step(epoch_index, menu, allowlist, served_last_epoch=served)
+    except Exception as e:  # noqa: BLE001 - a proposal never costs the epoch
+        logger.warning("Auto-propose failed this epoch (%s: %s)", type(e).__name__, e)
+        return False
+    if doc == proposal["doc"]:
+        return False
+    proposal["doc"] = doc
+    return True
+
+
 def _proposal_document(spec, hotkey: str) -> bytes | None:
     """This miner's proposal document (chain_proposals.ProposalDoc) for the
     operator's `spec` (v4_options.ProposalSpec), under its own hotkey, or
@@ -765,6 +835,12 @@ def _serve_proof(synapse, current_proof: dict, head_b64: str, weights_hash: str)
     # The bundle rides back inline. See fugal_subnet/protocol.py for why
     # there is no external store: the validator is asking us right now, so
     # a second fetch from a third party adds a failure mode and buys nothing.
+    with current_proof["lock"]:
+        # v0.12.0: the epochs this box served a proof for (auto-propose reads it)
+        served = current_proof.setdefault("served", set())
+        served.add(proof_epoch)
+        while len(served) > 4:
+            served.discard(min(served))
     synapse.proof_json = proof_json
     synapse.head_npz_b64 = head_b64
     synapse.proof_hash = proof.content_hash()

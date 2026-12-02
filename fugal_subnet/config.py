@@ -1832,6 +1832,10 @@ OPERATIONAL_ENV_VARS_V5 = (
     "FUGAL_POOL_CACHE_V5",
     "FUGAL_ARENA_CACHE_DIR",
     "FUGAL_EMBEDDINGS_V5_FILE",
+    # v0.12.0, read by neurons/miner.py: whether the miner proposes the newest
+    # admissible model each epoch (fugal_subnet/auto_propose.py). A proposal is
+    # judged by the root under every rule, as one an operator typed.
+    "FUGAL_AUTO_PROPOSE",
 )
 
 # Mechanism 1's consensus inputs, in a list of their own: CONSENSUS_ENV_INPUTS

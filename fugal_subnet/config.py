@@ -2003,6 +2003,19 @@ CONTENDERS_MAX_V5 = 24
 SPEC_LAG_V5 = 2
 # A v5 head's own lam (the price a pick weighs cost at): in (0, this].
 HEAD_LAM_MAX_V5 = 10000
+# v0.12.0, head format 2 (fugal_subnet/head_v2.py; from protocol v5.1.1's block,
+# config.v5_1_1_block): every head row's L2 norm is capped, checked exactly at load
+# (a head over a cap is refused). A linear head: each row of W. A hidden-layer head:
+# each row of W1 (a hidden unit) and of W2 (an entry's output row). Exact rationals
+# as strings (Fraction). Set 2026-12-01 from the RouterArena projection (771 unseen
+# questions): capped linear 79.10; capped 64-wide hidden layer 79.04 at cap 3,
+# 78.10 at cap 5; on the pool a memoriser's edge at cap 3 is +1.5 points.
+HEAD_ROW_NORM_CAP_LINEAR = "10"
+HEAD_ROW_NORM_CAP_HIDDEN = "3"
+# A hidden-layer (format 2) head is examined and its results published from the
+# v5.1.1 block, but it cannot hold or take the seat until this many epochs after
+# the block's first epoch (seat_v5.SeatRules.v2_trial). Linear heads are unaffected.
+HEAD_V2_TRIAL_EPOCHS = 40
 # Labels are integers 0..Y_SCALE_V5 (RouterArena metrics may be fractional).
 Y_SCALE_V5 = 10000
 # A TD's exam/coverage calls: none starts later than EXAM_BUDGET_S_V5 seconds

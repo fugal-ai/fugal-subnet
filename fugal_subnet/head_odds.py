@@ -374,11 +374,16 @@ def picks_and_odds_v4(head, state, hidden: np.ndarray, *, lam=None,
     - `exclude`: entry ids whose rows are not read (no odds, never picked):
       a challenge's picks leave out the provisional entries
       (picks_v4.challenge_picks).
+    - **A format-2 head** (`head.mlp`, head_v2; loaded only from protocol
+      v5.1.1's block): odds from its hidden layer, exactly (head_v2.forward);
+      the pick is the same rule on the same per-entry pick costs.
     """
     ids, rows, costs = _v4_inputs(head, state)
     if exclude:
         rows = [None if m in exclude else r for m, r in zip(ids, rows)]
     rate = _lambda(lam)
+    if getattr(head, "mlp", None) is not None:
+        return _picks_v2(head.mlp, state, ids, rows, costs, hidden, rate)
     H = np.asarray(hidden)
     W, b = np.asarray(head.W), np.asarray(head.b)
     if H.ndim != 2 or W.ndim != 2 or H.shape[1] != W.shape[1]:
@@ -389,6 +394,23 @@ def picks_and_odds_v4(head, state, hidden: np.ndarray, *, lam=None,
         out[:, have] = odds_matrix(W, b, [rows[j] for j in have], H)
     price = [rate * costs[e] for e in ids]
     best = pick_rows(out, have, price)
+    picks = tuple(None if j < 0 else ids[j] for j in best.tolist())
+    return MenuOdds(entries=ids, odds=out, picks=picks)
+
+
+def _picks_v2(mlp, state, ids, rows, costs, hidden, rate) -> MenuOdds:
+    """`picks_and_odds_v4` for a format-2 head (head_v2): its exact odds, the
+    pick on the per-entry pick costs, as for a linear head."""
+    from fugal_subnet import head_v2
+
+    H = np.asarray(hidden)
+    if H.ndim != 2:
+        raise ValueError(f"embeddings {H.shape} are not one row per question")
+    out = np.full((H.shape[0], len(ids)), -1, dtype=np.int16)
+    have = [j for j, r in enumerate(rows) if r is not None]
+    if have:
+        out[:, have] = head_v2.forward(mlp, H, [rows[j] for j in have])
+    best = pick_rows(out, have, [rate * costs[e] for e in ids])
     picks = tuple(None if j < 0 else ids[j] for j in best.tolist())
     return MenuOdds(entries=ids, odds=out, picks=picks)
 
@@ -461,6 +483,9 @@ def pair_odds_v4(head, state, hidden_rows, pair_entries) -> np.ndarray:
     validator scoring pooled pairs without computing every entry of every
     question. Every pair's entry must be on the epoch's menu; one without a
     row gets -1."""
+    from fugal_subnet.head_eval import linear_rows
+
+    W, b = linear_rows(head)
     ids, rows, _costs = _v4_inputs(head, state)
     if len(pair_entries) != len(hidden_rows):
         raise ValueError("one embedding row per pair is required")
@@ -471,15 +496,19 @@ def pair_odds_v4(head, state, hidden_rows, pair_entries) -> np.ndarray:
             raise ValueError(f"{eid!r} is not on the menu of epoch {state.epoch}")
         r = row_of[str(eid)]
         row_of_pair.append(-1 if r is None else r)
-    return odds_by_row(head.W, head.b, row_of_pair, hidden_rows)
+    return odds_by_row(W, b, row_of_pair, hidden_rows)
 
 
 def pair_odds_v4_many(heads, state, hidden_rows, pair_entries) -> list[np.ndarray]:
     """[pair_odds_v4(head, state, hidden_rows, pair_entries) for head in
     heads], computed together (`odds_grid`): the same integers."""
+    from fugal_subnet.head_eval import linear_rows
+
     heads = list(heads)
     if not heads:
         return []
+    for head in heads:
+        linear_rows(head)                                   # format-2 heads: refused
     ids, _rows, _costs = _v4_inputs(heads[0], state)       # what pair_odds_v4 checks first
     if len(pair_entries) != len(hidden_rows):
         raise ValueError("one embedding row per pair is required")

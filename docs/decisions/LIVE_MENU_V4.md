@@ -1382,6 +1382,8 @@ Constraints any later format must meet:
    itself: a head that mis-states cost picks worse and pays for it in net
    value.
 
+2026-12-01 re-test: +1.10 on pool vs the live table but −1.71 on 771 unseen RouterArena questions; decision stands.
+
 ### 11.3 Verified heads are published
 
 With each reveal, the root uploads the bytes of every head it verified that

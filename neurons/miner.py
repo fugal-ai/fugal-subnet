@@ -1333,7 +1333,10 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
     return td_v5.V5Session(v4_session=v4_session, exam=policy, first_epoch=first_epoch,
                            protocol_of=_protocol_of_boundary(genesis),
                            blocks_per_epoch=blocks_per_epoch, pool=pool,
-                           v51_block=cfg.v5_1_block(genesis))
+                           v51_block=cfg.v5_1_block(genesis),
+                           # v0.12.0: the head rules (format 2, row caps) from v5.1.1's block
+                           v511_block=(cfg.v5_1_1_block(genesis)
+                                       if cfg.v5_1_block(genesis) is not None else None))
 
 
 def _protocol_of_boundary(genesis):
@@ -2146,6 +2149,9 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
       ignored; a row for some entry on the menu).
     - v3 and v4 heads are also held to the parameter bound validators refuse
       a proof for (head_odds.check_head_bounds).
+    - v5 (v0.12.0): a format-2 head (head_v2) and the row-norm caps are read as
+      validators read them from protocol v5.1.1's block; a format-2 head is
+      accepted here with a warning, since its proofs verify only from that block.
     """
     from fugal_subnet.head_odds import check_head_bounds
 
@@ -2153,10 +2159,15 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
         from fugal_subnet import menu_state
         from fugal_subnet.head_eval import load_head_v4, v4_head_verdict
 
-        why = v4_head_verdict(head_data, menu_state.load_seed())
+        rules = protocol >= 5 and _head_v2_format(head_data)
+        why = v4_head_verdict(head_data, menu_state.load_seed(), v2_rules=rules)
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
-        _head = load_head_v4(head_data)
+        _head = load_head_v4(head_data, v2_rules=rules)
+        if _head.mlp is not None:
+            click.echo("Note: a format-2 (hidden-layer) head verifies only from the v5.1.1 "
+                       "block, and holds no seat during its trial (HEAD_V2_TRIAL_EPOCHS).")
+            return
     else:
         from fugal_subnet.head_eval import load_head_from_npz
         from fugal_subnet.routing_protocol import MENU_A, MENU_B, benchmark_costs_for
@@ -2171,6 +2182,15 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
             raise click.ClickException(f"this head would be refused by validators: {e}") from e
 
 
+def _head_v2_format(data: bytes) -> bool:
+    """Whether a head file is format 2 (head_v2: it carries `head_format`)."""
+    from fugal_subnet.vendor import success_contract as contract
+    try:
+        return "head_format" in contract.read_archive(data)
+    except (ValueError, OSError, KeyError):
+        return False
+
+
 def _load_head_file(path, protocol: int = 1):
     """Load and validate the head .npz file, in the format of the protocol
     this image serves: head_eval.load_head_v4 from v4 (token means optional),
@@ -2180,7 +2200,10 @@ def _load_head_file(path, protocol: int = 1):
     with open(path, "rb") as f:
         data = f.read()
     try:
-        (load_head_v4 if int(protocol) >= 4 else load_head_from_npz)(data)
+        if int(protocol) >= 5 and _head_v2_format(data):
+            load_head_v4(data, v2_rules=True)
+        else:
+            (load_head_v4 if int(protocol) >= 4 else load_head_from_npz)(data)
     except ValueError as e:
         raise click.ClickException(f"Head failed validation: {e}")
     return data

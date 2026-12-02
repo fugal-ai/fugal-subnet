@@ -148,8 +148,43 @@ as one shared direction plus a per-entry part (`W_m = w0 + V_m`, trained
 jointly) predicted better than rows fitted independently, by 0.40 Brier
 points (95% interval 0.12 to 0.68) on the seat's pooled pairs and 0.68 (0.52
 to 0.84) on raw exploration cells. Today's format holds such a head as it
-is: export `w0 + V_m` as row m. A 64-wide hidden layer or a different
-embedding model did not help at public-data scale.
+is: export `w0 + V_m` as row m. A different embedding model did not help.
+A hidden layer is now optional (v0.12.0, below): on held-out v5 pool
+questions a capped 64-wide hidden layer beat a capped linear head by +4.0
+Arena points [+2.0, +6.0], but on 771 unseen RouterArena questions the two
+tie (79.04 against 79.10). Use whichever your own exams favour.
+
+### Head format 2 and the row-norm caps (v0.12.0, from the v5.1.1 block)
+
+From protocol v5.1.1's block a head may take one of two forms; validators,
+the TD and the miner's startup check read both the same way
+(`head_eval.load_head_v4(v2_rules=True)`; before the block only format 1
+loads, exactly as today):
+
+- **Format 1 (linear):** `W` (rows x 1024), `b` (rows), as before. New: every
+  row of `W` must have L2 norm at most `HEAD_ROW_NORM_CAP_LINEAR`.
+- **Format 2 (hidden layer):** `head_format` = 2 (an integer), `W1` (H x
+  1024, 1 <= H <= 64), `b1` (H), `W2` (rows x H), `b2` (rows). Never together
+  with `W`, `b`. Every row of `W1` and `W2` must have L2 norm at most
+  `HEAD_ROW_NORM_CAP_HIDDEN`.
+  The other fields (`models`, `contract`, `profile_id`, `backbone_revision`,
+  `provenance`, `lam`) are as for format 1; float32 or float64 only.
+
+The logit is z = W2 relu(rn32(W1 h + b1)) + b2, where each hidden unit is
+summed exactly and rounded to float32 (nearest, ties to even) before the
+ReLU (`fugal_subnet/head_v2.py`). Train in float32 and you match it. Picks
+are priced exactly as for a linear head: each entry at its pick cost on the
+epoch's menu. The caps are `HEAD_ROW_NORM_CAP_LINEAR` = 10 and
+`HEAD_ROW_NORM_CAP_HIDDEN` = 3; a head over either is refused.
+
+**Trial.** A format-2 head is examined and its comparisons are published from
+the block, but it cannot hold or take the seat for the first
+`HEAD_V2_TRIAL_EPOCHS` (40) epochs after it. Linear heads are unaffected.
+
+**Reference trainer.** `scripts/train_head.py --v5 --models <entry ids> ...`
+trains a capped head by projected gradient: `--hidden-units 0` for format 1,
+`--hidden-units 64` for format 2; `--lam` sets the head's own lam. It
+reloads what it writes as validators do.
 
 ## Step 4: Run the Miner
 

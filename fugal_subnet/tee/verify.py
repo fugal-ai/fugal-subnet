@@ -279,6 +279,9 @@ class V4Expected:
     # The epoch's challenge list, in order (epoch_plan.challenge_list_v4: the
     # scored slice first). A challenge of n answers its first n.
     challenge: tuple[str, ...] = ()
+    # v0.12.0 (head_v2.active: from protocol v5.1.1's block): the head is read
+    # under the v2 rules (format 2 accepted, every head's rows capped).
+    head_v2_rules: bool = False
 
     @property
     def exploration(self) -> dict[str, str]:
@@ -361,11 +364,14 @@ class V5Expected:
 
 
 def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: str,
-                spec=None, index=None) -> V5Expected:
+                spec=None, index=None, v511_block: int | None = None) -> V5Expected:
     """`V5Expected` for `hotkey` in v5 epoch `epoch` on menu `state`, with
     `spec` the exam spec the root published for the epoch (None: coverage
     only). The coverage cells are td_v5.coverage_v5's, drawn outside the
-    spec's questions, exactly as the TD draws them. Pure."""
+    spec's questions, exactly as the TD draws them. `v511_block`: from that
+    block's first epoch the head is read under the v2 rules (head_v2.active).
+    Pure."""
+    from fugal_subnet import head_v2
     from fugal_subnet import menu_state as ms
     from fugal_subnet.exam_v5 import assigned_cells
     from fugal_subnet.tee import td_v5
@@ -389,7 +395,8 @@ def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: st
     dense, coverage = td_v5.coverage_plan(nonce, pool, spec_q, state, hotkey, spec=spec,
                                           index=index)
     v4 = V4Expected(state=state, menu_hash=ms.menu_hash(state), hotkey=hotkey, shared={},
-                    cost_aware={}, coverage=dict(coverage), challenge=())
+                    cost_aware={}, coverage=dict(coverage), challenge=(),
+                    head_v2_rules=head_v2.active(int(epoch), v511_block))
     dense_cov = getattr(spec, "coverage", None) if spec is not None else None
     return V5Expected(v4=v4, spec_hash=(spec.spec_hash() if spec is not None else None),
                       exam_cells=cells,
@@ -582,7 +589,8 @@ def _v4_head_check(head_bytes: bytes | None, v4: V4Expected) -> str | None:
     11.1). head_eval.v4_head_verdict, the one rule the TD and the miner use."""
     from fugal_subnet.head_eval import v4_head_verdict
     try:
-        return v4_head_verdict(head_bytes, v4.state)
+        return v4_head_verdict(head_bytes, v4.state,
+                               v2_rules=bool(getattr(v4, "head_v2_rules", False)))
     except (KeyError, TypeError) as e:
         return f"Incompatible success head: {e}"
 

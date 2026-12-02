@@ -457,26 +457,35 @@ class HeadFacts:
     first_commit_block: int
     last_seen: int
     tie: str | None = None
+    # v0.12.0: a format-2 head (head_v2; verified only from the v5.1.1 block, so
+    # always False before it). Published as the row's sixth field, 2, only then.
+    v2: bool = False
 
     def to_reveal(self) -> list:
         row = [self.coldkey, self.hotkey, int(self.first_commit_block), int(self.last_seen)]
+        if self.v2:
+            if self.tie is None:
+                raise ValueError("a format-2 head is booked under v5.1, with its tie key")
+            return [*row, self.tie, 2]
         return row if self.tie is None else [*row, self.tie]
 
 
 def heads_from_reveal(doc: Mapping | None) -> dict[str, HeadFacts]:
-    """The head book a reveal published: rows of 4 fields (v5) or 5 (v5.1,
-    with the tie key)."""
+    """The head book a reveal published: rows of 4 fields (v5), 5 (v5.1,
+    with the tie key) or 6 (a format-2 head, v0.12.0: the tie key, then 2)."""
     out = {}
     for h, row in sorted((doc or {}).items()):
-        if not isinstance(row, (list, tuple)) or len(row) not in (4, 5):
-            raise ValueError("a published head is [coldkey, hotkey, block, last_seen(, tie)]")
+        if not isinstance(row, (list, tuple)) or len(row) not in (4, 5, 6):
+            raise ValueError("a published head is [coldkey, hotkey, block, last_seen(, tie(, 2))]")
         ck, hk, b, seen = row[:4]
-        tie = row[4] if len(row) == 5 else None
+        tie = row[4] if len(row) >= 5 else None
         if type(b) is not int or type(seen) is not int:
             raise ValueError("a published head's blocks and epochs are ints")
         if tie is not None and (type(tie) is not str or not _HEX64.fullmatch(tie)):
             raise ValueError("a published head's tie key is 64 lowercase hex characters")
-        out[str(h)] = HeadFacts(str(h), str(ck), str(hk), b, seen, tie)
+        if len(row) == 6 and (type(row[5]) is not int or row[5] != 2):
+            raise ValueError("a published head's sixth field is its format, 2")
+        out[str(h)] = HeadFacts(str(h), str(ck), str(hk), b, seen, tie, v2=len(row) == 6)
     return out
 
 
@@ -533,6 +542,8 @@ class Served:
     hotkey: str
     coldkey: str
     commit_block: int
+    # v0.12.0: the verified head is format 2 (head_v2; head_eval.head_format).
+    v2: bool = False
 
 
 def observe(heads: Mapping[str, HeadFacts], served: Sequence[Served],
@@ -557,11 +568,12 @@ def observe(heads: Mapping[str, HeadFacts], served: Sequence[Served],
     for s, tie in claims:
         h = out.get(s.head)
         if h is None or s.commit_block < h.first_commit_block:
-            out[s.head] = HeadFacts(s.head, s.coldkey, s.hotkey, s.commit_block, epoch, tie)
+            out[s.head] = HeadFacts(s.head, s.coldkey, s.hotkey, s.commit_block, epoch, tie,
+                                    v2=bool(s.v2) or (h is not None and h.v2))
             continue
         if s.coldkey == h.coldkey:
             out[s.head] = HeadFacts(h.head, h.coldkey, h.hotkey, h.first_commit_block, epoch,
-                                    h.tie)
+                                    h.tie, v2=h.v2 or bool(s.v2))
     kept = set(keep)
     return {h: f for h, f in sorted(out.items())
             if f.last_seen > epoch - WINDOW_EPOCHS or h in kept}
@@ -579,7 +591,8 @@ def contenders(heads: Mapping[str, HeadFacts], served: Sequence[Served],
     for h, f in sorted(heads.items()):
         out.append(seat_v5.Contender(
             head=h, coldkey=f.coldkey, hotkey=f.hotkey, first_commit_block=f.first_commit_block,
-            standing=f.last_seen > epoch - STANDING_EPOCHS, live=h in live, tie=f.tie or ""))
+            standing=f.last_seen > epoch - STANDING_EPOCHS, live=h in live, tie=f.tie or "",
+            v2=f.v2))
     return out
 
 
@@ -614,7 +627,8 @@ def raw_commit_book(heads: Mapping[str, HeadFacts]) -> dict[str, HeadFacts]:
     seniority key recorded by v0.8.0 becomes its commit block (key %
     SENIORITY_BASE); a raw block is unchanged."""
     return {h: f if f.first_commit_block < SENIORITY_BASE else HeadFacts(
-        f.head, f.coldkey, f.hotkey, f.first_commit_block % SENIORITY_BASE, f.last_seen, f.tie)
+        f.head, f.coldkey, f.hotkey, f.first_commit_block % SENIORITY_BASE, f.last_seen, f.tie,
+        v2=f.v2)
         for h, f in heads.items()}
 
 
@@ -724,7 +738,8 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
                 raw_commit_blocks: bool = True, v51_block: int | None = None,
                 nonce: bytes | None = None,
                 tie_of: Callable[[str, str, int], str] | None = None,
-                window_rules: WindowRules | None = None) -> V5Result:
+                window_rules: WindowRules | None = None,
+                v511_block: int | None = None) -> V5Result:
     """Epoch `epoch`'s seat and weights. `window` is the earlier epochs'
     records (this epoch's `record` is added); `heads` the book before this
     epoch; `first_published` the published set as of this epoch
@@ -740,8 +755,12 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
     key from `nonce` (`backfill_tie`) and new ones from `tie_of(head,
     hotkey, block)` (`tie_key` on the boundary hash of `tie_epoch(block)`);
     the seat is decided by v5.1's rules. `window_rules` (WindowRules; None:
-    v5's) says how the window's records are read: v5.1's vote rules."""
-    rules = seat_v5.rules_for(epoch, v51_block)
+    v5's) says how the window's records are read: v5.1's vote rules.
+
+    v0.12.0 (`v511_block`, head_v2.trial): for HEAD_V2_TRIAL_EPOCHS epochs
+    from protocol v5.1.1's block a format-2 head (`Served.v2`, kept in the
+    book as `HeadFacts.v2`) cannot hold or take the seat (seat_v5.SeatRules)."""
+    rules = seat_v5.rules_for(epoch, v51_block, v511_block)
     if raw_commit_blocks:
         heads = raw_commit_book(heads)
     keep: tuple[str, ...] = ()
@@ -750,7 +769,7 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
             raise ValueError(f"epoch {epoch} is under v5.1: the tie keys need tie_of and nonce")
         heads = {h: f if f.tie is not None else HeadFacts(
             f.head, f.coldkey, f.hotkey, f.first_commit_block, f.last_seen,
-            backfill_tie(nonce, f.head, f.hotkey)) for h, f in heads.items()}
+            backfill_tie(nonce, f.head, f.hotkey), v2=f.v2) for h, f in heads.items()}
         keep = tuple(h for h in (state.holder, state.fallback) if h is not None)
     book = observe(heads, served, epoch, keep=keep, tie_of=tie_of if rules.v51 else None)
     recs = window_of([*[r for r in window if r.epoch != record.epoch], record], epoch)

@@ -1,6 +1,37 @@
-# Design note: an optional hidden-layer router head (proposed for the release after v0.11.0)
+# Design note: an optional hidden-layer router head (head format 2)
 
-Status: **proposal, not built.** Nothing in v0.11.0 reads this format. It needs an owner decision and a register row before it is implemented.
+Status: **built in v0.12.0** (owner-approved 2026-12-01), from protocol v5.1.1's block
+(`config.v5_1_1_block`). Code: `fugal_subnet/head_v2.py` (format, exact forward pass,
+caps, trial gate), `head_eval.load_head_v4(v2_rules=)`, `head_odds.picks_and_odds_v4`,
+`seat_v5.SeatRules.v2_trial_until`; reference trainer `scripts/train_head.py --v5`.
+Rules: `docs/INVARIANTS.md`, "v0.12.0: head format 2". Picks are priced at each entry's
+pick cost, exactly as for a linear head. What was built differs from the proposal below:
+
+1. **Row-norm caps on every head**, linear heads included: `HEAD_ROW_NORM_CAP_LINEAR` = 10
+   (each row of `W`), `HEAD_ROW_NORM_CAP_HIDDEN` = 3 (each row of `W1` and `W2`).
+2. **A trial of 40 epochs** (`HEAD_V2_TRIAL_EPOCHS`), not 10: format-2 heads are examined
+   and published but cannot hold or take the seat.
+3. **H <= 64, one hidden layer**, as proposed.
+4. **No per-question cost output.** A token head (predicted output tokens per entry, the
+   pick priced per question) was built and dropped on 2026-12-01: it scored +1.10
+   [+0.09, +2.16] Arena points over the live pick table on 615 held-out pool questions,
+   but -1.71 against the best single model on 771 unseen RouterArena questions (77.53
+   with it, 79.04 without): the cost predictions do not transfer.
+
+**Evidence added 2026-12-01:**
+
+| Design | Effect |
+|---|---|
+| Capped 64-wide hidden layer vs a capped linear head, on held-out pool questions | **+4.0** [+2.0, +6.0] |
+| On 771 unseen RouterArena questions: capped linear / capped MLP64 at cap 3 / at cap 5 | **79.10 / 79.04 / 78.10** |
+| A memoriser's edge on the pool: uncapped / cap 3 | +12 / **+1.5** |
+
+So on unseen questions the hidden layer ties a linear head: it is optional, and the exam
+decides between them. The caps are what keep either format from paying a memoriser;
+cap 3 is where the hidden layer still ties linear on RouterArena (cap 5 loses about a
+point).
+
+The rest of this note is the proposal as written before the build.
 
 ## Why
 Today a router head is one linear layer: a score per menu entry, `z_m = W_m · h + b_m`, on the pinned 1024-wide question embedding `h`. A linear score adds up independent signals ("mathematical", "long", "medical"). It cannot express a combination such as "hard **and** mathematical → only a reasoning entry answers it; easy and mathematical → a cheap entry is as good". A small hidden layer can.

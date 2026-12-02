@@ -37,6 +37,14 @@ price setting, `lam`) and picks one. Miners only train the small head, which
 keeps routers cheap to share and test, and keeps a miner from memorising the
 public questions inside a large model.
 
+From v0.12.0 (at the v5.1.1 block) a head may be one of two shapes: a single
+layer, as before, or one small hidden layer (at most 64 units) that can learn
+combinations such as "hard and mathematical"; either shape weighs each model's
+price the same way. Every validator computes a head exactly, to the same integer on any
+computer. Every head's weights are capped in size (so a head cannot simply
+memorise answers), and a new hidden-layer head spends its first 40 epochs after
+the block on trial: tested and published, but unable to take the seat.
+
 When a miner has a new router, it posts the file's fingerprint (its sha256
 hash) on the blockchain. From then on nobody can claim that file was theirs
 first.

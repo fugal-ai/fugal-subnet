@@ -611,6 +611,17 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
     # v0.11.0: v5.1's dense coverage (dense_coverage; INVARIANTS.md)
     "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
 }
+# v0.12.0: head format 2, the row-norm caps and the trial (head_v2; from protocol
+# v5.1.1's block, so v5 only, registered by consensus_v5). A v4 epoch loads no
+# head under these rules (head_eval.load_head_v4's v2_rules stays False there).
+_V5_NAMES["fugal_subnet.config"] += ("HEAD_ROW_NORM_CAP_LINEAR", "HEAD_ROW_NORM_CAP_HIDDEN",
+                                     "HEAD_V2_TRIAL_EPOCHS")
+_V5_NAMES["fugal_subnet.head_v2"] = (
+    "HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "V2_REQUIRED_FIELDS", "V2_PARAM_FIELDS",
+    "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN", "TRIAL_EPOCHS", "_ROUNDING_CASES")
+NOT_V4.setdefault("fugal_subnet.head_v2", {}).update({
+    "_ROUNDING_OK": "a cache: the host's binary32 rounding was checked",
+})
 for _module, _names in _V5_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _V5_ONLY))
 
@@ -832,7 +843,10 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # pool's embeddings: v5 only, registered by consensus_v5)
     # and SUBNET_PAUSED (v0.10.1, the subnet pause: a paused validator runs no
     # epoch, so nothing scored, proved or digested reads it)
-    "fugal_subnet.config": ("1a58c0c8980c5f21", "2b9b61905b4c5c4f"),
+    # and (v0.12.0) HEAD_ROW_NORM_CAP_LINEAR, HEAD_ROW_NORM_CAP_HIDDEN,
+    # HEAD_V2_TRIAL_EPOCHS (head format 2's caps and trial: v5 only, from the
+    # v5.1.1 block, registered by consensus_v5)
+    "fugal_subnet.config": ("ca20373360625c11", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
@@ -847,6 +861,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.exam_v5": ("324515b25eb537cb", "4f53cda18c2baa0c"),
     "fugal_subnet.head_archive": ("1ee99a516c64ffb9", "4f53cda18c2baa0c"),
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
+    # v0.12.0: head format 2 (v5 only, from the v5.1.1 block; registered by consensus_v5;
+    # the token table and its caches dropped 2026-12-01)
+    "fugal_subnet.head_v2": ("2650cd0dfc40e55f", "4f53cda18c2baa0c"),
     "fugal_subnet.head_publisher": ("9a42d3792535d56c", "4f53cda18c2baa0c"),
     # Mechanism 1's activation by block (INVARIANTS.md, M5): the schedule
     # names, the scorer names, the burn reasons, the key and block forms;

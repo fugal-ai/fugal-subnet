@@ -260,6 +260,56 @@ V4_HEAD_ATTACKS = [
 ]
 
 
+def _v2_head(H: int = 4, n_rows: int = 3, **over) -> bytes:
+    """A format-2 head (head_v2, v0.12.0) with small weights; `over` replaces arrays."""
+    from fugal_subnet.vendor import success_contract as c
+
+    z = dict(W1=np.full((H, _DIM), .01, dtype=np.float32), b1=np.zeros(H, np.float32),
+             W2=np.full((n_rows, H), .1, dtype=np.float32), b2=np.zeros(n_rows, np.float32),
+             head_format=np.asarray(2), models=np.asarray([f"lab/e{i:03d}" for i in range(n_rows)]),
+             contract=np.asarray(c.CONTRACT), profile_id=np.asarray(c.PROFILE_ID),
+             backbone_revision=np.asarray(c.REVISION), provenance=np.asarray("attack"),
+             lam=np.asarray(1.0))
+    for k, v in over.items():
+        if v is None:
+            z.pop(k, None)
+        else:
+            z[k] = v
+    buf = io.BytesIO()
+    np.savez(buf, **z)
+    return buf.getvalue()
+
+
+def _loud(shape, value):
+    return np.full(shape, value, dtype=np.float32)
+
+
+# v0.12.0: hostile format-2 heads, through the loader under the v2 rules (from the
+# v5.1.1 block). Every one must be refused.
+V2_HEAD_ATTACKS = [
+    ("v2: hidden layer past HIDDEN_MAX", lambda: _v2_head(65),
+     "raise validator compute per question", "I2"),
+    ("v2: W and W1 together", lambda: _v2_head(W=np.zeros((3, _DIM), np.float32),
+                                                b=np.zeros(3, np.float32)),
+     "two readings of one head", "I1"),
+    ("v2: NaN in a hidden unit", lambda: _v2_head(W1=_loud((4, _DIM), np.nan)),
+     "poison exact activations", "I2"),
+    ("v2: a hidden row over its norm cap", lambda: _v2_head(W1=_loud((4, _DIM), 1.0)),
+     "a loud memoriser", "I3"),
+    ("v2: an output row over its norm cap", lambda: _v2_head(W2=_loud((3, 4), 100.0)),
+     "a loud memoriser", "I3"),
+    ("v2: a dropped token output (T2, t2)", lambda: _v2_head(T2=np.zeros((3, 4), np.float32),
+                                                            t2=np.zeros(3, np.float32)),
+     "price its own picks per question", "I1"),
+    ("v2: head_format not 2", lambda: _v2_head(head_format=np.asarray(True)),
+     "a format no reader knows", "I1"),
+    ("v2: float16 layer", lambda: _v2_head(W2=np.zeros((3, 4), np.float16)),
+     "host-dependent decoding", "I1"),
+    ("v2: a linear row over its norm cap", lambda: _v4_head(3, W=_loud((3, _DIM), 1.0)),
+     "a loud memoriser", "I3"),
+]
+
+
 def _v4_head_control() -> dict:
     """A v4 head with no token means loads under v4 (and not under v3)."""
     from fugal_subnet.head_eval import load_head_v4
@@ -277,6 +327,28 @@ def _v4_head_control() -> dict:
     except Exception as e:
         ok, detail = False, f"valid v4 head rejected: {e}"
     return {"name": "control: a v4 head without token means loads", "gain": "n/a",
+            "invariant": "—", "verdict": "CONTROL" if ok else "BROKEN", "detail": detail,
+            "secs": time.time() - start}
+
+
+def _v2_head_control() -> dict:
+    """A format-2 head loads under the v2 rules (from the v5.1.1 block) and is
+    refused before them, as every v0.11.1 node refuses it."""
+    from fugal_subnet.head_eval import load_head_v4
+
+    start = time.time()
+    try:
+        head = load_head_v4(_v2_head(), v2_rules=True)
+        try:
+            load_head_v4(_v2_head())
+            refused_before = False
+        except ValueError:
+            refused_before = True
+        ok = head.mlp is not None and head.mlp.hidden == 4 and refused_before
+        detail = "loaded under the v2 rules, refused before" if ok else "unexpected verdicts"
+    except Exception as e:
+        ok, detail = False, f"valid format-2 head rejected: {e}"
+    return {"name": "control: a format-2 head loads from the block", "gain": "n/a",
             "invariant": "—", "verdict": "CONTROL" if ok else "BROKEN", "detail": detail,
             "secs": time.time() - start}
 
@@ -1940,7 +2012,12 @@ def _run_one(name: str, build, gain: str, inv: str, budget_s: float,
     elapsed = time.time() - start
 
     # Accepted. That is only safe if the values cannot poison downstream math.
-    finite = bool(np.all(np.isfinite(head.W)) and np.all(np.isfinite(head.b)))
+    mlp = getattr(head, "mlp", None)
+    if mlp is not None:
+        finite = all(bool(np.all(np.isfinite(a))) for a in (mlp.W1, mlp.b1, mlp.W2, mlp.b2)
+                     if a is not None)
+    else:
+        finite = bool(np.all(np.isfinite(head.W)) and np.all(np.isfinite(head.b)))
     if not finite:
         return {"name": name, "verdict": "BROKEN", "detail": "accepted non-finite weights",
                 "gain": gain, "invariant": inv, "secs": elapsed}
@@ -1989,6 +2066,12 @@ def main() -> int:
     # Every head payload through the v4 loader too, then the v4-only cases.
     results += [_run_one(f"{n} (v4 loader)", f, g, i, budget_s, loader=load_head_v4)
                 for n, f, g, i in ATTACKS + V4_HEAD_ATTACKS]
+    # v0.12.0: the same payloads and the format-2 cases under the v2 rules (from the
+    # v5.1.1 block); a hostile head must be refused there too.
+    import functools
+    v2_loader = functools.partial(load_head_v4, v2_rules=True)
+    results += [_run_one(f"{n} (v2 rules)", f, g, i, budget_s, loader=v2_loader)
+                for n, f, g, i in ATTACKS + V4_HEAD_ATTACKS + V2_HEAD_ATTACKS]
     # The TD logs each refused menu as an alarm; here every one is expected.
     import logging
     logging.getLogger("fugal_subnet.tee").setLevel(logging.CRITICAL)
@@ -2016,6 +2099,7 @@ def main() -> int:
     results.append(_b64_control())
     results.append(_control())
     results.append(_v4_head_control())
+    results.append(_v2_head_control())
     results += _v4_controls()
 
     print()

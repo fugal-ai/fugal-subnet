@@ -1819,7 +1819,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                         exp5 = _v5_expected(
                             v4_menu.state, epoch_index=epoch_index, nonce=nonce,
                             pool=_v5_era(v5_inputs, epoch_index).pool, hotkey=hotkey_ss58,
-                            spec=v5_exam[0], plan=v4_epoch_plan)
+                            spec=v5_exam[0], plan=v4_epoch_plan, v511_block=v511_block)
                     except Exception as e:  # noqa: BLE001 - our expectation, not the miner's proof
                         logger.error("UID %d: no v5 expectation could be drawn (%s: %s); its "
                                      "proof is unchecked", uid, type(e).__name__, e)
@@ -4211,13 +4211,16 @@ def _v5_resync(node, *, epoch_index: int, first_epoch: int, reference_dir: str |
     return done
 
 
-def _v5_expected(state, *, epoch_index: int, nonce: bytes, pool: list, hotkey: str, spec, plan):
+def _v5_expected(state, *, epoch_index: int, nonce: bytes, pool: list, hotkey: str, spec, plan,
+                 v511_block: int | None = None):
     """What one hotkey's v5 proof must hold this epoch (tee/verify.expected_v5):
-    its coverage cells and the exam cells the published spec assigns it."""
+    its coverage cells and the exam cells the published spec assigns it; from
+    the v5.1.1 block its head is read under the v2 rules (head_v2.active)."""
     from fugal_subnet.tee import verify as _verify
 
     return _verify.expected_v5(state, epoch=epoch_index, nonce=nonce, pool=pool, hotkey=hotkey,
-                               spec=spec, index=getattr(plan, "pool_index", None))
+                               spec=spec, index=getattr(plan, "pool_index", None),
+                               v511_block=v511_block)
 
 
 def _v5_uid_checks(checks, expected, slice_gold: dict, gold_answers: dict):
@@ -4452,9 +4455,9 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     does not hold; when the holder's or fallback's bytes cannot be had the
     epoch is not scored here (V5HeadsMissing) rather than scored on a spec
     the root's would not match."""
+    from fugal_subnet import head_v2, v5_epoch, v5_rules
     from fugal_subnet import menu_state as ms
-    from fugal_subnet import v5_epoch, v5_rules
-    from fugal_subnet.head_eval import load_head_v4
+    from fugal_subnet.head_eval import head_format, load_head_v4
 
     if v5_inputs is None:
         raise RuntimeError(f"epoch {epoch_index} is protocol v5 but the v5 pool and embeddings "
@@ -4471,6 +4474,9 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     ran = v5_epoch.menu_ran(state) if v51 else None
     votes, cover = [], []
     served = []
+    # v0.12.0 (from the v5.1.1 block): heads are read under the v2 rules
+    # (format 2 accepted, every head's rows capped).
+    head_rules = head_v2.active(epoch_index, v511_block)
     for uid in sorted(verified_proofs):
         proof, ck = verified_proofs[uid], coldkey_of.get(uid, "")
         ex, co = v5_epoch.votes_from_proof(epoch_index, proof, ck, prices=prices, ran=ran)
@@ -4478,8 +4484,16 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
         cover += co
         h = head_hashes.get(uid)
         if h:
+            # v0.12.0: a format-2 head is verified only from the v5.1.1 block
+            # (head_v2.active), so before it this is always False.
+            fmt2 = False
+            if head_rules and uid in verified_heads:
+                try:
+                    fmt2 = head_format(verified_heads[uid]) == 2
+                except ValueError:
+                    fmt2 = False
             served.append(v5_epoch.Served(h, uid, str(proof.hotkey), ck,
-                                          int(commit_blocks.get(uid, 0))))
+                                          int(commit_blocks.get(uid, 0)), v2=fmt2))
             if uid in verified_heads:
                 try:
                     node.keep_head(h, verified_heads[uid])
@@ -4514,7 +4528,8 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
         window=node.records, served=served, full_entries=full,
         stratum_of=lambda q: bench.get(q, ""), burn_uid=burn_uid,
         first_published=first_published, raw_commit_blocks=raw_commit_blocks,
-        v51_block=v51_block, nonce=nonce, tie_of=tie_of, window_rules=window_rules)
+        v51_block=v51_block, nonce=nonce, tie_of=tie_of, window_rules=window_rules,
+        v511_block=v511_block)
     if v51:
         # The seat follows the file: the holder's and fallback's picks are
         # needed whether or not their miners served this epoch.
@@ -4528,7 +4543,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     loaded = {}
     for h, data in node.head_bytes.items():
         try:
-            loaded[h] = load_head_v4(data)
+            loaded[h] = load_head_v4(data, v2_rules=head_rules)
         except ValueError:
             continue
     # The exam draws only the pool's exam part (coverage never touches it), on

@@ -672,6 +672,14 @@ def _verdict(base: ms.MenuState, hotkey: str, proposal: str, coldkey: str | None
               and ms.is_host_update(on_menu[doc.id], doc.request(max_tokens)))
     if refusal is None and doc.id in occupied(base, ids_joined) and not update:
         refusal = menu_rules.Refusal("already_on_menu", doc.id)
+    # v0.12.0: a PROVISIONAL entry is not re-pinned. It must stay revision 1
+    # of its own proposer (menu_state.validate), so an update of it would make
+    # every node's check_delta refuse the whole delta, and with it every other
+    # join of the epoch: anyone could block an epoch's joins that way. Its
+    # proposer files again once the gates have decided it.
+    if refusal is None and update and on_menu[doc.id].provisional:
+        refusal = menu_rules.Refusal("provisional_repin",
+                                     f"{doc.id} is provisional; it is re-pinned once decided")
     health_left = updates and any(r.id == doc.id and r.reason in ms.HEALTH_REASONS
                                   for r in base.retired)
     if refusal is None:

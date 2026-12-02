@@ -81,3 +81,54 @@ def test_a_health_retirement_does_not_bar_the_id_when_open():
         assert _admit(base, [p]).considered[0].verdict == "refused:entry_cooldown"
         got = _admit(base, [p], params=OPEN).considered[0].verdict
         assert got == (cp.JOINED if open_joins else "refused:entry_cooldown")
+
+
+# --- v0.12.0: a provisional entry is not re-pinned ---------------------------------------
+
+NEW = "lab-c/model-new@high"                # joins provisional on host-a/fp8 (fx.provisional)
+
+
+def _with_provisional(epoch=101):
+    import dataclasses
+
+    joined = fx.provisional(fx.wide_state(epoch=epoch))
+    assert {e.id: e for e in joined.entries}[NEW].provisional
+    # the next epoch's base still holds it provisional (the gates have not run)
+    return dataclasses.replace(joined, epoch=epoch + 1)
+
+
+def test_a_repin_of_a_provisional_entry_is_refused_with_its_own_reason():
+    base = _with_provisional()
+    p = _proposal("hk-1", hosts=("host-c/fp8",))
+    d = _admit(base, [p], params=OPEN)
+    assert d.considered[0].verdict == "refused:provisional_repin"
+    assert cp.new_entries(d) == ()
+    # closed, it is on the menu as in v5
+    assert _admit(base, [p]).considered[0].verdict == "refused:already_on_menu"
+
+
+def test_a_provisional_repin_no_longer_blocks_the_epochs_other_joins():
+    """Before v0.12.0 the re-pin was admitted, apply_joins broke the
+    'provisional entry is revision 1 of its proposer' rule, and every node's
+    check_delta refused the whole delta: no joins that epoch."""
+    base = _with_provisional()
+    grief = _proposal("hk-1", hosts=("host-c/fp8",))
+    other = _proposal("hk-2", model="lab-c/model-other")
+    d = _admit(base, [grief, other], params=OPEN)
+    verdicts = {c.hotkey: c.verdict for c in d.considered}
+    assert verdicts == {"hk-1": "refused:provisional_repin", "hk-2": cp.JOINED}
+    raw = _bytes(json.loads(cp.delta_bytes(d)))
+    joins = cp.check_delta(base, raw, fx.ALLOW, params=OPEN)
+    assert [n.request.id for n in joins] == ["lab-c/model-other@high"]
+    after = ms.apply_joins(base, joins, OPEN)
+    assert {e.id: e for e in after.entries}[NEW].rev == 1
+    ms.validate(after)
+
+
+def test_a_delta_admitting_a_provisional_repin_is_refused_by_every_node():
+    base = _with_provisional()
+    doc = json.loads(cp.delta_bytes(_admit(base, [_proposal("hk-1", hosts=("host-c/fp8",))],
+                                           params=OPEN)))
+    doc["considered"][0]["verdict"] = cp.JOINED
+    with pytest.raises(cp.DeltaRefused):
+        cp.check_delta(base, _bytes(doc), fx.ALLOW, params=OPEN)

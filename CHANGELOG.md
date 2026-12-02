@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.0] - unreleased
+
+### Upgrade before the v5.1.1 block: new models in about two epochs
+- **A new model is examined the epoch after it joins.** From the v5.1.1 block
+  the exam spec of k+2 is built on the menu of k+1 with its joins applied,
+  read at k+1's boundary by every validator (`v5_epoch.spec_menu_epoch`);
+  validators write reveal k just after that boundary. A router that carries
+  a row for an entry admitted for E is examined on it at E+1 (was E+2).
+- **No coverage gap after the gates.** With dense coverage, a newly full
+  entry keeps its drawn coverage cells until the menu counts 100 pairs
+  (`dense_coverage.keeps_drawn`); before, it had no coverage label in its
+  first two full epochs.
+- **Fix: a re-pin of a provisional entry is refused** (`refused:provisional_repin`).
+  Admitted, it made every node refuse the epoch's whole join delta.
+
+### Miners
+- **Automatic proposals, on by default** (`--no-auto-propose` /
+  `FUGAL_AUTO_PROPOSE=0` to turn off; an explicit `--v4-proposal` wins): each
+  epoch, after serving a proof, the miner proposes the newest model on
+  OpenRouter's public listing that the signed list and the rules would admit.
+  Public pages only; no key, no model call, no spend.
+
 ## [Unreleased]
 
 - **Relay image 2 (`inference-image-v2026.12.01`)** adds SayGM, Engy, Chutes

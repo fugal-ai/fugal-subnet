@@ -217,10 +217,82 @@ container inside a confidential VM.
 | `--mock/--live` | `--mock` | Mock (default) or live TDX attestation |
 | `--log-level` | `INFO` | Logging level |
 | `--v4-proposal` | unset | Protocol v4 only: a menu entry this miner proposes (JSON). The miner serves it as a document and commits its hash beside its head (below); the root admits it at the next boundary when the rules pass it. Proposing costs nothing: the field measures the entry |
+| `--auto-propose/--no-auto-propose` | on | v0.12.0: each epoch, propose the newest model on OpenRouter's public listing that the rules and the signed list in force would admit (`FUGAL_AUTO_PROPOSE=0` turns it off; an explicit `--v4-proposal` always wins). Public pages only: no key, no model call, no spend. See "Automatic proposals" below |
 | `--v4-state-dir` | `results/v4` | Protocol v4 only: where the TD keeps its last accepted menu and the published set (`FUGAL_V4_STATE_DIR`) |
 | `--v4-anchor` | unset | Protocol v4 only, a last resort: a menu file to start from (`FUGAL_V4_ANCHOR`) |
 | `--v4-challenge` | `0` | Protocol v4 only [PAID when not 0]: the challenge the TD answers each epoch, 0 (none), 500 or 1000 questions (`FUGAL_V4_CHALLENGE`; below) |
 | `--check` | off | Run the startup checks (chain, protocol, v4 options and files, pool, code sandbox, registration), print the `READY:` line and exit (0 when ready); waits for no provisioning, embeds and serves nothing. Every start logs the same line (under v4: the seed, mix and list found, the published-set seed and the reveal it is observed through, the root's hotkey for the first v4 epoch, your proposal and challenge size, and whether the list the image ships allows your proposal) |
+
+### Moving to v0.12.0: new models in about two epochs
+
+<!-- lane: fast joins; the integrator fills the block if it moves off v5.1.1's -->
+
+**Automatic proposals (on by default).** Once an epoch your miner proposes
+the newest model on OpenRouter's public model listing
+(`https://openrouter.ai/api/v1/models`, read with no key) that the root
+would admit (`fugal_subnet/auto_propose.py`):
+
+- its lab and every pinned host are on the signed lab and host list in force
+  (the one your TD's menu names); it is not on the menu in any reasoning
+  setting; its id and your coldkey are not in cooldown; your miner has not
+  seen it fail to join in the last 48 epochs;
+- the request is conservative: one or two hosts from the list that the
+  model's public endpoints page lists with an answer limit, one quantization,
+  no service tier, no fallbacks; effort `medium` when every pinned host takes
+  `reasoning_effort`, else `{"enabled": true}`; it passes the compiled entry
+  rules and the price ceiling at its listed price.
+
+It proposes only when your box served a proof the epoch before (the root
+admits only a proposer with a verified proof), and at most one new proposal
+an epoch: a proposal stays until it joins, is retired, or waits three epochs
+without joining (then this miner leaves that model alone for 48 epochs). It
+calls no model and spends nothing; its log says what it proposed and why,
+and what it passed over. Its state is kept in `auto_propose.json` beside the
+TD's menu (`--v4-state-dir`).
+
+- **Turning it off.** `--no-auto-propose`, or `FUGAL_AUTO_PROPOSE=0`
+  (also `false`, `no`, `off`). An explicit proposal (`--v4-proposal`,
+  `FUGAL_V4_PROPOSAL` or the TD push's `v4_proposal`) always wins: with one,
+  the miner never proposes on its own. A TD's frozen compose takes no
+  environment, so in a TD the push's `v4_proposal` is the way to pin your
+  own choice.
+- **Why the menu does not churn.** Every automatic proposal meets the same
+  admission as a typed one: one join an epoch subnet-wide (two from ten
+  serving hotkeys), one proposal per coldkey an epoch, the join gates
+  (answered share, a category at the accuracy floor, useful, not a sibling,
+  a cost), a 48-epoch cooldown on a refused or failed id and on its
+  proposer's coldkey, and the menu cap of 64 entries. Many miners proposing
+  the same newest model cost nothing: the first admitted takes it, and the
+  rest are `already_on_menu`.
+- **How the proposal changes at run time.** The proposal document was never
+  part of what the TD attests: the miner builds it, serves it from its axon
+  and commits its sha256 beside its head. The automatic proposer swaps that
+  document between epochs and commits the new hash, exactly as restarting
+  with another `--v4-proposal` would; the root checks the bytes by hash and
+  every rule, as always.
+
+**A new model is examined one epoch sooner (from the v5.1.1 block).** The
+exam spec of epoch k + 2 is now built on the menu of k + 1 with its joins
+applied (read at k + 1's boundary, the same on every validator), instead of
+on the menu of k. A model admitted for epoch E (proposed in E - 1) is:
+
+| Epoch | Before v0.12.0 | From the v5.1.1 block |
+|---|---|---|
+| E - 1 | proposed; the root admits it at E's boundary minus 30 blocks | the same |
+| E | provisional; coverage aimed at it (join labels) | the same |
+| E + 1 | provisional, not in the exam | provisional, **in the exam**: a router with a row for it is scored on it |
+| E + 2 | full (decided on E's labels); first in the exam; no coverage label | full; in the exam; **keeps drawn coverage labels** |
+| E + 3 | full; no coverage label (its spec was built on the menu of E + 1, where it was still provisional) | **in the dense coverage**, plus drawn labels until the menu counts 100 pairs |
+| E + 4 | in the dense coverage from here | the same |
+
+A router that already carries a row for the new model (from public priors)
+is examined on it from E + 1, two epochs (about 144 minutes) after the epoch
+it was proposed in; a router retrained on the labels of E (published during
+E + 1) is verified at E + 2 and examined on its update at E + 4. Until a new entry's
+published pair count reaches 100, your TD also keeps its drawn coverage
+cells on it beside the dense ones (it pays for a few more calls on that
+entry, under the same coverage spend cap), so routers get labels for it
+in every epoch after it joins.
 
 ### Moving to v0.11.0 (protocol v5.1, block N)
 <!-- lane: exam / cost / coverage: integrator fills N and final details -->
@@ -431,7 +503,9 @@ earlier v4 builds) is refused, naming the field and what replaced it.
   from the push only: a value given both in the push and on the miner's own
   command line or environment stops the miner at start.
 - **Changing them** means a new push, which a TD takes once per start: stop
-  and start the instance, then push again.
+  and start the instance, then push again. (v0.12.0: with no proposal
+  pushed, the miner proposes on its own each epoch; see "Automatic
+  proposals" above.)
 - **An image from before protocol v4** refuses a push that carries any of
   them, as an unknown field. Push such an image without them.
 - **What you see.** After the push the miner logs its `READY:` line with the

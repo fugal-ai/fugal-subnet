@@ -6678,7 +6678,10 @@ by `seat_bound.lower_bound` (valid at every look, alpha 1%).
 The exam for epoch E (its questions, each contender's pick, the cells to
 label, the baseline B* and its questions, the ring of hotkeys and the cell
 assignment) is computed from the boundary nonce, the heads verified by E−2,
-the menu state and the pool alone (`exam_v5.build_spec`). The root publishes
+the menu state and the pool alone (`exam_v5.build_spec`). The menu is
+E−2's before protocol v5.1.1's block and E−1's (its joins applied, read at
+its boundary) from it (`v5_epoch.spec_menu_epoch`; "v0.12.0: a new entry is
+examined the epoch after it joins", below). The root publishes
 it in its reveal of E−2; every validator recomputes it, and a validator whose
 recomputation differs from the root's treats that epoch's exam as void
 (nobody is scored on it). Check: determinism stages `exam_spec_v5`,
@@ -6973,12 +6976,19 @@ from it, so the compiled `READER_PARAMS` and the v4 section are unchanged):
 - **Health retirement is no bar to a return**: an id retired for "failing" or
   "gone" may be filed again before its cooldown ends; every other reason's
   cooldown stands.
+- **A provisional entry is not re-pinned (v0.12.0).** It must stay revision
+  1 of its proposer (`menu_state.validate`), so an admitted update of one
+  made every node's `check_delta` refuse the whole delta: one proposal could
+  cancel every join of an epoch. `_verdict` refuses it
+  (`refused:provisional_repin`); the epoch's other joins apply. Its proposer
+  files again once the gates have decided it.
 - Every node applies joins with the same params: the validator's menu node
   and join step and audit, and the miner's TD (`td_v4.V4Session(menu_params=)`
   through `epoch_menu` and `with_joins`); `check_delta` re-runs admission with
   them. Closed (`MenuParams`), every verdict and every menu is v5's.
 
-Check: `tests/test_repin.py`.
+Check: `tests/test_repin.py` (v0.12.0: `test_a_repin_of_a_provisional_entry_*`,
+`test_a_provisional_repin_no_longer_blocks_the_epochs_other_joins`).
 
 ### v5.1.1 (v0.11.1): a signed list may name host service tiers (format 3; from `FINNEY_V5_1_1_BLOCK`)
 
@@ -7051,7 +7061,9 @@ carries the epoch's coverage as a dense set (`ExamSpec.coverage`,
 - **TD and checks.** `td_v5.coverage_plan` is the one plan both sides run: with
   a dense spec, this hotkey's dense cells whose question is in the pool and
   whose entry is on the epoch's menu (as exam cells), plus `coverage_v5`'s
-  draw kept only on PROVISIONAL entries (a new entry's join labels); without
+  draw kept only on PROVISIONAL entries (a new entry's join labels) and,
+  v0.12.0, on NEWLY FULL entries under 100 pairs (`dense_coverage.keeps_drawn`,
+  below), less any cell this hotkey labels as a dense cell; without
   one (before the gate, or a coverage-only epoch) `coverage_v5`'s draw. The
   validator checks a dense proof's coverage as a set of (question, entry)
   cells, each once (`verify._v5_coverage_check`), not as a {question: entry}
@@ -7073,6 +7085,70 @@ One gate: `dense_coverage.active(epoch, v51_block)`; moving dense coverage to
 its own block changes that function only. Checks: `tests/test_dense_coverage.py`,
 `tests/test_dense_coverage_e2e.py`, `scripts/check_determinism.py` (stage
 `dense_coverage_v51`).
+
+### v0.12.0: a new entry is examined the epoch after it joins (from `FINNEY_V5_1_1_BLOCK`)
+
+Owner decision 2026-11-29: about 144 minutes from a model's launch to the
+product using the holder's updated router. Two rules, both from protocol
+v5.1.1's block (config.v5_1_1_block; off while unset), before which every
+spec, plan and check is v0.11.1's byte for byte.
+
+**1. The spec of k + 2 is built on MenuState(k + 1).** ONE gate,
+`v5_epoch.spec_menu_epoch(spec epoch, v511_block)` (keyed on the SPEC's
+epoch): before the block the deciding epoch k's menu; from it k + 1's, as
+every node reads it at k + 1's boundary (`MenuNode.at_boundary`: the
+root's menu commitment for k − 1 and its join pointer for k + 1, the delta
+applied by `with_joins`). `v5_epoch.next_spec` is
+`spec_on_menu(spec_draft(...), menu)`: the draft (questions, contenders,
+the v5.1 remix and its agreed embeddings, the ring) reads no menu; the
+picks, the exam's entries, the pick costs and the dense coverage read the
+menu. The validator drafts while scoring k (`_v5_score`), and after its
+weights (the root: after its joins for k + 1) waits for k + 1's boundary,
+reads that menu (`validator._v5_spec_menu`, three tries) and finishes the
+spec (`_V5Scored.finish_spec`) before it writes reveal k, which carries it
+as before. Root and followers run the same read and the same function, so
+they reach the same spec bytes; a node that cannot read MenuState(k + 1)
+builds no spec (the root: epoch k + 2 is coverage only; a follower: that
+exam is void here, as for any spec it cannot match). The root's reveal k is
+written a few seconds after k + 1's boundary instead of before it; it is
+published in iteration k + 1, as before.
+
+**2. A newly full entry keeps its drawn coverage until 100 pairs.** With a
+dense spec (which exists only from `dense_coverage.active`'s block),
+`td_v5.coverage_plan`, the one plan the TD and every validator run, keeps
+`coverage_v5`'s drawn cells on every entry `dense_coverage.keeps_drawn`
+names: provisional, or joined by a proposal (scored_from after
+joined_epoch), at revision 1, with the menu's published exploration-pair
+count (`explore_pairs`, refreshed every MENU_REFRESH_EPOCHS) under
+`menu_state.PROPOSAL_USEFUL_MIN_PAIRS` = 100. A drawn cell that is also one
+of this hotkey's dense cells is dropped (each cell is answered once). The
+validator's expected cells are the same function's (`verify.expected_v5`,
+`_v5_coverage_check`), so the check stays exact. The extra calls are on
+those entries only and sit under the drawn part's spend cap
+(EXPLORE_COVERAGE_SPEND_CAP_USD_V4).
+
+**Timeline** of an entry admitted for epoch E (proposed in E − 1, read at
+E·360 − 30, decided by the step for k = E, full on MenuState(E + 2)):
+
+| epoch | v0.11.1 | from the v5.1.1 block (v0.12.0) |
+|---|---|---|
+| E − 1 | proposal committed; root admits at E·360 − 30, commits `join:E` | same |
+| E | provisional; drawn coverage aimed at it | same |
+| E + 1 | not in the exam (spec built in E − 1 on menu(E − 1)) | in the exam (spec built in E − 1 on menu(E), the join applied) |
+| E + 2 | full; in the exam (spec on menu(E), provisional picks count under v5.1); no coverage label | full; in the exam; drawn coverage kept (rule 2) |
+| E + 3 | not in the dense set (spec on menu(E + 1), still provisional); no coverage label | in the dense set (spec on menu(E + 2)); drawn cells until 100 pairs |
+| E + 4 | in the dense set | same |
+
+A head trained on E's labels (reveal E, published in E + 1) is verified at
+E + 2 and examined at E + 4 in both; a head that already carries the row is
+examined from E + 1 instead of E + 2.
+
+Checks: `tests/test_fast_joins.py` (the gate, the draft-and-menu split byte
+for byte, exam cells on the new entry from the post-join menu, the
+validator's deferred spec, the boundary read, the loop's order, the drawn
+cells on the real TD path and the validator's exact check),
+`tests/test_dense_coverage_e2e.py`, `scripts/check_determinism.py`
+(stages `exam_spec_v5`, `dense_coverage_v51`).
 
 ### v5 state: rebuilt from the root's reveals
 

@@ -292,8 +292,12 @@ def do_blocks(args) -> int:
         earlier = {k: v for k, v in compiled.items()
                    if k not in ("schedule_from", "v5_commit_fix") and k != name
                    and [c[0] for c in COMPILED].index(k) < [c[0] for c in COMPILED].index(name)}
+        # v0.12.0: v5.1.1 may equal v5.1 (one switch), never precede it.
+        same = earlier.pop("v5_1", None) if name == "v5_1_1" else None
         problems, warnings = check_block(block, head=head, lead_epochs=config.SCHEDULE_LEAD_EPOCHS,
                                          min_notice_epochs=args.min_notice_epochs, after=earlier)
+        if same is not None and block < same:
+            problems.append(f"{block} is before v5_1 ({same})")
         say(f"{name}: {compiled.get(name)} -> {block:,} (epoch e{epoch_of(block):08d}, "
             f"{eta(block, head)})")
         for w in warnings:

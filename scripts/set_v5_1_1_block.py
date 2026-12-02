@@ -14,8 +14,8 @@ The block is written in exactly these places:
   `TBD-v511-block` and `TBD-v511-epoch` where the block and its epoch go.
 
 The block must be an epoch boundary at finney's 360-block tempo and after the
-compiled v5, v5 commit-fix and v5.1 blocks (dense coverage, request updates
-and host tiers apply from it: v0.11.1).
+compiled v5 and v5 commit-fix blocks, and at or after the v5.1 block (v0.12.0
+sets both to the same block: one switch).
 Run the safety check afterwards.
 """
 
@@ -69,8 +69,10 @@ def set_block(new: int) -> None:
         raise SystemExit(f"{new} is not an epoch boundary (a multiple of {FINNEY_BLOCKS_PER_EPOCH})")
     for name in EARLIER:
         earlier = _compiled(name, text)
-        if earlier is not None and new <= earlier:
-            raise SystemExit(f"{new} is not after {name}={earlier}")
+        # v0.12.0 ships v5.1 and v5.1.1 as ONE switch: v5.1.1 may equal the v5.1 block.
+        same_ok = name == "FINNEY_V5_1_BLOCK"
+        if earlier is not None and (new < earlier if same_ok else new <= earlier):
+            raise SystemExit(f"{new} is not {'at or ' if same_ok else ''}after {name}={earlier}")
     if _compiled("FINNEY_V5_1_BLOCK", text) is None:
         raise SystemExit("set the v5.1 block first (scripts/set_v5_1_block.py): v5.1.1 "
                          "applies only on top of v5.1")

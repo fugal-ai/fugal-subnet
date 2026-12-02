@@ -70,7 +70,10 @@ PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
 | 2026-12-01 | **Exam embeddings are computed live each epoch.** The root validator computes and publishes them; every other validator recomputes them, checks they match within a tolerance, and uses the root's bytes. A validator that cannot verify them does not score that epoch. | Remixed items are new text each epoch; identical bytes on every validator keep consensus exact across CPU types. | locked (v5.1) |
 | 2026-12-01 | **Task profiles.** The exam's question source, remix, grader, answer budget and call deadline are settings of a swappable task profile; today's values are unchanged (each model's own answer limit, 600 s). There is no global answer cap. | Composability: new task types (e.g. agentic) bring their own settings. | locked (v5.1) |
 | 2026-12-01 | **Honest cost for long calls.** A call that times out or runs away counts in the menu's cost means at a realistic cost, not at $0. | A model that sometimes rambles must show its real price to routers. | locked (v5.1) |
-| 2026-12-01 | **Dense coverage.** Coverage calls are laid out so every menu model answers the same few questions each epoch, and all grades are published; the per-miner call budget is unchanged. New models keep extra coverage for their join gates. | Complete, comparable training data for every miner at the same cost. | locked (v0.11.1) |
+| 2026-12-01 | **Dense coverage.** Coverage calls are laid out so every menu model answers the same few questions each epoch, and all grades are published; the per-miner call budget is unchanged. New models keep extra coverage for their join gates. | Complete, comparable training data for every miner at the same cost. | locked (v0.12.0) |
+| 2026-12-01 | **Router head format 2 (optional hidden layer).** From the v0.12.0 block a head may carry one hidden layer (≤64 units), evaluated exactly on every validator; linear heads stay valid and the exam decides. A format-2 head cannot hold or take the seat for its first 40 epochs after the block. | On held-out pool questions a capped hidden-layer head beat a capped linear one by +4.0 [+2.0, +6.0]; on 771 unseen RouterArena questions it tied it. A trial catches surprises before pay depends on it. | locked (v0.12.0) |
+| 2026-12-01 | **Row-norm caps on every head** (linear rows ≤ 10, hidden-layer rows ≤ 3), checked exactly; an over-cap head is refused. | A cap limits how finely a head can tell near-identical questions apart: a worst-case memoriser's edge fell from about +12 to +1.5 points, and honest heads did not lose (they gained on the pool). | locked (v0.12.0) |
+| 2026-12-01 | Rejected: **per-question token prediction in the pick.** Picks keep each entry's pick cost (LIVE_MENU_V4 §11.2 stands). | Re-tested: +1.10 on pool questions against the live pick table, but −1.71 on 771 unseen RouterArena questions. | locked (v0.12.0) |
 
 ## The v5 seat and pay
 
@@ -87,6 +90,8 @@ PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
 | 2026-11-29 | No near-copy threshold. | A copy cannot beat the original by the margin, and the original cannot be pushed out by going offline; a threshold would only catch honest miners. | locked (v5.1) |
 | 2026-11-29 | The holder's router is published with the reveal that names it, so the product can use it the next epoch. Other verified routers are published after a hold. | The product uses the best router at once. | locked (v5.1) |
 | 2026-11-29 | Rejected: "miners submit a file and an API key and validators test it." | Validators would pay every bill, model answers are not deterministic across validators, and it would centralise testing on the owner's root. | locked |
+| 2026-12-01 | Rejected: **a paid challenge** (a challenger's own TEE grades extra exam questions to take the seat in one epoch). | Built and measured: at a 99% bound a router 3 points better passed only ~8% of the time at 2,000 questions, and realistic gaps are about 1 point. New models do not need it: the holder's own update takes over when first verified. The build is kept on branch `lane/v012-challenge`. | locked (v0.12.0) |
+| 2026-12-01 | Pay unchanged: half of mechanism 0's miner emission burns, the rest is split 85/10/5 (about 21.25 / 2.5 / 1.25% of all miner emission). | Less constant selling while the best router still earns a strong share. | locked |
 
 ## The menu and new models
 
@@ -96,8 +101,10 @@ PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
 | 2026-11-18 | Menu changes are automatic, with one human control: a signed list of allowed labs and hosts. | Keeps out models trained on the public pool, without a manual step per model. | locked |
 | 2026-11-19 | The routing base model stays locked and public; miners train only a small head. A bigger locked base is a later swap. | A miner-trained large model could memorise the public pool. | locked |
 | 2026-11-29 | Proposals stay open to every miner; the owner's miner may propose major new models as a backstop. In v5.1 a holder can add a row for a new model while it is still provisional, and that row is scored. | Speed after a launch. | locked (v5.1) |
-| 2026-12-01 | **Re-hosting by proposal.** A proposal may change the hosts of a model already on the menu (or retired for health within 48 epochs) without delisting it; the model keeps its id. | A model whose hosts disappear should move hosts, not vanish. | locked (v0.11.1) |
-| 2026-12-01 | A provider's cheaper service tier (e.g. Google's flex) may be used only when the signed allowlist names that tier for that host. | Cheaper calls, with the owner's signature as the control. | locked (v0.11.1) |
+| 2026-12-01 | **Re-hosting by proposal.** A proposal may change the hosts of a model already on the menu (or retired for health within 48 epochs) without delisting it; the model keeps its id. | A model whose hosts disappear should move hosts, not vanish. | locked (v0.12.0) |
+| 2026-12-01 | A provider's cheaper service tier (e.g. Google's flex) may be used only when the signed allowlist names that tier for that host. | Cheaper calls, with the owner's signature as the control. | locked (v0.12.0) |
+| 2026-12-01 | **New models in about two epochs.** The exam of k+2 is built on the menu of k+1 with its joins applied, and a newly joined model keeps drawn coverage until it has 100 graded pairs. | A holder that adds a new model's row is examined on it the epoch after it joins; the product follows about 144 minutes after a model is listed. | locked (v0.12.0) |
+| 2026-12-01 | **Miners propose new models automatically, on by default** (`--no-auto-propose` to turn off): the newest listed model the signed list and the rules would admit, at most one per epoch. | New models should not wait for a human. Churn stays bounded by 1–2 joins an epoch, the gates, the 48-epoch cooldown and the 64-entry cap. | locked (v0.12.0) |
 
 ## Mechanism 1 (inference)
 
@@ -116,6 +123,8 @@ PENDING fugal_subnet.config.FINNEY_V5_1_BLOCK = 0
 | 2026-11-29 | **This register exists and CI enforces it**, and `CLAUDE.md` / `AGENTS.md` tell every contributor to ask before touching a locked decision. `docs/HOW_IT_WORKS.md` explains the current system and is updated each release. | Decided behaviour must not drift between sessions. | locked |
 | 2026-11-30 | **The subnet is paused** (`SUBNET_PAUSED`, v0.10.1): every validator on the release burns the whole miner weight of mechanism 0. | Stop paying miner emission while the next protocol is prepared. | locked |
 | 2026-12-01 | **The pause ends at the v5.1 block** (v0.11.0). Before the block a validator runs its epochs in full (specs, seat evidence, reveals) and burns the miner weight; from the block it pays under v5.1. | Miners resume on the remixed exam, never on the old one; the first v5.1 epochs already have their specs. | locked (v5.1) |
+| 2026-12-01 | **One release, one switch (v0.12.0).** v0.11.0 (v5.1) and v0.11.1 (v5.1.1) are not shipped separately; v0.12.0 carries both and their blocks are set to the same block. | The owner wants the next version to be the final one, not a sequence of planned follow-ups. | locked (v0.12.0) |
+| 2026-12-01 | **No owner-held private question reserve**, except as a last resort. | Keep the exam public and auditable; memorisation is met by the row-norm caps, remixing and the RouterArena monitor. | locked |
 
 ## Superseded (kept so they are not re-decided by accident)
 

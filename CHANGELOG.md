@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.1] - 2026-12-02
+
+### Validators: an upgrade fix (no consensus change)
+- **A v5 pool file from before v0.11.0 at the default path no longer stops the
+  validator.** `data/benchmarks/pool_v5.json.gz` holding the old 63,411-question
+  pool (placed for v5, kept by an in-place upgrade, or copied forward by the
+  auto-updater) is moved to `pool_v5.pre-v51.json.gz` and the v5.1 pool is built.
+  A file named explicitly (`FUGAL_BENCHMARK_POOL_V5` / `FUGAL_POOL_FILE_V5`) is
+  still refused with what to do. Found upgrading the root validator. Miners: no
+  change (the miner image stays `image-v2026.12.02`).
+
 ## [0.12.0] - unreleased
 
 ### Upgrade before block 9,642,240 (epoch e00026784): one switch to protocol v5.1 + v5.1.1, and the subnet resumes

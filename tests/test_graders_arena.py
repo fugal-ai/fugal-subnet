@@ -320,3 +320,28 @@ def test_a_pre_v0110_v5_pool_file_is_refused_with_what_to_do(tmp_path, monkeypat
     monkeypatch.setenv("FUGAL_BENCHMARK_POOL_V5", str(tmp_path / "pool_v5.json.gz"))
     with pytest.raises(ValueError, match="from before v0.11.0.*remove the file"):
         loader.load_pool(5)
+
+
+def test_a_pre_v0110_v5_pool_at_the_default_path_is_moved_aside_and_rebuilt(tmp_path, monkeypatch):
+    """v0.12.1: the old file at the default path (copied forward by an in-place upgrade or
+    the auto-updater) no longer stops the validator: it is moved aside and the v5.1 pool built."""
+    from fugal_subnet.benchmarks import loader
+
+    old = tmp_path / "pool_v5.json.gz"
+    old.write_bytes(b"old")
+    n = int(arena_sets.manifest()["n_questions"])
+    good = [{"good": True}]
+    monkeypatch.delenv("FUGAL_BENCHMARK_POOL_V5", raising=False)
+    monkeypatch.delenv("FUGAL_POOL_FILE_V5", raising=False)
+    monkeypatch.delenv("FUGAL_POOL_CACHE_V5", raising=False)
+    monkeypatch.setattr(loader, "DEFAULT_POOL_FILE_V5", str(old))
+    monkeypatch.setattr(loader, "_read_pool_file", lambda p: [{}] * n)
+    monkeypatch.setattr(arena_sets, "build_pool", lambda *a, **k: (good, [], {}))
+    monkeypatch.setattr(loader, "load_all_v3", lambda strict=True: [])
+
+    def verify(pool):
+        if pool is not good:
+            raise ValueError("the v5.1 pool is not the pinned one")
+    monkeypatch.setattr(loader, "_verify_against_manifest_v5", verify)
+    assert loader.load_all_v5() is good
+    assert not old.exists() and (tmp_path / "pool_v5.pre-v51.json.gz").exists()

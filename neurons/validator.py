@@ -957,8 +957,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 validate_activation_block(v51_block, blocks_per_epoch(EPOCH_INTERVAL))
             if v511_block is not None:
                 validate_activation_block(v511_block, blocks_per_epoch(EPOCH_INTERVAL))
-                if v511_block <= v51_block:
-                    raise ValueError(f"the v5.1.1 block {v511_block} is not after the v5.1 "
+                # v0.12.0 ships v5.1 and v5.1.1 as one switch: equal blocks are allowed.
+                if v511_block < v51_block:
+                    raise ValueError(f"the v5.1.1 block {v511_block} is before the v5.1 "
                                      f"block {v51_block}")
                 if v5_fix_block is not None and v51_block < v5_fix_block:
                     raise ValueError(f"the v5.1 block {v51_block} is before the v5 commit-block "

@@ -4,7 +4,54 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [0.12.0] - unreleased
 
-### Upgrade before the v5.1.1 block: new models in about two epochs
+### Upgrade before block TBD-v51-block (epoch TBD-v51-epoch): one switch to protocol v5.1 + v5.1.1, and the subnet resumes
+- **One release, one block.** v0.11.0 and v0.11.1 were never shipped on their own:
+  v0.12.0 carries both, and the v5.1 and v5.1.1 blocks are the same block
+  (`scripts/release.py blocks v5_1=BLOCK v5_1_1=BLOCK`). Upgrade before it.
+- **The pause ends at the v5.1 block.** `SUBNET_PAUSED` stays set in this
+  release, but with the v5.1 block compiled a validator runs its epochs in
+  full before the block (collection, exam specs, seat evidence, reveals) and
+  burns the whole miner weight of mechanism 0. From the block it pays under
+  protocol v5.1. A validator that never upgrades keeps burning (v0.10.1).
+- **Protocol v5.1** (the seat and exam fixes decided 2026-11-29): the seat
+  goes with the router file; the holder's update takes over at its first
+  verification with a fallback; a win needs 1,000 paired questions; vote cost
+  is the menu price times attested tokens; random referees with the
+  all-failed rule; the exam sized by coldkeys with a calmer plausibility
+  check; the ~95k question pool; the Ethics_justice answer key corrected; the
+  holder's router published with its reveal.
+- **Remixed exam items.** From the block, each multiple-choice exam item's
+  options are shuffled (its answer key remapped) with randomness that exists
+  only after the routers it judges were committed, so routers are scored on
+  unseen variants.
+- **Live exam embeddings.** From the block, the root validator computes the
+  epoch's exam embeddings and publishes them; every other validator
+  recomputes them, verifies them within a tolerance and uses the root's bytes.
+  **Validators now load the pinned Qwen3-0.6B backbone** (peak ~4.1 GB of RAM
+  while embedding, about 6 minutes per epoch on 2 CPUs; an 8 GB host is
+  recommended).
+- **Task profiles and honest cost:** see `docs/HOW_IT_WORKS.md`.
+- `scripts/set_v5_1_block.py` sets the block (also through `scripts/release.py
+  blocks v5_1=BLOCK`). The miner's TD reads the block from its image, so the
+  image is built after the block is set.
+- **Dense coverage.** From the block, each exam spec carries the epoch's coverage
+  layout: a few coverage questions answered by every full menu entry, spread
+  across the ring's hotkeys (the per-hotkey call budget and spend cap are
+  unchanged; new entries keep their scattered coverage for the join gates).
+  Validators check coverage as a set of (question, entry) cells; B* counts a
+  cell once, at its coldkeys' median. Every grade is published as before.
+- **Re-hosting by proposal.** A proposal may change only the hosts of an entry
+  already on the menu (or one retired for failing/gone hosts within 48
+  epochs): the entry keeps its id at the next revision, and its cost
+  measurements restart.
+- **Host service tiers.** A signed allowlist of format 3 may name a host's
+  service tier (e.g. `google-ai-studio/flex`); an entry may pin a tier only
+  when the list in force names it. The owner signs and publishes the list.
+- `scripts/set_v5_1_1_block.py` (also `scripts/release.py blocks v5_1_1=BLOCK`)
+  sets the v5.1.1 block; v0.12.0 sets it to the v5.1 block (one switch), and
+  the image is built after both are set.
+
+### New models in about two epochs
 - **A new model is examined the epoch after it joins.** From the v5.1.1 block
   the exam spec of k+2 is built on the menu of k+1 with its joins applied,
   read at k+1's boundary by every validator (`v5_epoch.spec_menu_epoch`);
@@ -51,57 +98,6 @@ All notable changes to this project will be documented here. Releases follow [Se
   (compose hash `95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1`);
   image 1's frozen compose stays. Miners only: validators need nothing, and
   mechanism 0 is unchanged.
-
-## [0.11.1] - unreleased
-
-### Upgrade before block TBD-v511-block (epoch TBD-v511-epoch): protocol v5.1.1
-- **Dense coverage.** From the block, each exam spec carries the epoch's coverage
-  layout: a few coverage questions answered by every full menu entry, spread
-  across the ring's hotkeys (the per-hotkey call budget and spend cap are
-  unchanged; new entries keep their scattered coverage for the join gates).
-  Validators check coverage as a set of (question, entry) cells; B* counts a
-  cell once, at its coldkeys' median. Every grade is published as before.
-- **Re-hosting by proposal.** A proposal may change only the hosts of an entry
-  already on the menu (or one retired for failing/gone hosts within 48
-  epochs): the entry keeps its id at the next revision, and its cost
-  measurements restart.
-- **Host service tiers.** A signed allowlist of format 3 may name a host's
-  service tier (e.g. `google-ai-studio/flex`); an entry may pin a tier only
-  when the list in force names it. The owner signs and publishes the list.
-- `scripts/set_v5_1_1_block.py` (also `scripts/release.py blocks v5_1_1=BLOCK`)
-  sets the block; it must be after the v5.1 block, and the image is built
-  after it is set.
-
-## [0.11.0] - unreleased
-
-### Upgrade before block TBD-v51-block (epoch TBD-v51-epoch): protocol v5.1, and the subnet resumes
-- **The pause ends at the v5.1 block.** `SUBNET_PAUSED` stays set in this
-  release, but with the v5.1 block compiled a validator runs its epochs in
-  full before the block (collection, exam specs, seat evidence, reveals) and
-  burns the whole miner weight of mechanism 0. From the block it pays under
-  protocol v5.1. A validator that never upgrades keeps burning (v0.10.1).
-- **Protocol v5.1** (the seat and exam fixes decided 2026-11-29): the seat
-  goes with the router file; the holder's update takes over at its first
-  verification with a fallback; a win needs 1,000 paired questions; vote cost
-  is the menu price times attested tokens; random referees with the
-  all-failed rule; the exam sized by coldkeys with a calmer plausibility
-  check; the ~95k question pool; the Ethics_justice answer key corrected; the
-  holder's router published with its reveal.
-- **Remixed exam items.** From the block, each multiple-choice exam item's
-  options are shuffled (its answer key remapped) with randomness that exists
-  only after the routers it judges were committed, so routers are scored on
-  unseen variants.
-- **Live exam embeddings.** From the block, the root validator computes the
-  epoch's exam embeddings and publishes them; every other validator
-  recomputes them, verifies them within a tolerance and uses the root's bytes.
-  **Validators now load the pinned Qwen3-0.6B backbone** (peak ~4.1 GB of RAM
-  while embedding, about 6 minutes per epoch on 2 CPUs; an 8 GB host is
-  recommended).
-- **Task profiles and honest cost:** see `docs/HOW_IT_WORKS.md`. Dense
-  coverage, re-hosting and service tiers follow in v0.11.1 at their own block.
-- `scripts/set_v5_1_block.py` sets the block (also through `scripts/release.py
-  blocks v5_1=BLOCK`). The miner's TD reads the block from its image, so the
-  image is built after the block is set.
 
 ## [0.10.1] - 2026-11-30
 

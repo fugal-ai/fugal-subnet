@@ -246,6 +246,15 @@ weights — was run on x86_64 (AVX2) and on aarch64 (Ampere) and produced
 byte-identical digests at all nine stages. That is the property consensus
 actually rests on, and it is now evidence rather than assertion.
 
+**Re-measured 2026-12-02 (v0.12.0, 46 stages, x86_64 vs aarch64):** 45 stages
+identical, including every v5/v5.1 stage and both head-format-2 stages
+(`head_v2_forward`, `head_v2_picks`). The one difference is the protocol-v1
+`scores` stage: its `thrift` floats differ in the last bit (e.g.
+0.5039370078740157 vs ...156), also between the live v0.10.1 and v0.12.0
+builds on x86. Protocol v1 has not scored an epoch since the v2 block
+(9,485,640), and that stage's `weights` digest is identical everywhere, so no
+live path reads it.
+
 The backbone is a separate question and a weaker one. `check_determinism.py`
 feeds the pipeline `rng.randn` embeddings, not Qwen3-0.6B — the stage is named
 `synthetic_hidden` for that reason. Measured directly, the real forward pass

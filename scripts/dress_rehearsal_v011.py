@@ -136,9 +136,9 @@ def scenario_v011_resume(dr, report, subtensor, netuid, wallets, procs_out, args
 
     procs = w4.Procs(dr, netuid, base, results)
     coord = stub.coord
-    heads = {"dr_m1": w4.v4_head(os.path.join(results, "head_v011_a.npz"), coord, w4.SHARP, "a"),
-             "dr_m2": w4.v4_head(os.path.join(results, "head_v011_b.npz"), coord, w4.SHARPER,
-                                 "b"),
+    heads = {"dr_m1": _capped(w4.v4_head(os.path.join(results, "head_v011_a.npz"), coord, w4.SHARP, "a")),
+             "dr_m2": _capped(w4.v4_head(os.path.join(results, "head_v011_b.npz"), coord, w4.SHARPER,
+                                 "b")),
              "dr_m3": w4.v4_head(os.path.join(results, "head_v011_l1.npz"), coord, None, "l1"),
              "dr_m4": w4.v4_head(os.path.join(results, "head_v011_l2.npz"), coord, None, "l2")}
     ports = {"dr_m1": 8291, "dr_m2": 8292, "dr_m3": 8293, "dr_m4": 8294}
@@ -177,6 +177,32 @@ def scenario_v011_resume(dr, report, subtensor, netuid, wallets, procs_out, args
         store.stop()
     _checks(report, S, results, store_dir, netuid, A, B, w4, time.time() - t0)
 
+
+
+def _capped(path: str) -> str:
+    """The v4 world's sharp heads have rows far above v0.12.0's row-norm cap, which
+    validators enforce from the v5.1.1 block: scale each over-cap row to just under
+    it (2026-12-02 rehearsal: two miners refused every epoch from B)."""
+    import io
+    import zipfile
+
+    import numpy as np
+
+    from fugal_subnet import head_v2
+    cap = float(head_v2.ROW_NORM_CAP_LINEAR) * 0.99
+    with open(path, "rb") as f:
+        data = f.read()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        arrays = {n[:-4]: np.load(io.BytesIO(z.read(n)), allow_pickle=False) for n in z.namelist()}
+    W = arrays["W"].astype(np.float64)
+    norms = np.linalg.norm(W, axis=1, keepdims=True)
+    arrays["W"] = (W * np.minimum(1.0, cap / np.maximum(norms, 1e-30))).astype(arrays["W"].dtype)
+    buf = io.BytesIO()
+    np.savez(buf, **arrays)
+    with open(path, "wb") as f:
+        f.write(buf.getvalue())
+    assert head_v2.row_over_cap(arrays["W"], head_v2.ROW_NORM_CAP_LINEAR) is None
+    return path
 
 def _drive(procs, watch, A, B, bpe, results, args):
     from fugal_subnet.benchmarks.slicer import epoch_id_for_block

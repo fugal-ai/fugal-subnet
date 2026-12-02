@@ -2164,6 +2164,19 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
         _head = load_head_v4(head_data, v2_rules=rules)
+        if protocol >= 5 and _head.mlp is None:
+            # v0.12.0: from the v5.1.1 block validators refuse a linear row over the cap.
+            # Before the block the head still verifies, so warn instead of refusing.
+            from fugal_subnet import head_v2
+            over = head_v2.row_over_cap(_head.W, head_v2.ROW_NORM_CAP_LINEAR)
+            if over is not None:
+                from fugal_subnet import config as _cfg
+                block = getattr(_cfg, "FINNEY_V5_1_1_BLOCK", None)   # finney's; another chain sets its own
+                click.echo(f"WARNING: row {over} of this head has an L2 norm above the cap "
+                           f"{head_v2.ROW_NORM_CAP_LINEAR}. Validators refuse it from the "
+                           f"v5.1.1 block (finney: {block if block is not None else 'not set yet'}), and "
+                           "this miner then serves no proof. Retrain within the cap before "
+                           "then: scripts/train_head.py --v5.", err=True)
         if _head.mlp is not None:
             click.echo("Note: a format-2 (hidden-layer) head verifies only from the v5.1.1 "
                        "block, and holds no seat during its trial (HEAD_V2_TRIAL_EPOCHS).")

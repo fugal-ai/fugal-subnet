@@ -85,6 +85,7 @@ STAGES = (
     "seat_v5",
     "v5_epoch",
     "seat_v51",
+    "site_evidence_v511",
     "v51_epoch",
     "exam_remix_v51",
     "dense_coverage_v51",
@@ -442,6 +443,7 @@ def run_pipeline(seed: int) -> dict:
         "seat_v5": _digest(_seat_v5(seed)),
         "v5_epoch": _digest(_v5_epoch(seed)),
         "seat_v51": _digest(_seat_v51(seed)),
+        "site_evidence_v511": _digest(_site_evidence_v511(seed)),
         "v51_epoch": _digest(_v51_epoch(seed)),
         "exam_remix_v51": _digest(_exam_remix_v51(seed)),
         "dense_coverage_v51": _digest(_dense_coverage_v51(seed)),
@@ -777,7 +779,7 @@ def _seat_v5(seed: int) -> list:
     return out
 
 
-def _seat_v51(seed: int) -> list:
+def _seat_v51(seed: int, rules=None, baseline: str | None = None) -> list:
     """Protocol v5.1's seat (seat_v5.RULES_V5_1) over ten epochs of the
     synthetic world: a same-block pair ordered by its tie keys fills, a fresh
     update takes the seat at once with the proven holder as its fallback, a
@@ -818,7 +820,8 @@ def _seat_v51(seed: int) -> list:
         def base(x):
             return dict(fed(w.baseline_items(x).items()))
 
-        d = seat_v5.decide(state, e, heads, items, base, rules=seat_v5.RULES_V5_1)
+        d = seat_v5.decide(state, e, heads, items, base, rules=rules or seat_v5.RULES_V5_1,
+                           baseline=baseline)
         state = d.state
         uids, weights = seat_v5.weights(
             d, {h: i + 1 for i, h in enumerate(sorted(w.heads))}, burn_uid=0)
@@ -833,6 +836,25 @@ def _seat_v51(seed: int) -> list:
     if events[:8] != want:
         raise SystemExit(f"the seat_v51 stage no longer fills by tie key, updates at once, "
                          f"reverts, keeps an offline holder and takes: {events}")
+    return out
+
+
+def _site_evidence_v511(seed: int) -> list:
+    """v0.12.0's site evidence (seat_v5 `SeatRules.site`, from protocol
+    v5.1.1's block) on `_seat_v51`'s world, and what the product serves from
+    it (site_leader.serve_choice): every node publishes the same point
+    estimates, and the seat they ride on is decided exactly as without them."""
+    import dataclasses
+
+    from fugal_subnet import seat_v5, site_leader
+
+    plain = _seat_v51(seed)
+    out = _seat_v51(seed, dataclasses.replace(seat_v5.RULES_V5_1, site=True), "m/best")
+    for a, b in zip(plain, out):
+        if (a["event"], a["state"], a["payable"], a["weights"]) != \
+                (b["event"], b["state"], b["payable"], b["weights"]):
+            raise SystemExit("the site evidence changed a seat decision")
+        b["serve"] = site_leader.serve_choice({"evidence": b["evidence"]})
     return out
 
 

@@ -116,10 +116,19 @@ class SeatRules:
     epochs from protocol v5.1.1's block): while set, a format-2 head
     (`Contender.v2`) is examined and its comparisons published but it cannot
     hold, take or fill the seat, nor upgrade the holder; that epoch is the
-    first it may. None: no trial (always before the block)."""
+    first it may. None: no trial (always before the block).
+
+    `site` (v0.12.0, from protocol v5.1.1's block): the evidence carries the
+    point estimates and the site section (`decide`, step 6)."""
 
     v51: bool = False
     v2_trial_until: int | None = None
+    # v0.12.0, from protocol v5.1.1's block: the evidence also publishes
+    # each bound's point estimate (`mean`) and the `site` section (what the
+    # product serves, site_leader.serve_choice). Publishes only: no seat,
+    # pay or weight reads it. False before the block, so a reveal is byte
+    # for byte what it was.
+    site: bool = False
 
 
 RULES_V5 = SeatRules(False)
@@ -129,12 +138,15 @@ RULES_V5_1 = SeatRules(True)
 def rules_for(epoch: int, v51_block: int | None,
               v511_block: int | None = None) -> SeatRules:
     """The seat rules of deciding epoch `epoch` (v5_rules.active), with
-    format 2's trial while head_v2.trial(epoch, v511_block)."""
+    the site evidence from v5.1.1's block and format 2's trial while
+    head_v2.trial(epoch, v511_block)."""
     import dataclasses
 
     from fugal_subnet import head_v2, v5_rules
 
     rules = RULES_V5_1 if v5_rules.active(epoch, v51_block) else RULES_V5
+    if v5_rules.active(epoch, v511_block):
+        rules = dataclasses.replace(rules, site=True)
     if head_v2.trial(epoch, v511_block):
         rules = dataclasses.replace(rules, v2_trial_until=head_v2.trial_end(v511_block))
     return rules
@@ -222,8 +234,18 @@ class SeatDecisionV5:
                            self.reverted)
 
 
-def _bound_doc(b: seat_bound.Bound) -> dict:
-    return {"n": b.n, "lower": b.lower, "passes": b.passes}
+def mean_units(b: seat_bound.Bound) -> int | None:
+    """The bound's point estimate: the mean paired difference, in the same
+    units as `lower` (1 / UNITS_PER_POINT of an S-point), rounded down like
+    it (exact integer division); None with no items."""
+    return None if b.n == 0 else b.total // b.n
+
+
+def _bound_doc_of(b: seat_bound.Bound, estimates: bool = False) -> dict:
+    d = {"n": b.n, "lower": b.lower, "passes": b.passes}
+    if estimates:
+        d["mean"] = mean_units(b)
+    return d
 
 
 def _order(c: Contender) -> tuple[int, str]:
@@ -279,13 +301,18 @@ def select(contenders: Sequence[Contender], holder: str | None, *,
 def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
            items: Callable[[str, str], Items],
            baseline_items: Callable[[str], Items], *,
-           rules: SeatRules = RULES_V5) -> SeatDecisionV5:
+           rules: SeatRules = RULES_V5, baseline: str | None = None) -> SeatDecisionV5:
     """The epoch's seat. `items(x, y)` gives the paired items of x over y
     (S-point units, by stratum); `baseline_items(x)` those of x over B*.
-    `rules` says whether v5's or v5.1's seat rules decide it (`rules_for`)."""
+    `rules` says whether v5's or v5.1's seat rules decide it (`rules_for`).
+    `baseline` (B*'s entry id, "" for none) is published in the site
+    section only (`rules.site`) and decides nothing."""
     if type(epoch) is not int:
         raise TypeError("epoch must be an int")
     v51 = rules.v51
+
+    def _bound_doc(b: seat_bound.Bound) -> dict:
+        return _bound_doc_of(b, rules.site)
     order = order_key(rules)
     fallback = state.fallback if v51 else None
     reverted = tuple(state.reverted) if v51 else ()
@@ -524,6 +551,23 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
         evidence["rules"] = "v5.1"
         evidence["fallback"] = fallback
         evidence["reverted"] = list(reverted)
+
+    # 6. the site evidence (v0.12.0, from v5.1.1's block): published, read by
+    # no seat, pay or weight. What the product serves (site_leader) needs
+    # every contender's bound over the holder as decided and over B*, and
+    # the holder's over B*. Computed after everything above is decided.
+    if rules.site:
+        challengers = {}
+        if incumbent is not None:
+            for c in pool:
+                if c.head != incumbent:
+                    challengers[c.head] = {
+                        "vs_holder": _bound_doc(beats(c.head, incumbent, TAKE_UNITS)),
+                        "vs_baseline": _bound_doc(over_b(c.head))}
+        evidence["site"] = {
+            "holder": incumbent, "baseline": baseline,
+            "holder_vs_baseline": None if incumbent is None else _bound_doc(over_b(incumbent)),
+            "challengers": {h: challengers[h] for h in sorted(challengers)}}
     return SeatDecisionV5(epoch, event, incumbent, since, history, payable, evidence,
                           fallback if v51 else None, reverted if v51 else ())
 

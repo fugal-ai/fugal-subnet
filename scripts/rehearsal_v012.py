@@ -594,6 +594,19 @@ def section_world(t: Table, trial: int):
             bool(took) and (took[0] == trial_end or not w.trial)
             and R[took[0]]["decision"].event == "take",
             f"B+{took[0] - B} ({R[took[0]]['decision'].event})" if took else "never")
+    # what the product serves (site_leader): the evidence from B, never before
+    from fugal_subnet import site_leader
+    seat_of = {e: R[e]["reveal"][v5_epoch.SEAT_KEY] for e in range(A, last + 1)}
+    t.check("site evidence: absent before B, published from B (holder, B*, every contender)",
+            all("site" not in seat_of[e]["evidence"] for e in range(A, B))
+            and all(seat_of[e]["evidence"]["site"]["holder"] == R[e]["decision"].holder
+                    for e in range(B, last + 1)))
+    serve = {e: site_leader.serve_choice(seat_of[e], min_pairs=seat_v5.N_MIN_V5_1)
+             for e in range(B, last + 1)}
+    early = [e for e in in_trial if serve[e] == ("head", mlp.head)]
+    t.check("site: follows the better format-2 head before it is paid (rehearsal min pairs)",
+            bool(early), f"from B+{early[0] - B}, the seat from B+{w.trial}" if early
+            else str({e - B: serve[e] for e in in_trial}))
 
     # 4. new models
     new = w.menus.new_id

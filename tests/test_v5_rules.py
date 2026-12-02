@@ -74,10 +74,11 @@ def test_the_v5_1_1_gates_follow_their_own_block_not_v5_1s():
     assert mr.menu_params_v51(ms.READER_PARAMS, None) is ms.READER_PARAMS
 
 
-def test_the_validator_refuses_a_v5_1_1_block_not_after_v5_1s():
+def test_the_validator_refuses_a_v5_1_1_block_before_v5_1s():
+    """v0.12.0 ships v5.1 and v5.1.1 as one switch: equal blocks are allowed, earlier is refused."""
     import inspect
 
     import neurons.validator as v
     src = inspect.getsource(v)
-    assert "if v511_block <= v51_block:" in src
+    assert "if v511_block < v51_block:" in src
     assert "v511_block = (v511_fn(genesis) if callable(v511_fn) and v51_block is not None" in src

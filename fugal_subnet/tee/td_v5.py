@@ -233,8 +233,11 @@ def coverage_plan(nonce: bytes, pool: list[dict], excluded_ids: set[str], state,
     assigned to this hotkey whose question is in the pool and whose entry is
     on the epoch's menu (as exam cells: an entry retired since the spec was
     built is not called), and of `coverage_v5`'s draw only the cells on
-    PROVISIONAL entries (a new entry's join labels). The TD and every
-    validator call this one function."""
+    PROVISIONAL entries (a new entry's join labels) and, v0.12.0, on NEWLY
+    FULL entries still under PROPOSAL_USEFUL_MIN_PAIRS pairs
+    (dense_coverage.keeps_drawn), less any (question, entry) cell this
+    hotkey already labels as a dense cell (each cell is answered once). The
+    TD and every validator call this one function."""
     scattered = coverage_v5(nonce, pool, excluded_ids, state, hotkey, index=index)
     dense_cov = getattr(spec, "coverage", None) if spec is not None else None
     if dense_cov is None:
@@ -243,10 +246,11 @@ def coverage_plan(nonce: bytes, pool: list[dict], excluded_ids: set[str], state,
 
     in_pool = {str(q["question_id"]) for q in pool}
     on_menu = set(state.ids())
-    provisional = {e.id for e in state.entries if e.provisional}
+    kept = {e.id for e in state.entries if dense_coverage.keeps_drawn(e)}
     dense = [(q, e) for q, e in dense_coverage.cells_for(dense_cov, hotkey)
              if q in in_pool and e in on_menu]
-    return dense, {q: e for q, e in scattered.items() if e in provisional}
+    mine = set(dense)
+    return dense, {q: e for q, e in scattered.items() if e in kept and (q, e) not in mine}
 
 
 def grade_y(question: dict, text: str) -> int:

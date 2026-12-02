@@ -30,6 +30,10 @@ changes:
 New (provisional) entries are not in the dense set: a hotkey keeps its
 scattered coverage cells on provisional entries (td_v5.coverage_v5 filtered
 to them), so the join gates still get their labels in the join epoch.
+v0.12.0 (with a dense spec): it also keeps them on a NEWLY FULL entry until
+the menu counts PROPOSAL_USEFUL_MIN_PAIRS of its exploration pairs
+(`keeps_drawn`), so an entry the gates just decided is not left with no
+coverage label in the epochs before a spec built on its full menu covers it.
 
 Pure and deterministic: keyed hashes, sorted orders, integers.
 """
@@ -57,6 +61,25 @@ def active(epoch: int, v511_block: int | None) -> bool:
     from fugal_subnet import v5_rules
 
     return v5_rules.active(int(epoch), v511_block)
+
+
+def keeps_drawn(entry) -> bool:
+    """v0.12.0: whether a hotkey keeps its drawn (scattered) coverage cells on
+    menu entry `entry` (a menu_state.Entry) beside a dense spec's cells: it is
+    provisional (the join gates' labels), or it is NEWLY FULL, i.e. it joined
+    by a proposal (scored_from after joined_epoch; a seed entry has them
+    equal), is at its first revision, and the menu's published count of its
+    exploration pairs (`explore_pairs`, refreshed every MENU_REFRESH_EPOCHS)
+    is under menu_state.PROPOSAL_USEFUL_MIN_PAIRS, the labels an entry needs
+    before the gates compare a new entry with it. A function of the epoch's
+    menu alone, so the TD and every validator keep the same cells. Used only
+    with a dense spec (from dense_coverage.active's block)."""
+    from fugal_subnet import menu_state as ms
+
+    if entry.provisional:
+        return True
+    return (int(entry.rev) == 1 and int(entry.scored_from) > int(entry.joined_epoch)
+            and int(entry.explore_pairs) < ms.PROPOSAL_USEFUL_MIN_PAIRS)
 
 
 def coverage_key(spec_key: bytes) -> bytes:

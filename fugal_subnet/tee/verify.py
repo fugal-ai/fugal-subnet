@@ -354,7 +354,8 @@ class V5Expected:
     exam_cells: frozenset
     # v5.1: the dense coverage cells (question, entry) this hotkey labels
     # (td_v5.coverage_plan), None before v5.1. With them, `v4.coverage` holds
-    # only the scattered cells on provisional entries, and the coverage is
+    # only the scattered cells on provisional and newly full entries
+    # (dense_coverage.keeps_drawn), and the coverage is
     # checked as a set of cells (`_v5_coverage_check`), not a {question: entry} map.
     dense_cells: frozenset | None = None
 
@@ -433,7 +434,8 @@ def _v5_exam_check(proof: BenchmarkProof, v5: V5Expected) -> str | None:
 
 def _v5_coverage_check(proof: BenchmarkProof, v5: V5Expected) -> str | None:
     """v5.1 with dense coverage: the coverage calls are exactly this hotkey's
-    dense cells and its scattered cells on provisional entries, as a set of
+    dense cells and its scattered cells on provisional and newly full entries
+    (dense_coverage.keeps_drawn), as a set of
     (question, entry) cells, each once."""
     want = set(v5.dense_cells or ()) | set(v5.v4.coverage.items())
     got = [(r.question_id, r.routed_model) for r in proof.exploration_results]

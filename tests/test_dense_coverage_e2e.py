@@ -60,8 +60,10 @@ def test_a_spec_without_dense_coverage_keeps_the_scattered_draw(monkeypatch):
 
 def test_coverage_plan_keeps_only_pool_and_menu_cells_and_provisional_scattered():
     state = type("S", (), {})()
-    state.entries = [dataclasses.make_dataclass("E", ["id", "provisional"])("m/a", False),
-                     dataclasses.make_dataclass("E", ["id", "provisional"])("m/p", True)]
+    E = dataclasses.make_dataclass(
+        "E", ["id", "provisional", ("rev", int, 1), ("joined_epoch", int, 0),
+              ("scored_from", int, 0), ("explore_pairs", int, 500)])
+    state.entries = [E("m/a", False), E("m/p", True)]
     state.ids = lambda: ("m/a", "m/p")
     spec = type("Sp", (), {})()
     spec.coverage = (("c1", "m/a", "hk"), ("c1", "m/gone", "hk"), ("cX", "m/a", "hk"),

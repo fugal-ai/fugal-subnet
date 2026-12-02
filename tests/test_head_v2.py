@@ -373,3 +373,29 @@ def test_the_writers_produce_heads_that_load():
     assert head_eval.head_format(_bytes(zl)) == 1
     with pytest.raises(ValueError, match="cap"):
         head_v2.make_head_linear(_rows(rng, 3, DIM, 50.0), np.zeros(3), IDS, "prov", 1.0)
+
+
+# --- the gate on every reader --------------------------------------------------------------
+
+
+def test_verification_reads_the_head_under_the_rules_of_its_epoch():
+    from fugal_subnet import v5_rules
+    from fugal_subnet.tee import verify
+
+    raw = _bytes(_v2_arrays(IDS))
+    before = verify.expected_v5(MENU, epoch=MENU.epoch, nonce=b"n" * 32, pool=[], hotkey="hk",
+                                v511_block=(MENU.epoch + 1) * v5_rules.BLOCKS_PER_EPOCH)
+    after = verify.expected_v5(MENU, epoch=MENU.epoch, nonce=b"n" * 32, pool=[], hotkey="hk",
+                               v511_block=MENU.epoch * v5_rules.BLOCKS_PER_EPOCH)
+    assert not before.v4.head_v2_rules and after.v4.head_v2_rules
+    assert verify._v4_head_check(raw, before.v4) is not None
+    assert verify._v4_head_check(raw, after.v4) is None
+    over = _bytes(_linear(IDS, norm=float(head_v2.ROW_NORM_CAP_LINEAR) * 2))
+    assert verify._v4_head_check(over, before.v4) is None          # today's acceptance
+    assert "cap" in verify._v4_head_check(over, after.v4)
+
+
+def test_the_td_reads_the_head_under_the_same_rules():
+    from fugal_subnet.tee import td_v5
+
+    assert td_v5.V5EpochInputs(epoch=1, v4=None, exam=None).head_v2_rules is False

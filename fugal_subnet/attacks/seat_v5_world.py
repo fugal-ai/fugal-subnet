@@ -44,6 +44,8 @@ class Head:
     # them; 0: a head with no items yet), and its tie key.
     questions: int | None = None
     tie: str = ""
+    # v0.12.0: a format-2 (hidden-layer) head (seat_v5.SeatRules.v2_trial_until)
+    v2: bool = False
 
     @property
     def hash(self) -> str:
@@ -54,7 +56,7 @@ class Head:
             head=self.hash, coldkey=self.coldkey, hotkey=f"hk-{self.name}",
             first_commit_block=self.block, standing=self.standing,
             memo_refused=self.memo_refused, predecessor=self.predecessor,
-            live=self.live, copy=self.copy, tie=self.tie)
+            live=self.live, copy=self.copy, tie=self.tie, v2=self.v2)
 
 
 class World:

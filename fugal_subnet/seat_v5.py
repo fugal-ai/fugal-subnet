@@ -110,20 +110,34 @@ UPGRADE_UNITS = _units(UPGRADE_MARGIN)
 @dataclass(frozen=True)
 class SeatRules:
     """Which seat rules decide an epoch: v5's, or v5.1's from its block
-    (`rules_for`). Passed to `select`/`decide`, never read from a global."""
+    (`rules_for`). Passed to `select`/`decide`, never read from a global.
+
+    `v2_trial_until` (v0.12.0, head_v2.trial: the HEAD_V2_TRIAL_EPOCHS
+    epochs from protocol v5.1.1's block): while set, a format-2 head
+    (`Contender.v2`) is examined and its comparisons published but it cannot
+    hold, take or fill the seat, nor upgrade the holder; that epoch is the
+    first it may. None: no trial (always before the block)."""
 
     v51: bool = False
+    v2_trial_until: int | None = None
 
 
 RULES_V5 = SeatRules(False)
 RULES_V5_1 = SeatRules(True)
 
 
-def rules_for(epoch: int, v51_block: int | None) -> SeatRules:
-    """The seat rules of deciding epoch `epoch` (v5_rules.active)."""
-    from fugal_subnet import v5_rules
+def rules_for(epoch: int, v51_block: int | None,
+              v511_block: int | None = None) -> SeatRules:
+    """The seat rules of deciding epoch `epoch` (v5_rules.active), with
+    format 2's trial while head_v2.trial(epoch, v511_block)."""
+    import dataclasses
 
-    return RULES_V5_1 if v5_rules.active(epoch, v51_block) else RULES_V5
+    from fugal_subnet import head_v2, v5_rules
+
+    rules = RULES_V5_1 if v5_rules.active(epoch, v51_block) else RULES_V5
+    if head_v2.trial(epoch, v511_block):
+        rules = dataclasses.replace(rules, v2_trial_until=head_v2.trial_end(v511_block))
+    return rules
 
 
 @dataclass(frozen=True)
@@ -185,6 +199,9 @@ class Contender:
     copy: bool = False             # an exact copy (copy_rule.is_exact_copy)
     # v5.1: the head's tie key (v5_epoch.tie_key); "" before v5.1.
     tie: str = ""
+    # v0.12.0: a format-2 (hidden-layer) head (head_v2), on trial while
+    # SeatRules.v2_trial_until is set; always False before the v5.1.1 block.
+    v2: bool = False
 
 
 @dataclass(frozen=True)
@@ -300,6 +317,13 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
     def doc(h: str) -> dict:
         return heads_doc.setdefault(h, {"reasons": []})
 
+    def on_trial(h: str | None) -> bool:
+        """A format-2 head during its trial (v0.12.0): never the seat's."""
+        c = by_head.get(h) if h is not None else None
+        return rules.v2_trial_until is not None and c is not None and c.v2
+
+    trial_why = f"a format-2 head on trial until epoch {rules.v2_trial_until}"
+
     for c in contenders:
         d = doc(c.head)
         d.update({"coldkey": c.coldkey, "hotkey": c.hotkey,
@@ -333,6 +357,9 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
 
     # 1. the incumbent
     incumbent = holder if holder in in_pool else None
+    if incumbent is not None and on_trial(incumbent):
+        doc(incumbent)["reasons"].append(f"cannot hold: {trial_why}")
+        incumbent = None
     if holder is not None and incumbent is None:
         if v51 and fallback is not None:
             incumbent, event = revert(holder, "the holder is not a contender"), "revert"
@@ -369,6 +396,9 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
         for c in sorted(succ, key=order, reverse=True)[:1]:
             # shown worse: the holder's bound over the successor passes the
             # upgrade margin's magnitude (+1/4); before N_MIN it never passes
+            if on_trial(c.head):
+                doc(c.head)["reasons"].append(f"upgrade refused: {trial_why}")
+                continue
             worse = beats(incumbent, c.head, -UPGRADE_UNITS)
             if not v51:
                 vb = over_b(c.head)
@@ -428,6 +458,10 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
                 continue
         if not vb.passes:
             d["reasons"].append("does not beat the best single model")
+            continue
+        if on_trial(c.head):
+            # examined and published above; the seat waits for the trial's end
+            d["reasons"].append(f"would take the seat but is {trial_why}")
             continue
         d["reasons"].append("took the seat" if incumbent is not None else "filled the empty seat")
         incumbent, took = c.head, True

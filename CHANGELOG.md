@@ -4,7 +4,7 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [0.12.0] - unreleased
 
-### Upgrade before block TBD-v51-block (epoch TBD-v51-epoch): one switch to protocol v5.1 + v5.1.1, and the subnet resumes
+### Upgrade before block 9,642,240 (epoch e00026784): one switch to protocol v5.1 + v5.1.1, and the subnet resumes
 - **One release, one block.** v0.11.0 and v0.11.1 were never shipped on their own:
   v0.12.0 carries both, and the v5.1 and v5.1.1 blocks are the same block
   (`scripts/release.py blocks v5_1=BLOCK v5_1_1=BLOCK`). Upgrade before it.

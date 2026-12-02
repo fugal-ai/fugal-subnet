@@ -341,7 +341,7 @@ everything runs as before. From N:
   recognise the *kind* of question (subject, format, difficulty), not
   specific question texts. Shuffling does not change how hard a question is;
   only its text differs.
-- **Dense coverage (v0.11.1, from block TBD-v511-block, epoch TBD-v511-epoch).** Your TD's coverage calls follow a layout in the exam
+- **Dense coverage (v0.11.1, from block 9,642,240, epoch e00026784).** Your TD's coverage calls follow a layout in the exam
   spec: every menu model answers the same few questions each epoch, spread
   across miners. The call count and spend cap are unchanged. The grades are
   published in the reveal, so each epoch adds complete comparisons of every
@@ -353,11 +353,11 @@ everything runs as before. From N:
 - **Task profile.** Answer budget and call deadline are settings of the exam's
   task profile. Today: each model's own answer limit and 600 seconds,
   unchanged.
-- **Re-hosting a menu entry (v0.11.1, from block TBD-v511-block).** A proposal may name an entry already on the
+- **Re-hosting a menu entry (v0.11.1, from block 9,642,240).** A proposal may name an entry already on the
   menu, or one retired for failing or disappearing hosts, with new hosts
   only. If admitted, the entry keeps its id at a new revision, and its cost
   measurements restart.
-- **Flex tier (v0.11.1, from block TBD-v511-block).** If the owner's signed host list names Google AI Studio's
+- **Flex tier (v0.11.1, from block 9,642,240).** If the owner's signed host list names Google AI Studio's
   "flex" tier, Gemini entries can be re-hosted onto it (half price; it can
   be slower).
 

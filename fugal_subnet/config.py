@@ -1899,7 +1899,7 @@ FINNEY_V5_COMMIT_FIX_BLOCK: int | None = 9587520
 # verified, cost is the menu price of attested tokens, and the rest listed
 # there. Before it every v5 epoch replays as published. None until a release
 # compiles it; another chain reads FUGAL_V5_1_BLOCK (as the v5 block).
-FINNEY_V5_1_BLOCK: int | None = None
+FINNEY_V5_1_BLOCK: int | None = 9642240
 _v5_1 = os.getenv("FUGAL_V5_1_BLOCK", "").strip()
 V5_1_BLOCK_ENV: int | None = None
 V5_1_BLOCK_MALFORMED: str | None = None
@@ -1915,7 +1915,7 @@ if _v5_1:
 # (menu_rules.repin_first_epoch) and signed host service tiers
 # (menu_rules.tier_first_epoch) apply. Before it a v5.1 epoch is v0.11.0's byte for
 # byte. None until a release compiles it; another chain reads FUGAL_V5_1_1_BLOCK.
-FINNEY_V5_1_1_BLOCK: int | None = None
+FINNEY_V5_1_1_BLOCK: int | None = 9642240
 _v5_1_1 = os.getenv("FUGAL_V5_1_1_BLOCK", "").strip()
 V5_1_1_BLOCK_ENV: int | None = None
 V5_1_1_BLOCK_MALFORMED: str | None = None

@@ -65,11 +65,11 @@ today (for example `anthropic/claude-fable-5.2@low`, `openai/gpt-6.1-sol@high`).
 - From block N (v0.11.0), routers are tested on provisional models too, so a
   router that adds a new model on day one is scored on it at once.
 <!-- lane: cost (re-pin + flex) -->
-- From block TBD-v511-block (v0.11.1, protocol v5.1.1), a model on the menu can be **re-hosted**. A
+- From block 9,642,240 (v0.11.1, protocol v5.1.1), a model on the menu can be **re-hosted**. A
   proposal may change which hosts serve an existing entry (for example when
   its old hosts stop serving it), instead of the entry being retired. The
   entry keeps its name; its cost measurements restart for the new hosts.
-- From block TBD-v511-block (v0.11.1), the owner's signed host list can name a cheaper service tier (for example
+- From block 9,642,240 (v0.11.1), the owner's signed host list can name a cheaper service tier (for example
   Google's "flex" tier) as an allowed host. Entries move to it by re-hosting.
 
 ## 5. One epoch, step by step
@@ -150,7 +150,7 @@ An epoch is 360 blocks, about 72 minutes. In each one:
   model's measured speed, so a model that sometimes writes very long answers
   shows its real average price.
 <!-- lane: coverage -->
-- **Dense coverage (from block TBD-v511-block, v0.11.1).** Miners' training calls are arranged so that every
+- **Dense coverage (from block 9,642,240, v0.11.1).** Miners' training calls are arranged so that every
   model answers the same few questions each epoch, and every grade is
   published. Same number of calls, but a complete comparison of all models
   on each of those questions.

@@ -266,7 +266,7 @@ the release's entries and default endpoints follow the chain's genesis hash.
     measured 6.4 minutes for a 212-question exam on 2 CPUs. Peak RAM while
     embedding is about 4.1 GB, released afterwards; **an 8 GB host is
     recommended** (the pool load also peaks at ~2 GB for ~15 s at startup).
-- **v0.11.1 (from block TBD-v511-block, epoch TBD-v511-epoch):** dense coverage
+- **v0.11.1 (from block 9,642,240, epoch e00026784):** dense coverage
   (every menu model answers the same few coverage questions each epoch; proof
   checks expect that layout), re-hosting a menu entry by proposal, and host
   service tiers (such as Gemini "flex") when the owner's signed list names them.

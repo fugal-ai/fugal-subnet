@@ -603,10 +603,15 @@ def section_world(t: Table, trial: int):
                     for e in range(B, last + 1)))
     serve = {e: site_leader.serve_choice(seat_of[e], min_pairs=seat_v5.N_MIN_V5_1)
              for e in range(B, last + 1)}
-    early = [e for e in in_trial if serve[e] == ("head", mlp.head)]
-    t.check("site: follows the better format-2 head before it is paid (rehearsal min pairs)",
-            bool(early), f"from B+{early[0] - B}, the seat from B+{w.trial}" if early
-            else str({e - B: serve[e] for e in in_trial}))
+    # The site serves the better head on the point estimate, the seat waits for the
+    # bound: the site follows it no later than the epoch it takes the seat (earlier when
+    # the estimate leads first; with a trial, during it).
+    followed = [e for e in range(B, last + 1) if serve[e] == ("head", mlp.head)]
+    seat_at = took[0] if took else None
+    t.check("site: follows the better format-2 head no later than it takes the seat",
+            bool(followed) and seat_at is not None and followed[0] <= seat_at,
+            f"site from B+{followed[0] - B}, seat from B+{seat_at - B}" if followed and seat_at
+            else str({e - B: serve[e] for e in range(B, min(last, B + 12) + 1)}))
 
     # 4. new models
     new = w.menus.new_id

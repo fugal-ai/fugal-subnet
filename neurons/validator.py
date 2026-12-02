@@ -2395,7 +2395,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 )
             # A v4 root writes its reveal after its weights, its joins for the
             # next epoch and its menu step (below); every other reveal now.
-            reveal_ok = write_reveal(v4_fields) if v4_deferred is None else False
+            # v0.12.0: from the v5.1.1 block every v5 node writes it after the
+            # next exam spec is built on the next epoch's menu (below).
+            spec_pending = getattr(v2_result, "finish_spec", None)
+            reveal_ok = (write_reveal(v4_fields) if v4_deferred is None and spec_pending is None
+                         else False)
 
             # --- SET WEIGHTS ---
             timer.start_phase("set_weights")
@@ -2433,7 +2437,18 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                               root_fields=menu_node.root_fields, root_joins=menu_node.root_joins,
                               epoch_index=epoch_index, blocks_per_epoch=blocks_per_epoch,
                               my_hotkey=my_hotkey)
+            # --- v5 (v0.12.0): THE NEXT EXAM SPEC ON THE NEXT EPOCH'S MENU ---
+            # Root and followers alike: MenuState(k + 1) read at its boundary,
+            # its join delta applied (v5_epoch.spec_menu_epoch).
+            if spec_pending is not None:
+                timer.start_phase("v5_spec")
+                spec_pending(_v5_spec_menu(menu_node, subtensor, epoch=epoch_index + 1,
+                                           blocks_per_epoch=blocks_per_epoch))
+                timer.end_phase()
+            if v4_deferred is not None:
                 reveal_ok = write_reveal(v4_deferred())
+            elif spec_pending is not None:
+                reveal_ok = write_reveal(v4_fields)
 
             # --- PUBLISH REVEALS ---
             # Reveals old enough to be past the weight commit-reveal window go
@@ -4236,6 +4251,11 @@ class _V5Scored(NamedTuple):
     pooled: tuple
     counted_heads: list
     baseline: str
+    # v0.12.0 (v5_epoch.spec_menu_epoch, from the v5.1.1 block): the next spec
+    # is built on the next epoch's menu, read at its boundary; this finishes it
+    # (`finish_spec(menu state or None)`) before the reveal is written and the
+    # epoch committed. None: the spec is already in `reveal`.
+    finish_spec: object = None
 
 
 class _V5Inputs(NamedTuple):
@@ -4517,14 +4537,16 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     exam_era = _v5_era(v5_inputs, epoch_index + v5_epoch.SPEC_LAG)
     remix_on = (epoch_embedder is not None
                 and v5_rules.active(epoch_index + v5_epoch.SPEC_LAG, v51_block))
+    spec_epoch = epoch_index + v5_epoch.SPEC_LAG
+    draft = None
     try:
-        next_spec, next_costs = v5_epoch.next_spec(
+        draft = v5_epoch.spec_draft(
             epoch=epoch_index, nonce=nonce, decision=result.decision, heads=result.heads,
-            served=served, loaded=loaded, state_menu=state,
+            served=served, loaded=loaded,
             hidden_of=lambda qids: v5_inputs.embeddings.aligned(list(qids)),
             # the exam of epoch + SPEC_LAG is called and graded on that epoch's
             # era's pool (v0.11.0: the v5.1 pool from the v5.1 block)
-            by_dataset=_v5_era(v5_inputs, epoch_index + v5_epoch.SPEC_LAG).exam_by_dataset,
+            by_dataset=_v5_era(v5_inputs, spec_epoch).exam_by_dataset,
             weights_ppm=dict(v5_inputs.weights_ppm),
             baseline=result.baseline,
             first_published=first_published,
@@ -4535,26 +4557,57 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             embed_of=epoch_embedder.embed if remix_on else None,
             # v0.11.1: the dense coverage (from the v5.1.1 block) is drawn from that
             # era's coverage part
-            cover_by_dataset=_v5_cover(v5_inputs, epoch_index + v5_epoch.SPEC_LAG),
+            cover_by_dataset=_v5_cover(v5_inputs, spec_epoch),
             v511_block=v511_block)
+        # v0.12.0 (v5_epoch.spec_menu_epoch): before the v5.1.1 block the spec
+        # is built here on this epoch's menu; from it, on the next epoch's
+        # menu with its joins, read at its boundary (`finish_spec`, below).
+        later = v5_epoch.spec_menu_epoch(spec_epoch, v511_block) != epoch_index
+        next_spec, next_costs = ((None, {}) if later else v5_epoch.spec_on_menu(draft, state))
     except Exception as e:  # noqa: BLE001 - no exam then; never the epoch
         from fugal_subnet.epoch_embeddings import EpochEmbeddingsUnavailable
         if isinstance(e, EpochEmbeddingsUnavailable):
             raise V5EmbeddingsMissing(f"epoch {epoch_index}: {e}; not scored here") from e
         logger.error("Epoch %d: the exam spec of epoch %d could not be built (%s: %s); that "
-                     "epoch is coverage only", epoch_index, epoch_index + v5_epoch.SPEC_LAG,
+                     "epoch is coverage only", epoch_index, spec_epoch,
                      type(e).__name__, e)
-        next_spec, next_costs = None, {}
+        draft, later, next_spec, next_costs = None, False, None, {}
     reveal = dict(result.reveal)
     if next_spec is not None:
         reveal.update(v5_epoch.spec_reveal(next_spec, next_costs))
+    built = {"spec": next_spec, "costs": next_costs}
+
+    def finish_spec(menu_next) -> None:
+        """The spec of epoch + SPEC_LAG on `menu_next`, MenuState(epoch + 1)
+        as the chain holds it at its boundary (None: it could not be read:
+        no spec, and that epoch is coverage only)."""
+        got, costs = None, {}
+        if menu_next is not None and int(menu_next.epoch) == epoch_index + 1:
+            try:
+                got, costs = v5_epoch.spec_on_menu(draft, menu_next)
+            except Exception as e:  # noqa: BLE001 - no exam then; never the epoch
+                logger.error("Epoch %d: the exam spec of epoch %d could not be built on the menu "
+                             "of epoch %d (%s: %s)", epoch_index, spec_epoch, epoch_index + 1,
+                             type(e).__name__, e)
+        if got is None:
+            logger.error("Epoch %d: no exam spec for epoch %d (the menu of epoch %d was not "
+                         "read); that epoch is coverage only here", epoch_index, spec_epoch,
+                         epoch_index + 1)
+            return
+        built["spec"], built["costs"] = got, costs
+        reveal.update(v5_epoch.spec_reveal(got, costs))
+        logger.info("Epoch %d: the exam spec of epoch %d is built on the menu of epoch %d "
+                    "(%d entries, %d candidate questions)", epoch_index, spec_epoch,
+                    epoch_index + 1, len(menu_next.entries), len(got.questions))
+
     d = result.decision
     scored = _V5Scored(decision=d, reveal=reveal, pooled=tuple(pooled),
                        counted_heads=sorted({h for h in (d.holder, *d.history) if h}),
-                       baseline=result.baseline)
+                       baseline=result.baseline,
+                       finish_spec=finish_spec if (draft is not None and later) else None)
 
     def commit():
-        node.commit(epoch_index, result, record, next_spec, next_costs)
+        node.commit(epoch_index, result, record, built["spec"], built["costs"])
     return scored, result.uids, result.weights, commit
 
 
@@ -4805,6 +4858,33 @@ class _RootJoins:
         if int(epoch) not in self._got:
             return None
         return cp.JoinPointer(int(epoch), self._got[int(epoch)])
+
+
+def _v5_spec_menu(menu_node, subtensor, *, epoch: int, blocks_per_epoch: int,
+                  attempts: int = 3, retry_s: float = 12.0):
+    """v0.12.0: MenuState(epoch) as every node reads it at its boundary
+    (menu_publish.MenuNode.at_boundary: the root's menu commitment and its
+    join delta for `epoch`), for the exam spec of epoch + 1
+    (v5_epoch.spec_menu_epoch). Waits for the boundary block; None when the
+    menu cannot be read (the spec is then not built here). Never raises."""
+    if menu_node is None:
+        return None
+    try:
+        wait_for_block(subtensor, int(epoch) * int(blocks_per_epoch))
+    except Exception as e:  # noqa: BLE001 - no menu, no spec; never the epoch
+        logger.error("Could not wait for the boundary of epoch %d (%s)", epoch, type(e).__name__)
+        return None
+    for i in range(int(attempts)):
+        try:
+            got = menu_node.at_boundary(int(epoch))
+            return got.state if got.state is not None else None
+        except Exception as e:  # noqa: BLE001 - a chain read that failed is retried
+            logger.warning("The menu of epoch %d could not be read at its boundary (%s: %s)%s",
+                           epoch, type(e).__name__, e,
+                           "; retrying" if i + 1 < attempts else "")
+            if i + 1 < attempts:
+                time.sleep(retry_s)
+    return None
 
 
 def _v4_served(reveal_path: str, sha256: str | None = None) -> tuple[str, ...] | None:

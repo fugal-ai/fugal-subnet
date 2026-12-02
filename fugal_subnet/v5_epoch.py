@@ -792,6 +792,43 @@ def spec_nonce(nonce: bytes, spec_epoch: int) -> bytes:
     return hashlib.sha256(bytes(nonce) + f":spec-v5:{int(spec_epoch)}".encode()).digest()
 
 
+def spec_menu_epoch(spec_epoch: int, v511_block: int | None) -> int:
+    """The epoch whose menu the exam spec of `spec_epoch` is built on (picks,
+    entries, pick costs, dense coverage). Before protocol v5.1.1's block
+    (config.v5_1_1_block; off while unset): the deciding epoch's,
+    spec_epoch - SPEC_LAG, the menu the deciding epoch ran on. From it
+    (keyed on the SPEC's epoch; v0.12.0, fast joins): spec_epoch - 1, the
+    menu of the epoch after the deciding one as the chain holds it at that
+    epoch's boundary, its join delta applied, so an entry admitted for that
+    epoch is in the exam the epoch after it joins (one epoch sooner). Every
+    validator reads that menu the same way (menu_publish.MenuNode.at_boundary)
+    before it builds the spec. The one gate of this rule."""
+    e = int(spec_epoch)
+    return e - 1 if v5_rules.active(e, v511_block) else e - SPEC_LAG
+
+
+@dataclass(frozen=True)
+class SpecDraft:
+    """The half of an exam spec that does not read the menu (`spec_draft`)."""
+
+    spec_epoch: int
+    key: bytes
+    pool: tuple
+    chosen: tuple
+    hidden: object
+    remix: dict
+    emb: str
+    ring: tuple
+    v51: bool
+    rules_v51: bool
+    baseline: str
+    loaded: Mapping
+    coldkeys: Mapping
+    weights_ppm: Mapping
+    cover_by_dataset: Mapping | None
+    v511_block: int | None
+
+
 def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
               heads: Mapping[str, HeadFacts], served: Sequence[Served],
               loaded: Mapping[str, object], state_menu, hidden_of: Callable[[Sequence[str]], object],
@@ -831,11 +868,34 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     block `v511_block`, v0.11.1), with `cover_by_dataset` (the pool's coverage part by dataset,
     arena_sets.partition): the spec carries the epoch's dense coverage (dense_coverage.build over the menu's FULL entries, the
     ring and the spec's pick costs). Without it, or before v5.1, none (each
-    hotkey's own coverage draw, td_v5.coverage_v5)."""
-    import dataclasses
+    hotkey's own coverage draw, td_v5.coverage_v5).
 
-    from fugal_subnet import dense_coverage, task_profile
-    from fugal_subnet import menu_state as _ms
+    `next_spec` is `spec_on_menu(spec_draft(...), state_menu)`: the draft (the
+    questions, the contenders, the remix and the embeddings) does not read the
+    menu, the second half (picks, entries, costs, dense coverage) does. Which
+    epoch's menu that is: `spec_menu_epoch` (v0.12.0)."""
+    return spec_on_menu(spec_draft(
+        epoch=epoch, nonce=nonce, decision=decision, heads=heads, served=served,
+        loaded=loaded, hidden_of=hidden_of, by_dataset=by_dataset, weights_ppm=weights_ppm,
+        baseline=baseline, first_published=first_published, used=used, v51_block=v51_block,
+        items_of=items_of, embed_of=embed_of, cover_by_dataset=cover_by_dataset,
+        v511_block=v511_block), state_menu)
+
+
+def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
+               heads: Mapping[str, HeadFacts], served: Sequence[Served],
+               loaded: Mapping[str, object], hidden_of: Callable[[Sequence[str]], object],
+               by_dataset: Mapping[str, Sequence[str]], weights_ppm: Mapping[str, int],
+               baseline: str, first_published: Callable[[str], int | None],
+               used: Iterable[str] = (), v51_block: int | None = None,
+               items_of: Callable[[str], dict] | None = None,
+               embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None,
+               cover_by_dataset: Mapping[str, Sequence[str]] | None = None,
+               v511_block: int | None = None) -> SpecDraft:
+    """The menu-free half of `next_spec` (same arguments, no menu): the
+    candidate questions, the contenders, v5.1's remix and the embeddings the
+    picks are made on, the ring."""
+    from fugal_subnet import task_profile
 
     rules = seat_v5.rules_for(epoch, v51_block)
 
@@ -846,10 +906,10 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
                              exam_size(sum(len(v) for v in fresh.values())))
     chosen = seat_v5.select(contenders(heads, served, epoch), decision.holder,
                             fallback=decision.fallback, rules=rules)
-    picks: dict[str, tuple[str, ...]] = {}
     v51 = v5_rules.active(spec_epoch, v51_block)
     remix: dict[str, tuple[int, ...]] = {}
     emb = ""
+    hidden = None
     if pool and v51 and embed_of is not None:
         if items_of is None:
             raise ValueError("the v5.1 exam remix needs the pool items (items_of)")
@@ -865,25 +925,50 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
         hidden, emb = embed_of(spec_epoch, list(pool), texts)
     elif pool:
         hidden = hidden_of(pool)
+    ring = tuple(sorted({(s.hotkey, s.coldkey) for s in served}))
+    return SpecDraft(
+        spec_epoch=spec_epoch, key=key, pool=tuple(pool), chosen=tuple(chosen), hidden=hidden,
+        remix=remix, emb=emb, ring=ring, v51=v51, rules_v51=bool(rules.v51), baseline=baseline,
+        loaded={c.head: loaded[c.head] for c in chosen if c.head in loaded},
+        coldkeys={h: f.coldkey for h, f in heads.items()}, weights_ppm=dict(weights_ppm),
+        cover_by_dataset=cover_by_dataset, v511_block=v511_block)
+
+
+def spec_on_menu(draft: SpecDraft, state_menu) -> tuple[ExamSpec, dict]:
+    """The spec of a draft on menu `state_menu` (the menu `spec_menu_epoch`
+    names) and its pick costs in nanodollars: each contender's picks with its
+    own lam on the menu (`exam_v5.exam_picks`; a head that cannot pick on it
+    is left out), the exam's entries, the menu's pick costs and, from the
+    v5.1.1 block, the dense coverage over the menu's FULL entries."""
+    import dataclasses
+
+    from fugal_subnet import dense_coverage
+    from fugal_subnet import menu_state as _ms
+
+    pool = list(draft.pool)
+    picks: dict[str, tuple[str, ...]] = {}
     if pool:
-        for c in chosen:
-            head = loaded.get(c.head)
+        for c in draft.chosen:
+            head = draft.loaded.get(c.head)
             if head is None:
                 continue
             try:
-                picks[c.head] = exam_v5.exam_picks(head, state_menu, hidden)
+                picks[c.head] = exam_v5.exam_picks(head, state_menu, draft.hidden)
             except ValueError:
                 continue
-    entries = [e.id for e in state_menu.entries if rules.v51 or _ms.is_full(e)]
-    ring = sorted({(s.hotkey, s.coldkey) for s in served})
-    owners = {h: heads[h].coldkey for h in picks if h in heads} if v51 else None
-    spec = exam_v5.build_spec(spec_epoch, key, picks, entries, pool, ring, baseline,
-                              owners=owners, v51=v51, remix=remix, emb=emb)
+    entries = [e.id for e in state_menu.entries if draft.rules_v51 or _ms.is_full(e)]
+    ring = list(draft.ring)
+    owners = ({h: draft.coldkeys[h] for h in picks if h in draft.coldkeys}
+              if draft.v51 else None)
+    spec = exam_v5.build_spec(draft.spec_epoch, draft.key, picks, entries, pool, ring,
+                              draft.baseline, owners=owners, v51=draft.v51, remix=draft.remix,
+                              emb=draft.emb)
     costs = {e: int(c * NANO) for e, c in sorted(_ms.pick_costs(state_menu).items())}
-    if cover_by_dataset is not None and dense_coverage.active(spec_epoch, v511_block):
+    if (draft.cover_by_dataset is not None
+            and dense_coverage.active(draft.spec_epoch, draft.v511_block)):
         full = [e.id for e in state_menu.entries if _ms.is_full(e)]
         spec = dataclasses.replace(spec, coverage=dense_coverage.build(
-            key, cover_by_dataset, weights_ppm, full, ring, costs))
+            draft.key, draft.cover_by_dataset, draft.weights_ppm, full, ring, costs))
     return spec, costs
 
 

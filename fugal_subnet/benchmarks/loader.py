@@ -782,8 +782,10 @@ def load_all_v5(strict: bool = True) -> list[dict]:
     code questions from the v3 pool). Always verified against pool_manifest_v5_1.json and
     its v5 view against pool_manifest_v5.json: a pool that differs in any graded, prompted
     or routed byte is refused, `strict` or not (there is no unpinned v5 pool). A v5 pool
-    file from before v0.11.0 (63,411 questions) is refused: the pool is the v5.1 one."""
+    file from before v0.11.0 (63,411 questions) is refused when named explicitly; at the
+    default path it is moved aside (`.pre-v51`) and the v5.1 pool built (v0.12.1)."""
     path = os.getenv("FUGAL_BENCHMARK_POOL_V5", "").strip()
+    explicit = bool(path or os.getenv("FUGAL_POOL_FILE_V5", "").strip())
     if not path and os.path.isfile(os.getenv("FUGAL_POOL_FILE_V5", DEFAULT_POOL_FILE_V5)):
         path = os.getenv("FUGAL_POOL_FILE_V5", DEFAULT_POOL_FILE_V5)
     cache = "" if path else os.getenv("FUGAL_POOL_CACHE_V5", "").strip()
@@ -810,7 +812,17 @@ def load_all_v5(strict: bool = True) -> list[dict]:
     except ValueError as e:
         from fugal_subnet.benchmarks import arena_sets
         if path and len(pool) == int(arena_sets.manifest()["n_questions"]):
-            # An operator who placed the v5 pool file before v0.11.0: say what to do.
+            if not explicit:
+                # v0.12.1: the pre-v5.1 pool at the DEFAULT path (placed for v5, or copied
+                # forward by an in-place upgrade or the auto-updater): move it aside and
+                # build the v5.1 pool, instead of refusing to start.
+                aside = path[:-len(".json.gz")] + ".pre-v51.json.gz" \
+                    if path.endswith(".json.gz") else path + ".pre-v51"
+                os.replace(path, aside)
+                logger.warning("%s held the v5 pool from before v0.11.0 (%d questions): moved "
+                               "to %s; building the v5.1 pool", path, len(pool), aside)
+                return load_all_v5(strict)
+            # An operator who named the v5 pool file before v0.11.0: say what to do.
             raise ValueError(
                 f"{path} holds the v5 pool from before v0.11.0 ({len(pool)} questions); "
                 "v0.11.0 reads the v5.1 pool: remove the file (and unset "

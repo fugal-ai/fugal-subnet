@@ -617,12 +617,9 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
 _V5_NAMES["fugal_subnet.config"] += ("HEAD_ROW_NORM_CAP_LINEAR", "HEAD_ROW_NORM_CAP_HIDDEN",
                                      "HEAD_V2_TRIAL_EPOCHS")
 _V5_NAMES["fugal_subnet.head_v2"] = (
-    "HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "TOKEN_STEPS", "TOKENS_K_MAX", "TOKENS_SHA256",
-    "V2_REQUIRED_FIELDS", "V2_TOKEN_FIELDS", "V2_PARAM_FIELDS", "ROW_NORM_CAP_LINEAR",
-    "ROW_NORM_CAP_HIDDEN", "TRIAL_EPOCHS", "_ROUNDING_CASES")
+    "HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "V2_REQUIRED_FIELDS", "V2_PARAM_FIELDS",
+    "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN", "TRIAL_EPOCHS", "_ROUNDING_CASES")
 NOT_V4.setdefault("fugal_subnet.head_v2", {}).update({
-    "_TOKENS": "a cache of the pinned token table",
-    "_EDGES": "a cache of the token steps' edges (k / TOKEN_STEPS, exact doubles)",
     "_ROUNDING_OK": "a cache: the host's binary32 rounding was checked",
 })
 for _module, _names in _V5_NAMES.items():
@@ -864,8 +861,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.exam_v5": ("324515b25eb537cb", "4f53cda18c2baa0c"),
     "fugal_subnet.head_archive": ("1ee99a516c64ffb9", "4f53cda18c2baa0c"),
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
-    # v0.12.0: head format 2 (v5 only, from the v5.1.1 block; registered by consensus_v5)
-    "fugal_subnet.head_v2": ("1f72b39b848cb596", "4f53cda18c2baa0c"),
+    # v0.12.0: head format 2 (v5 only, from the v5.1.1 block; registered by consensus_v5;
+    # the token table and its caches dropped 2026-12-01)
+    "fugal_subnet.head_v2": ("2650cd0dfc40e55f", "4f53cda18c2baa0c"),
     "fugal_subnet.head_publisher": ("9a42d3792535d56c", "4f53cda18c2baa0c"),
     # Mechanism 1's activation by block (INVARIANTS.md, M5): the schedule
     # names, the scorer names, the burn reasons, the key and block forms;

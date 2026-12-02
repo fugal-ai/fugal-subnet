@@ -39,11 +39,8 @@ public questions inside a large model.
 
 From v0.12.0 (at the v5.1.1 block) a head may be one of two shapes: a single
 layer, as before, or one small hidden layer (at most 64 units) that can learn
-combinations such as "hard and mathematical". A hidden-layer head may also
-predict how long each model's answer to the question will be, so a pick weighs
-that question's own price rather than the model's average one; the prediction
-only steers the pick, and the router is still scored on what its picks really
-cost. Every validator computes a head exactly, to the same integer on any
+combinations such as "hard and mathematical"; either shape weighs each model's
+price the same way. Every validator computes a head exactly, to the same integer on any
 computer. Every head's weights are capped in size (so a head cannot simply
 memorise answers), and a new hidden-layer head spends its first 40 epochs after
 the block on trial: tested and published, but unable to take the seat.

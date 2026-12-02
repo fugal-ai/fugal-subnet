@@ -5,21 +5,20 @@ All notable changes to this project will be documented here. Releases follow [Se
 ## [0.12.0] - unreleased
 
 - **Head format 2 (from the v5.1.1 block).** A head may carry one hidden layer
-  (`W1`, `b1`, `W2`, `b2`, H <= 64, `head_format` = 2) evaluated exactly on every
-  validator (exact products, `fsum`, float32 rounding, ReLU, the pinned odds table),
-  and an optional per-question token output (`T2`, `t2`: predicted log2 output tokens
-  per entry) that prices each pick at its own predicted cost. The predicted cost
-  steers the pick only; picks are still scored at their attested cost. Before the
-  block every head loads exactly as today. `fugal_subnet/head_v2.py`.
-- **Row-norm caps on every head (from the v5.1.1 block).** Linear rows within
-  `HEAD_ROW_NORM_CAP_LINEAR`, hidden-layer rows within `HEAD_ROW_NORM_CAP_HIDDEN`
-  (placeholders 10 and 4), checked exactly; an over-cap head is refused.
+  (`W1`, `b1`, `W2`, `b2`, H <= 64, `head_format` = 2), evaluated exactly on every
+  validator (exact products, `fsum`, float32 rounding, ReLU, the pinned odds table).
+  Picks are priced at each entry's pick cost, as for a linear head. It is optional:
+  on unseen RouterArena questions it ties a linear head, and the exam decides. Before
+  the block every head loads exactly as today. `fugal_subnet/head_v2.py`.
+- **Row-norm caps on every head (from the v5.1.1 block).** Each linear row within
+  `HEAD_ROW_NORM_CAP_LINEAR` = 10, each hidden-layer row within
+  `HEAD_ROW_NORM_CAP_HIDDEN` = 3, checked exactly; an over-cap head is refused.
 - **A 40-epoch trial for format-2 heads.** Examined and published from the block,
   they cannot hold or take the seat until `HEAD_V2_TRIAL_EPOCHS` epochs after it.
   Linear heads are unaffected. The head book marks a format-2 head with a sixth
   `heads_v5` field.
 - **Reference trainer:** `scripts/train_head.py --v5` trains a capped linear or
-  hidden-layer head (with the token output) by projected gradient.
+  hidden-layer head by projected gradient.
 
 ## [Unreleased]
 

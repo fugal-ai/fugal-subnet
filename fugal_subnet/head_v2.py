@@ -1,10 +1,14 @@
-"""Head format 2: an optional hidden layer, a per-question token prediction,
-row-norm caps and a trial (v0.12.0; from protocol v5.1.1's block).
+"""Head format 2: an optional hidden layer, row-norm caps and a trial
+(v0.12.0; from protocol v5.1.1's block).
 
 The router's formula is pick = argmax over menu entries e of
-P(right | q, e) - lam x cost(q, e). Format 1 (head_eval.load_head_v4) gives
-P by a linear layer on the pinned 1024-wide question embedding h and prices
-every pick of an entry at one number (menu_state.pick_costs). Format 2 adds:
+P(right | q, e) - lam x cost(e). Format 1 (head_eval.load_head_v4) gives P by
+a linear layer on the pinned 1024-wide question embedding h; format 2 gives
+it by one hidden layer. Either way every pick of an entry is priced at its
+one per-entry pick cost (menu_state.pick_costs), exactly as before. (A
+per-question token output was built and dropped on 2026-12-01: on 771 unseen
+RouterArena questions it scored -1.71 against the best single model,
+LIVE_MENU_V4.md 11.2.) Format 2 adds:
 
 (a) **A hidden layer.** `W1` (H, 1024), `b1` (H,), `W2` (rows, H), `b2`
     (rows,), 1 <= H <= HIDDEN_MAX, and the marker `head_format` = 2 (an
@@ -26,24 +30,12 @@ every pick of an entry at one number (menu_state.pick_costs). Format 2 adds:
        in a double again; then the odds are head_odds' pinned threshold
        table (no exponential anywhere).
 
-(b) **Tokens per question.** Optional `T2` (rows, H) and `t2` (rows,), both
-    or neither: y_m = fsum(T2_mj * a_j, t2_m) is the head's predicted
-    log2(output tokens) of entry m on the question. It is quantised exactly:
-    k = floor(64 y) computed from the double as a Fraction, clamped to
-    [0, TOKENS_K_MAX] (TOKENS_K_MAX = ceil(64 log2 MAX_ANSWER_TOKENS), exact
-    in integers), and the tokens are TOKENS[k] = round-half-up(2^(k/64)), a
-    table built with `decimal` and pinned by its sha256 (TOKENS_SHA256), like
-    the logit thresholds. The pick prices entry m on that question at
-    price_in x (its pick mean_in) + price_out x TOKENS[k] (head_odds), in the
-    exact Fractions of menu_state._cost. Predicted cost enters the PICK only:
-    nothing is scored on it (LIVE_MENU_V4.md 11.2, constraint 5).
-
-(c) **Row-norm caps** (every head from the block, format 1 and 2): each row
-    of W within ROW_NORM_CAP_LINEAR; each row of W1, W2 and T2 within
+(b) **Row-norm caps** (every head from the block, format 1 and 2): each row
+    of W within ROW_NORM_CAP_LINEAR; each row of W1 and W2 within
     ROW_NORM_CAP_HIDDEN (`check_row_norms`: the exact sum of squares against
     cap^2, both rationals).
 
-(d) **The trial** (`trial`): a format-2 head is examined and published from
+(c) **The trial** (`trial`): a format-2 head is examined and published from
     the block but cannot hold or take the seat for TRIAL_EPOCHS epochs
     (seat_v5.SeatRules.v2_trial). Linear heads are unaffected.
 
@@ -59,59 +51,46 @@ manner of head_odds.odds_matrix:
     A unit is SETTLED when rn32(lo) == rn32(hi) (its binary32 value is that
     one) or rn32(hi) <= 0 (ReLU gives 0 whatever the value); both cases fix
     a_j exactly, bit for bit. (A band of ~1e-11 against binary32's spacing
-    of ~1e-8 leaves about one unit in a thousand unsettled.) numpy's float64 -> float32 cast is the same
-    IEEE round-to-nearest-even conversion as struct's (`_check_rounding`
-    holds both to the same answers on ties and subnormals).
+    of ~1e-8 leaves about one unit in a thousand unsettled.) numpy's float64
+    -> float32 cast is the same IEEE round-to-nearest-even conversion as
+    struct's (`_check_rounding` holds both to the same answers on ties and
+    subnormals).
     Stage 2. On a question whose every unit is settled the activations ARE
     the exact ones, so the output layer is a linear head on a binary32 input
     of width H: z = A W2^T + b2 in float64 and head_odds._band(z, |W2_m|_1,
     |a|_inf, b2, max(H, 5)) bounds |z - exact z|; the threshold decision is
     head_odds._settle's (the exact odds lie between the counts at z -+ E2;
-    equal counts ARE the odds). The token output is the same with the edges
-    j/64 (j = 1..TOKENS_K_MAX, exact doubles) in place of the thresholds: the
-    clamped floor of 64 y is the number of edges at or below y.
+    equal counts ARE the odds).
     Fallback. An unsettled unit is computed by the exact path (that unit
     alone: the question's activations are then all exact), and any
-    (question, row) whose stage-2 band holds a threshold or an edge is
-    computed by the exact path. So every odds and token step returned is the
-    exact path's.
+    (question, row) whose stage-2 band holds a threshold is computed by the
+    exact path. So every odds integer returned is the exact path's.
 
 DETERMINISM. Exact doubles, `math.fsum`, binary32 rounding, Fractions and
-integers; no exponential, no logarithm at run time, no BLAS on the exact
-path; the result is independent of row order, question order and host.
+integers; no exponential, no BLAS on the exact path; the result is
+independent of row order, question order and host.
 """
 from __future__ import annotations
 
-import hashlib
 import math
 import struct
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, localcontext
 from fractions import Fraction
 
 import numpy as np
 
 from fugal_subnet import config
-from fugal_subnet.menu_rules import MAX_ANSWER_TOKENS
 
 HEAD_FORMAT = 2
 # The widest hidden layer a format-2 head may have.
 HIDDEN_MAX = 64
 _DIM = 1024                         # the pinned embedding's width (head_eval._V4_DIM)
-# Token predictions are quantised to 1/TOKEN_STEPS of a binary log.
-TOKEN_STEPS = 64
-# ceil(TOKEN_STEPS x log2(MAX_ANSWER_TOKENS)), in integers: the least k with
-# 2^k >= MAX_ANSWER_TOKENS^TOKEN_STEPS.
-TOKENS_K_MAX = (int(MAX_ANSWER_TOKENS) ** TOKEN_STEPS - 1).bit_length()
-# sha256 of the token table's integers, each as 8 big-endian bytes, in order.
-TOKENS_SHA256 = "744f86740e03ac02b39e71765338486026866b14c31b46c9fdda4d4ae20c0139"
 
 # The fields of a format-2 head file (head_eval.validate_head_v4 with the v2
 # rules). Everything else a format-1 head may carry optionally, it may too.
 V2_REQUIRED_FIELDS = frozenset({"W1", "b1", "W2", "b2", "head_format", "models", "contract",
                                 "profile_id", "backbone_revision", "provenance", "lam"})
-V2_TOKEN_FIELDS = frozenset({"T2", "t2"})
-V2_PARAM_FIELDS = ("W1", "b1", "W2", "b2", "T2", "t2")
+V2_PARAM_FIELDS = ("W1", "b1", "W2", "b2")
 
 ROW_NORM_CAP_LINEAR = Fraction(str(config.HEAD_ROW_NORM_CAP_LINEAR))
 ROW_NORM_CAP_HIDDEN = Fraction(str(config.HEAD_ROW_NORM_CAP_HIDDEN))
@@ -193,63 +172,6 @@ def _check_rounding() -> None:
     _ROUNDING_OK = True
 
 
-# --- the token table --------------------------------------------------------------------------
-
-
-def _build_tokens(prec: int = 40) -> tuple[int, ...]:
-    out = []
-    with localcontext() as ctx:
-        # The table is the same at 40, 60 and 100 digits (tests/test_head_v2.py).
-        ctx.prec = prec
-        steps = Decimal(TOKEN_STEPS)
-        for k in range(TOKENS_K_MAX + 1):
-            v = Decimal(2) ** (Decimal(k) / steps)
-            out.append(int(v.quantize(Decimal(1), rounding=ROUND_HALF_UP)))
-    return tuple(out)
-
-
-def tokens_digest(table) -> str:
-    return hashlib.sha256(b"".join(struct.pack(">Q", int(t)) for t in table)).hexdigest()
-
-
-_TOKENS: tuple[int, ...] | None = None
-
-
-def tokens_table() -> tuple[int, ...]:
-    """TOKENS[k] = round-half-up(2^(k / TOKEN_STEPS)), k = 0..TOKENS_K_MAX,
-    built on first use and checked against its pinned digest."""
-    global _TOKENS
-    if _TOKENS is None:
-        table = _build_tokens()
-        got = tokens_digest(table)
-        if got != TOKENS_SHA256:
-            raise RuntimeError(f"head_v2: the token table differs from the pinned one ({got} != "
-                               f"{TOKENS_SHA256}); this host would price picks differently")
-        _TOKENS = table
-    return _TOKENS
-
-
-def token_step(y: float) -> int:
-    """The token step of a predicted log2(tokens) y: floor(TOKEN_STEPS x y),
-    exact (a Fraction of the double), clamped to [0, TOKENS_K_MAX]."""
-    if y != y or y in (math.inf, -math.inf):
-        raise ValueError("a token prediction is not a finite number")
-    k = math.floor(Fraction(y) * TOKEN_STEPS)
-    return min(max(k, 0), TOKENS_K_MAX)
-
-
-_EDGES: np.ndarray | None = None
-
-
-def _edges() -> np.ndarray:
-    """j / TOKEN_STEPS for j = 1..TOKENS_K_MAX, exact doubles: the clamped
-    step of y is the number of them at or below y."""
-    global _EDGES
-    if _EDGES is None:
-        _EDGES = np.arange(1, TOKENS_K_MAX + 1, dtype=np.float64) / TOKEN_STEPS
-    return _EDGES
-
-
 # --- row-norm caps ----------------------------------------------------------------------------
 
 
@@ -302,45 +224,33 @@ class Mlp:
     b1: np.ndarray        # (H,)
     W2: np.ndarray        # (rows, H)
     b2: np.ndarray        # (rows,)
-    T2: np.ndarray | None           # (rows, H): predicted log2 output tokens, or None
-    t2: np.ndarray | None           # (rows,), or None
 
     @property
     def hidden(self) -> int:
         return int(self.W1.shape[0])
 
-    @property
-    def has_tokens(self) -> bool:
-        return self.T2 is not None
-
 
 def mlp_of(z: dict) -> Mlp:
-    return Mlp(W1=z["W1"], b1=z["b1"], W2=z["W2"], b2=z["b2"],
-               T2=z.get("T2"), t2=z.get("t2"))
+    return Mlp(W1=z["W1"], b1=z["b1"], W2=z["W2"], b2=z["b2"])
 
 
 def validate(z: dict, n_rows: int) -> Mlp:
     """The format-2 arrays of a head's fields (every other field is
     head_eval's): shapes, dtypes (<f4 or <f8), finite values within
-    head_odds.HEAD_MAX_ABS_PARAM, and the hidden cap on every row of W1, W2
-    and T2. ValueError otherwise."""
+    head_odds.HEAD_MAX_ABS_PARAM, and the hidden cap on every row of W1 and
+    W2. ValueError otherwise."""
     from fugal_subnet.head_eval import V4_PARAM_DTYPES
     from fugal_subnet.head_odds import HEAD_MAX_ABS_PARAM
 
     hf = z["head_format"]
     if hf.shape != () or hf.dtype.kind not in "iu" or int(hf) != HEAD_FORMAT:
         raise ValueError(f"head_format must be the integer {HEAD_FORMAT}")
-    if ("T2" in z) != ("t2" in z):
-        raise ValueError("a format-2 head carries T2 and t2 together, or neither")
     W1 = z["W1"]
     if W1.ndim != 2 or not 1 <= W1.shape[0] <= HIDDEN_MAX or W1.shape[1] != _DIM:
         raise ValueError(f"W1 must be (H, {_DIM}) with 1 <= H <= {HIDDEN_MAX}")
     H = int(W1.shape[0])
-    shapes = {"W1": (H, _DIM), "b1": (H,), "W2": (n_rows, H), "b2": (n_rows,),
-              "T2": (n_rows, H), "t2": (n_rows,)}
+    shapes = {"W1": (H, _DIM), "b1": (H,), "W2": (n_rows, H), "b2": (n_rows,)}
     for key in V2_PARAM_FIELDS:
-        if key not in z:
-            continue
         a = z[key]
         if np.dtype(a.dtype).str not in V4_PARAM_DTYPES:
             raise ValueError(f"{key} must be little-endian float32 or float64, not "
@@ -352,9 +262,8 @@ def validate(z: dict, n_rows: int) -> Mlp:
         if a.size and float(np.abs(a).max()) > HEAD_MAX_ABS_PARAM:
             raise ValueError(f"head {key} holds a value larger than {HEAD_MAX_ABS_PARAM:g} "
                              "in magnitude")
-    for key in ("W1", "W2", "T2"):
-        if key in z:
-            check_row_norms(key, z[key], ROW_NORM_CAP_HIDDEN)
+    for key in ("W1", "W2"):
+        check_row_norms(key, z[key], ROW_NORM_CAP_HIDDEN)
     return mlp_of(z)
 
 
@@ -381,21 +290,10 @@ def _unit_exact(w_row: np.ndarray, bias, h: np.ndarray) -> float:
     return r if r > 0.0 else 0.0
 
 
-def _out_exact(Wrow, bias, a) -> float:
-    w = np.asarray(Wrow, dtype=np.float64)
-    return math.fsum([*(w * np.asarray(a, dtype=np.float64)).tolist(), float(bias)])
-
-
 def logit_exact(mlp: Mlp, row: int, a) -> float:
     """z_m = fsum(W2_m * a, b2_m) on exact activations `a`."""
-    return _out_exact(mlp.W2[row], mlp.b2[row], a)
-
-
-def tokens_logit_exact(mlp: Mlp, row: int, a) -> float:
-    """y_m = fsum(T2_m * a, t2_m): the predicted log2(output tokens)."""
-    if mlp.T2 is None:
-        raise ValueError("this head predicts no tokens")
-    return _out_exact(mlp.T2[row], mlp.t2[row], a)
+    w = np.asarray(mlp.W2[row], dtype=np.float64)
+    return math.fsum([*(w * np.asarray(a, dtype=np.float64)).tolist(), float(mlp.b2[row])])
 
 
 def odds_exact(mlp: Mlp, row: int, hidden) -> int:
@@ -405,19 +303,13 @@ def odds_exact(mlp: Mlp, row: int, hidden) -> int:
     return odds_of_logit(logit_exact(mlp, row, activations_exact(mlp, hidden)))
 
 
-def step_exact(mlp: Mlp, row: int, hidden) -> int:
-    """The exact token step of row `row` on one question."""
-    return token_step(tokens_logit_exact(mlp, row, activations_exact(mlp, hidden)))
-
-
 # --- the fast path ----------------------------------------------------------------------------
 
 
-def forward(mlp: Mlp, hidden, rows) -> tuple[np.ndarray, np.ndarray | None]:
-    """(odds, steps) for every question (row of `hidden`, (Q, 1024)) and
-    every head row index in `rows`: odds (Q, len(rows)) int16, steps (Q,
-    len(rows)) int32 or None when the head predicts no tokens; the exact
-    path's integers by construction (module docstring, THE FAST PATH)."""
+def forward(mlp: Mlp, hidden, rows) -> np.ndarray:
+    """(Q, len(rows)) int16: the odds of every question (row of `hidden`,
+    (Q, 1024)) for every head row index in `rows`, the exact path's integers
+    by construction (module docstring, THE FAST PATH)."""
     from fugal_subnet.head_odds import _band, _settle, odds_of_logit
 
     _check_rounding()
@@ -427,13 +319,11 @@ def forward(mlp: Mlp, hidden, rows) -> tuple[np.ndarray, np.ndarray | None]:
         raise ValueError(f"embeddings {H.shape} do not align with a {_DIM}-wide hidden layer")
     q_n = H.shape[0]
     odds = np.empty((q_n, len(rows)), dtype=np.int16)
-    steps = np.empty((q_n, len(rows)), dtype=np.int32) if mlp.has_tokens else None
     if not rows or q_n == 0:
-        return odds, steps
+        return odds
     H64 = np.asarray(H, dtype=np.float64)
     W1 = np.asarray(mlp.W1, dtype=np.float64)
     b1 = np.asarray(mlp.b1, dtype=np.float64)
-    n_hidden = W1.shape[0]
     # Stage 1: the hidden units and whether each is settled.
     with np.errstate(over="ignore", invalid="ignore"):
         u = H64 @ W1.T + b1[None, :]
@@ -448,63 +338,39 @@ def forward(mlp: Mlp, hidden, rows) -> tuple[np.ndarray, np.ndarray | None]:
     for q, j in zip(*np.nonzero(~settled)):
         a[q, j] = _unit_exact(W1[j], b1[j], H64[q])
     # Stage 2: a linear head on binary32 inputs of width H.
-    width = max(n_hidden, 5)
-    a_inf = np.abs(a).max(axis=1)
-
-    def stage2(Wout, bout, edges):
-        W = np.asarray(Wout, dtype=np.float64)[rows]
-        bb = np.array([float(bout[r]) for r in rows], dtype=np.float64)
-        with np.errstate(over="ignore", invalid="ignore"):
-            z = a @ W.T + bb[None, :]
-            e = _band(z, np.abs(W).sum(axis=1), a_inf, bb, width)
-        if edges is None:
-            got, ok = _settle(z, e)
-        else:
-            with np.errstate(over="ignore", invalid="ignore"):
-                got = np.searchsorted(edges, z - e, side="right")
-                hi_ = np.searchsorted(edges, z + e, side="right")
-                ok = (got == hi_) & np.isfinite(z) & np.isfinite(e)
-        return got, ok
-
-    o, o_ok = stage2(mlp.W2, mlp.b2, None)
-    odds[:] = o
-    s_ok = None
-    if steps is not None:
-        s, s_ok = stage2(mlp.T2, mlp.t2, _edges())
-        steps[:] = s
-    # The exact path wherever the bands could not decide.
-    need = ~o_ok if s_ok is None else (~o_ok | ~s_ok)
-    for q in np.flatnonzero(need.any(axis=1)).tolist():
+    W = np.asarray(mlp.W2, dtype=np.float64)[rows]
+    bb = np.array([float(mlp.b2[r]) for r in rows], dtype=np.float64)
+    with np.errstate(over="ignore", invalid="ignore"):
+        z = a @ W.T + bb[None, :]
+        e = _band(z, np.abs(W).sum(axis=1), np.abs(a).max(axis=1), bb, max(W1.shape[0], 5))
+    got, ok = _settle(z, e)
+    odds[:] = got
+    # The exact path wherever the band could not decide.
+    for q in np.flatnonzero((~ok).any(axis=1)).tolist():
         ax = activations_exact(mlp, H64[q])
-        for j in np.flatnonzero(need[q]).tolist():
-            r = rows[j]
-            odds[q, j] = odds_of_logit(logit_exact(mlp, r, ax))
-            if steps is not None:
-                steps[q, j] = token_step(tokens_logit_exact(mlp, r, ax))
-    return odds, steps
+        for j in np.flatnonzero(~ok[q]).tolist():
+            odds[q, j] = odds_of_logit(logit_exact(mlp, rows[j], ax))
+    return odds
 
 
-def forward_exact(mlp: Mlp, hidden, rows) -> tuple[np.ndarray, np.ndarray | None]:
+def forward_exact(mlp: Mlp, hidden, rows) -> np.ndarray:
     """`forward`'s result by the exact path alone (tests, the determinism check)."""
     from fugal_subnet.head_odds import odds_of_logit
 
     rows = [int(r) for r in rows]
     H = np.asarray(hidden)
     odds = np.empty((H.shape[0], len(rows)), dtype=np.int16)
-    steps = np.empty((H.shape[0], len(rows)), dtype=np.int32) if mlp.has_tokens else None
     for q in range(H.shape[0]):
         ax = activations_exact(mlp, H[q])
         for j, r in enumerate(rows):
             odds[q, j] = odds_of_logit(logit_exact(mlp, r, ax))
-            if steps is not None:
-                steps[q, j] = token_step(tokens_logit_exact(mlp, r, ax))
-    return odds, steps
+    return odds
 
 
 # --- the writer (mirrors vendor/success_contract.make_head) -----------------------------------
 
 
-def make_head_v2(W1, b1, W2, b2, models, provenance, lam, *, T2=None, t2=None) -> dict:
+def make_head_v2(W1, b1, W2, b2, models, provenance, lam) -> dict:
     """A format-2 head's arrays (float32 parameters, as success_contract.make_head
     writes W and b), checked by head_eval.validate_head_v4 under the v2 rules.
     The vendored contract (byte-compared with fugal-core) is unchanged; fugal-core
@@ -519,9 +385,6 @@ def make_head_v2(W1, b1, W2, b2, models, provenance, lam, *, T2=None, t2=None) -
              profile_id=np.asarray(contract.PROFILE_ID),
              backbone_revision=np.asarray(contract.REVISION),
              provenance=np.asarray(provenance), lam=np.asarray(lam, dtype=np.float64))
-    if T2 is not None or t2 is not None:
-        z["T2"] = np.asarray(T2, dtype=np.float32)
-        z["t2"] = np.asarray(t2, dtype=np.float32)
     return validate_head_v4(z, v2_rules=True)
 
 

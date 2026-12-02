@@ -98,10 +98,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     # while it ran (honest_cost.ran_tokens).
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
     # v0.12.0: head format 2 (from the v5.1.1 block): the format's fields and bounds,
-    # the token table and its steps, the caps and the trial, the binary32 rounding
-    # every host is held to.
-    "fugal_subnet.head_v2": ("HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "TOKEN_STEPS", "TOKENS_K_MAX",
-                             "TOKENS_SHA256", "V2_REQUIRED_FIELDS", "V2_TOKEN_FIELDS",
+    # the caps and the trial, the binary32 rounding every host is held to.
+    "fugal_subnet.head_v2": ("HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "V2_REQUIRED_FIELDS",
                              "V2_PARAM_FIELDS", "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN",
                              "TRIAL_EPOCHS", "_ROUNDING_CASES"),
     # v0.11.0: v5.1's dense coverage (per-hotkey call budget, spend cap, key domain).

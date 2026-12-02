@@ -152,12 +152,8 @@ def head_lam(head) -> Fraction:
 def exam_picks(head, state, hidden, *, exclude: frozenset = frozenset()) -> tuple[str, ...]:
     """A head's pick per question (row of `hidden`) on the epoch's menu, by
     the v4 pick function at the head's own lam; "" where it has no pick.
-    Priced per ENTRY (menu_state.pick_costs, no question category), so the
-    product, which never knows a query's category, reproduces it; a format-2
-    head with a token output (head_v2, from the v5.1.1 block) prices each
-    question at its own predicted tokens, a function of the question's
-    embedding alone, which the product reproduces too. The prediction decides
-    the pick only: the items score the cell's attested cost."""
+    Priced per ENTRY only (menu_state.pick_costs, no question category), so
+    the product, which never knows a query's category, reproduces it."""
     from fugal_subnet.head_odds import picks_and_odds_v4
 
     out = picks_and_odds_v4(head, state, hidden, lam=head_lam(head), exclude=exclude)

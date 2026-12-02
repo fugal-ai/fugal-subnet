@@ -2,33 +2,34 @@
 
 Status: **built in v0.12.0** (owner-approved 2026-12-01), from protocol v5.1.1's block
 (`config.v5_1_1_block`). Code: `fugal_subnet/head_v2.py` (format, exact forward pass,
-token table, caps, trial gate), `head_eval.load_head_v4(v2_rules=)`,
-`head_odds.picks_and_odds_v4`, `seat_v5.SeatRules.v2_trial_until`; reference trainer
-`scripts/train_head.py --v5`. Rules: `docs/INVARIANTS.md`, "v0.12.0: head format 2".
-What was built differs from the proposal below in four ways:
+caps, trial gate), `head_eval.load_head_v4(v2_rules=)`, `head_odds.picks_and_odds_v4`,
+`seat_v5.SeatRules.v2_trial_until`; reference trainer `scripts/train_head.py --v5`.
+Rules: `docs/INVARIANTS.md`, "v0.12.0: head format 2". Picks are priced at each entry's
+pick cost, exactly as for a linear head. What was built differs from the proposal below:
 
-1. **A per-question token output** (`T2`, `t2`): the head predicts log2(output tokens) per
-   entry, and the pick prices each question at its own prediction (the router's full
-   formula, P(right | q, e) - lam x cost(q, e)). Predicted cost enters the pick only.
-2. **Row-norm caps on every head** (`HEAD_ROW_NORM_CAP_LINEAR`, `HEAD_ROW_NORM_CAP_HIDDEN`;
-   placeholders 10 and 4 until the integrator sets them from the RouterArena projection),
-   linear heads included.
-3. **A trial of 40 epochs** (`HEAD_V2_TRIAL_EPOCHS`), not 10: format-2 heads are examined
+1. **Row-norm caps on every head**, linear heads included: `HEAD_ROW_NORM_CAP_LINEAR` = 10
+   (each row of `W`), `HEAD_ROW_NORM_CAP_HIDDEN` = 3 (each row of `W1` and `W2`).
+2. **A trial of 40 epochs** (`HEAD_V2_TRIAL_EPOCHS`), not 10: format-2 heads are examined
    and published but cannot hold or take the seat.
-4. **H <= 64, one hidden layer**, as proposed.
+3. **H <= 64, one hidden layer**, as proposed.
+4. **No per-question cost output.** A token head (predicted output tokens per entry, the
+   pick priced per question) was built and dropped on 2026-12-01: it scored +1.10
+   [+0.09, +2.16] Arena points over the live pick table on 615 held-out pool questions,
+   but -1.71 against the best single model on 771 unseen RouterArena questions (77.53
+   with it, 79.04 without): the cost predictions do not transfer.
 
-**Evidence added 2026-12-01** (same protocol as the table below):
+**Evidence added 2026-12-01:**
 
 | Design | Effect |
 |---|---|
-| Hidden-layer head with per-question cost vs the live pick table | **+1.10** [+0.09, +2.16] Arena points (615 held-out pool questions) |
-| Linear head with per-question cost vs the live pick table | +0.61, not significant |
-| Capped 64-wide hidden layer vs a capped linear head, on the pool | **+4.0** [+2.0, +6.0] |
-| A memoriser's edge without the cap, and with it | +12 -> **+2.6** |
+| Capped 64-wide hidden layer vs a capped linear head, on held-out pool questions | **+4.0** [+2.0, +6.0] |
+| On 771 unseen RouterArena questions: capped linear / capped MLP64 at cap 3 / at cap 5 | **79.10 / 79.04 / 78.10** |
+| A memoriser's edge on the pool: uncapped / cap 3 | +12 / **+1.5** |
 
-Real user questions carry no dataset label, so a per-category cost table cannot price them;
-a prediction from the question's embedding can. The cap is what keeps the larger format
-from paying a memoriser.
+So on unseen questions the hidden layer ties a linear head: it is optional, and the exam
+decides between them. The caps are what keep either format from paying a memoriser;
+cap 3 is where the hidden layer still ties linear on RouterArena (cap 5 loses about a
+point).
 
 The rest of this note is the proposal as written before the build.
 

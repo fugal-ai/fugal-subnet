@@ -73,7 +73,6 @@ STAGES = (
     "head_odds_v4",
     "head_v2_forward",
     "head_v2_picks",
-    "head_v2_tokens",
     "pool_mix_v4",
     "bound_v4",
     "pick_cost_v4",
@@ -2458,25 +2457,23 @@ def _head_odds_v4(seed: int) -> dict:
 def _head_v2(seed: int) -> dict:
     """v0.12.0's head format 2 (head_v2; from protocol v5.1.1's block).
 
-    head_v2_forward: the hidden layer's exact odds and token steps through the
-    fast path (head_v2.forward) on four heads, loaded from bytes under the v2
-    rules: "full" (H = 64, every menu row, rows near their caps), "loud" (H =
-    1, at the caps), "flat" (all weights zero: every odds equal) and "edge"
-    (biases placed so that, on crafted sparse questions, hidden units sit on
-    a binary32 rounding tie and on zero (ReLU), logits on thresholds and token
-    predictions on step edges); the fast path is checked against the exact
-    one here too. head_v2_picks: picks on the pinned seed menu at two lams and
-    on a free menu (ties to the first entry), and the cap verdicts of linear
-    and hidden heads just under, at and just over their caps.
-    head_v2_tokens: each pick's token step and its exact price (Fractions).
+    head_v2_forward: the hidden layer's exact odds through the fast path
+    (head_v2.forward) on four heads, loaded from bytes under the v2 rules:
+    "full" (H = 64, every menu row, rows near their caps), "loud" (H = 1, at
+    the caps), "flat" (all weights zero: every odds equal) and "edge" (biases
+    placed so that, on crafted sparse questions, hidden units sit on a
+    binary32 rounding tie and on zero (ReLU) and logits on thresholds); the
+    fast path is checked against the exact one here too. head_v2_picks:
+    picks on the pinned seed menu at two lams (per-entry pick costs) and on a
+    free menu (ties to the first entry), and the cap verdicts of linear and
+    hidden heads just under, at and just over their caps.
 
     Under --perturb each head's rows are stored in reverse order, its hidden
-    units are permuted (W1's rows with W2's and T2's columns), and the
-    questions are fed in reverse (results put back in question order), with
-    another hash seed and unpinned BLAS threads."""
+    units are permuted (W1's rows with W2's columns), and the questions are
+    fed in reverse (results put back in question order), with another hash
+    seed and unpinned BLAS threads."""
     import dataclasses
     import io
-    from fractions import Fraction
 
     import numpy as np
 
@@ -2495,7 +2492,7 @@ def _head_v2(seed: int) -> dict:
         a = rng.standard_normal((n, width))
         return a / np.linalg.norm(a, axis=1, keepdims=True) * norm
 
-    def head_bytes(models, W1, b1, W2, b2, T2=None, t2=None) -> bytes:
+    def head_bytes(models, W1, b1, W2, b2) -> bytes:
         H = W1.shape[0]
         order = list(range(len(models)))[::-1] if perturb else list(range(len(models)))
         units = list(range(H))[::-1] if perturb else list(range(H))
@@ -2506,9 +2503,6 @@ def _head_v2(seed: int) -> dict:
                  contract=np.asarray(contract.CONTRACT), profile_id=np.asarray(contract.PROFILE_ID),
                  backbone_revision=np.asarray(contract.REVISION),
                  provenance=np.asarray("determinism-head-v2"), lam=np.asarray(1.0))
-        if T2 is not None:
-            z["T2"] = np.asarray(T2, np.float32)[order][:, units]
-            z["t2"] = np.asarray(t2, np.float32)[order]
         buf = io.BytesIO()
         np.savez(buf, **z)
         return buf.getvalue()
@@ -2532,18 +2526,16 @@ def _head_v2(seed: int) -> dict:
     eW2 = np.zeros((n, 4))
     eW2[:, 1] = 0.5
     eb2 = np.array([t[5000 + 37 * i] for i in range(n)])
-    eT2 = np.zeros((n, 4))
-    eT2[:, 0] = 1.0
-    et2 = np.array([9.0 + (i % 5) / 64 for i in range(n)])
     heads = {
         "full": head_bytes(ids, rows(64, dim, cap_h * .99), rng.standard_normal(64) * .05,
-                           rows(n, 64, cap_h * .99), rng.standard_normal(n),
-                           rows(n, 64, cap_h * .5), np.full(n, 9.5)),
-        "loud": head_bytes(ids, rows(1, dim, cap_h), np.zeros(1), rows(n, 1, cap_h),
-                           rng.standard_normal(n), rows(n, 1, cap_h), np.full(n, 8.0)),
+                           rows(n, 64, cap_h * .99), rng.standard_normal(n)),
+        # at the caps (inside them after the float32 cast)
+        "loud": head_bytes(ids, rows(1, dim, cap_h * (1 - 2 ** -20)), np.zeros(1),
+                           rows(n, 1, cap_h * (1 - 2 ** -20)),
+                           rng.standard_normal(n)),
         "flat": head_bytes(ids, np.zeros((8, dim)), np.full(8, .5), np.zeros((n, 8)),
-                           np.full(n, .25), np.zeros((n, 8)), np.full(n, 7.0)),
-        "edge": head_bytes(ids, eW1, eb1, eW2, eb2, eT2, et2),
+                           np.full(n, .25)),
+        "edge": head_bytes(ids, eW1, eb1, eW2, eb2),
     }
     loaded = {k: head_eval.load_head_v4(raw, v2_rules=True) for k, raw in sorted(heads.items())}
     order = list(range(len(hidden)))[::-1] if perturb else list(range(len(hidden)))
@@ -2552,27 +2544,18 @@ def _head_v2(seed: int) -> dict:
     forward = {}
     for k, h in loaded.items():
         rows_ = head_odds.menu_rows(h.models, ids)
-        o, st = head_v2.forward(h.mlp, hidden[order], rows_)
-        oe, se = head_v2.forward_exact(h.mlp, hidden[order][::7], rows_)
-        if not (np.array_equal(o[::7], oe) and np.array_equal(st[::7], se)):
+        o = head_v2.forward(h.mlp, hidden[order], rows_)
+        if not np.array_equal(o[::7], head_v2.forward_exact(h.mlp, hidden[order][::7], rows_)):
             raise SystemExit(f"head_v2: the fast path differs from the exact one on {k}")
-        forward[k] = {"odds": odds_b64(o[back]), "steps": st[back].tolist()}
+        forward[k] = odds_b64(o[back])
 
     free = dataclasses.replace(state, entries=tuple(
         dataclasses.replace(e, price_in=0, price_out=0) for e in state.entries))
-    picks, tokens = {}, {}
+    picks = {}
     for k, h in loaded.items():
         for name, menu, lam in (("lam1", state, 1), ("lam2000", state, 2000), ("free", free, 1)):
             got = head_odds.picks_and_odds_v4(h, menu, hidden[order], lam=lam)
-            p = [got.picks[i] for i in back]
-            picks[f"{k}/{name}"] = p
-            price = head_odds.token_prices(menu, Fraction(lam))
-            col = {e: j for j, e in enumerate(got.entries)}
-            st = got.steps[back]
-            tokens[f"{k}/{name}"] = [
-                None if e is None else [int(st[q, col[e]]),
-                                        str(price(col[e], int(st[q, col[e]])))]
-                for q, e in enumerate(p)]
+            picks[f"{k}/{name}"] = [got.picks[i] for i in back]
     if not (set(picks["flat/free"]) == {ids[0]} and len(set(picks["full/lam1"])) > 1
             and picks["full/lam2000"] != picks["full/lam1"]):
         raise SystemExit("the head_v2 stages no longer exercise a tie, varied picks and a "
@@ -2594,8 +2577,7 @@ def _head_v2(seed: int) -> dict:
         row = np.zeros((1, 64))
         row[0, 5] = cap_h * scale
         caps[f"hidden/{label}"] = head_v2.row_over_cap(row, head_v2.ROW_NORM_CAP_HIDDEN)
-    return {"head_v2_forward": forward, "head_v2_picks": {"picks": picks, "caps": caps},
-            "head_v2_tokens": tokens}
+    return {"head_v2_forward": forward, "head_v2_picks": {"picks": picks, "caps": caps}}
 
 
 def _pool_mix_v4(seed: int) -> dict:

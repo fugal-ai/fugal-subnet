@@ -9,11 +9,9 @@ benchmark manifest. --synthetic is test-only and cannot produce a deployable bun
 (--models), the head's own --lam, no token manifest, every row within the
 row-norm caps validators enforce from the v5.1.1 block (projected gradient,
 success_training.fit_capped). --hidden-units 0 is a linear head (format 1);
-H in 1..64 a hidden-layer head (format 2, head_v2). --tokens FILE.npz (key
-`out_tokens`, questions x models, NaN where no graded cell) adds format 2's
-per-question token output, trained on log2 of the output tokens; the pick then
-prices each entry on each question at its predicted tokens. This is the
-reference trainer miners start from.
+H in 1..64 a hidden-layer head (format 2, head_v2). Picks are priced at each
+entry's pick cost on the epoch's menu either way. This is the reference
+trainer miners start from.
 """
 from __future__ import annotations
 
@@ -49,8 +47,6 @@ def main():
                    help="Write a capped protocol v5 head (rows by entry id; v0.12.0 caps)")
     p.add_argument("--hidden-units", type=int, default=0,
                    help="--v5: 0 for a linear head, 1..64 for a hidden-layer head (format 2)")
-    p.add_argument("--tokens", help="--v5 with --hidden-units: .npz with out_tokens "
-                                    "(questions x models, NaN unobserved)")
     p.add_argument("--lam", type=float, default=1.0, help="--v5: the head's own lam")
     p.add_argument("--lr", type=float, default=.01)
     args = p.parse_args()
@@ -128,17 +124,12 @@ def main_v5(p, args):
 
     if not 0 <= args.hidden_units <= head_v2.HIDDEN_MAX:
         p.error(f"--hidden-units must be 0..{head_v2.HIDDEN_MAX}")
-    if args.tokens and args.hidden_units == 0:
-        p.error("--tokens needs a hidden layer (--hidden-units 1..64): format 2 carries it")
-    log2_tokens = None
     if args.synthetic:
         rng = np.random.default_rng(args.seed)
         questions = [f"test-only-{i}" for i in range(args.n_questions)]
         h = rng.normal(size=(len(questions), 1024)).astype(np.float32)
         h /= np.linalg.norm(h, axis=1, keepdims=True)
         y = rng.integers(0, 2, (len(h), len(args.models))).astype(float)
-        if args.hidden_units:
-            log2_tokens = rng.uniform(4, 12, (len(h), len(args.models)))
         provenance = "synthetic-test-only"
     else:
         with np.load(args.matrix, allow_pickle=False) as z:
@@ -151,25 +142,17 @@ def main_v5(p, args):
         else:
             from fugal_subnet.backbone import compute_hidden_states
             h = compute_hidden_states(questions)
-        if args.tokens:
-            with np.load(args.tokens, allow_pickle=False) as z:
-                out = z["out_tokens"].astype(float)
-            if out.shape != y.shape:
-                p.error("--tokens out_tokens must be aligned with the matrix")
-            with np.errstate(invalid="ignore", divide="ignore"):
-                log2_tokens = np.where(np.isfinite(out), np.log2(np.maximum(out, 1.0)), np.nan)
         provenance = json.dumps({"matrix_sha256": contract.file_hash(args.matrix),
                                  "seed": args.seed, "hidden_units": args.hidden_units})
     train, val, _test = grouped_split(questions, args.seed)
     arrays, epoch, history = fit_capped(
-        h, y, train, val, hidden_units=args.hidden_units, log2_tokens=log2_tokens,
+        h, y, train, val, hidden_units=args.hidden_units,
         cap_linear=float(head_v2.ROW_NORM_CAP_LINEAR),
         cap_hidden=float(head_v2.ROW_NORM_CAP_HIDDEN),
         epochs=args.epochs, lr=args.lr, seed=args.seed)
     if args.hidden_units:
         z = head_v2.make_head_v2(arrays["W1"], arrays["b1"], arrays["W2"], arrays["b2"],
-                                 args.models, provenance, args.lam,
-                                 T2=arrays.get("T2"), t2=arrays.get("t2"))
+                                 args.models, provenance, args.lam)
     else:
         z = head_v2.make_head_linear(arrays["W"], arrays["b"], args.models, provenance, args.lam)
     path = Path(args.output)
@@ -177,7 +160,7 @@ def main_v5(p, args):
     np.savez(path, **z)
     head_eval.load_head_v4(path.read_bytes(), v2_rules=True)      # as validators read it
     report = {"format": 2 if args.hidden_units else 1, "hidden_units": args.hidden_units,
-              "tokens": log2_tokens is not None, "selected_epoch": epoch, "lam": args.lam,
+              "selected_epoch": epoch, "lam": args.lam,
               "caps": {"linear": str(head_v2.ROW_NORM_CAP_LINEAR),
                        "hidden": str(head_v2.ROW_NORM_CAP_HIDDEN)},
               "history": history, "provenance": provenance,

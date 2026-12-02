@@ -1382,31 +1382,7 @@ Constraints any later format must meet:
    itself: a head that mis-states cost picks worse and pays for it in net
    value.
 
-**Update 2026-12-01: head format 2 is built (v0.12.0, from protocol v5.1.1's
-block; `fugal_subnet/head_v2.py`, `docs/decisions/HIDDEN_LAYER_HEAD.md`,
-`docs/INVARIANTS.md` "v0.12.0: head format 2").** The 11.2 decision above
-stands for v4; under v5 the evidence changed. On 615 held-out questions of
-the v5 pool (every entry answered, 5-fold cross-fitting, paired bootstrap
-95% intervals), against the live pick table (one cost per entry):
-
-- a hidden-layer head that prices each question at its own predicted output
-  tokens scored **+1.10 [+0.09, +2.16]** Arena points;
-- a linear head with the same per-question cost scored +0.61, not
-  significant;
-- a per-category pick table is no alternative for the product: real user
-  questions carry no dataset label, so a table keyed by category cannot
-  price them, while a prediction from the question's embedding can.
-
-So format 2 adds an optional hidden layer (W1, b1, W2, b2; H <= 64) and an
-optional token output (T2, t2: predicted log2 output tokens per entry). Each
-constraint is met: (1) every layer is exact products, `math.fsum`, a
-binary32 rounding and a ReLU, then the pinned threshold table; the tokens
-are a pinned integer table indexed by an exact floor; (2) at H = 64 a head
-costs a validator about the same multiplies as a 60-row linear head (the
-fast path's measured time is in INVARIANTS); (3) the encoder is unchanged;
-(4) the byte, parse and element bounds are today's, plus a row-norm cap on
-every head; (5) the predicted cost enters the pick only: the seat still
-scores each pick at the attested cost of its exam cell's votes.
+2026-12-01 re-test: +1.10 on pool vs the live table but −1.71 on 771 unseen RouterArena questions; decision stands.
 
 ### 11.3 Verified heads are published
 

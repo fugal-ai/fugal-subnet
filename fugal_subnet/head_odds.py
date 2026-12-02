@@ -306,10 +306,6 @@ class MenuOdds:
     entries: tuple[str, ...]          # the menu's entry ids, in the state's order
     odds: np.ndarray                  # (questions, entries) int16; -1 where the head has no row
     picks: tuple[str | None, ...]     # per question; None when no entry on the menu has a row
-    # A format-2 head with a token output (head_v2): (questions, entries) int32,
-    # the token step each pick was priced at; -1 where the head has no row.
-    # None for every other head.
-    steps: np.ndarray | None = None
 
 
 def menu_rows(head_models, entry_ids) -> tuple[int | None, ...]:
@@ -379,10 +375,8 @@ def picks_and_odds_v4(head, state, hidden: np.ndarray, *, lam=None,
       a challenge's picks leave out the provisional entries
       (picks_v4.challenge_picks).
     - **A format-2 head** (`head.mlp`, head_v2; loaded only from protocol
-      v5.1.1's block): odds from its hidden layer, exactly (head_v2.forward).
-      With a token output, the pick prices entry e on question q at
-      price_in x (e's pick mean_in) + price_out x TOKENS[k(q, e)] instead of
-      e's pick cost (`_pick_v2`); without one, at the pick costs as above.
+      v5.1.1's block): odds from its hidden layer, exactly (head_v2.forward);
+      the pick is the same rule on the same per-entry pick costs.
     """
     ids, rows, costs = _v4_inputs(head, state)
     if exclude:
@@ -405,90 +399,20 @@ def picks_and_odds_v4(head, state, hidden: np.ndarray, *, lam=None,
 
 
 def _picks_v2(mlp, state, ids, rows, costs, hidden, rate) -> MenuOdds:
-    """`picks_and_odds_v4` for a format-2 head (head_v2)."""
+    """`picks_and_odds_v4` for a format-2 head (head_v2): its exact odds, the
+    pick on the per-entry pick costs, as for a linear head."""
     from fugal_subnet import head_v2
 
     H = np.asarray(hidden)
     if H.ndim != 2:
         raise ValueError(f"embeddings {H.shape} are not one row per question")
     out = np.full((H.shape[0], len(ids)), -1, dtype=np.int16)
-    steps = None
     have = [j for j, r in enumerate(rows) if r is not None]
     if have:
-        o, s = head_v2.forward(mlp, H, [rows[j] for j in have])
-        out[:, have] = o
-        if s is not None:
-            steps = np.full((H.shape[0], len(ids)), -1, dtype=np.int32)
-            steps[:, have] = s
-    if steps is None:
-        best = pick_rows(out, have, [rate * costs[e] for e in ids])
-    else:
-        best = pick_rows_tokens(out, have, steps, token_prices(state, rate))
+        out[:, have] = head_v2.forward(mlp, H, [rows[j] for j in have])
+    best = pick_rows(out, have, [rate * costs[e] for e in ids])
     picks = tuple(None if j < 0 else ids[j] for j in best.tolist())
-    return MenuOdds(entries=ids, odds=out, picks=picks, steps=steps)
-
-
-def token_prices(state, rate: Fraction):
-    """price(j, k): lam x the exact cost of a call of the state's j-th entry
-    answering in head_v2.tokens_table()[k] output tokens: price_in x its pick
-    mean_in plus price_out x those tokens, in menu_state._cost's units
-    (dollars, exact). Cached per (entry, step)."""
-    from fugal_subnet import head_v2
-    from fugal_subnet import menu_state as ms
-
-    table = head_v2.tokens_table()
-    per = [(e.price_in, e.price_out, ms.pick_means(e)[0]) for e in state.entries]
-    cache: dict[tuple[int, int], Fraction] = {}
-
-    def price(j: int, k: int) -> Fraction:
-        key = (int(j), int(k))
-        if key not in cache:
-            p_in, p_out, mean_in = per[key[0]]
-            cache[key] = rate * Fraction(p_in * mean_in + p_out * table[key[1]] * ms.MILLI,
-                                         ms.PICO * ms.MILLI)
-        return cache[key]
-    return price
-
-
-def pick_rows_tokens(odds: np.ndarray, have, steps: np.ndarray, price) -> np.ndarray:
-    """`pick_rows` with a price per (question, entry): price(j, steps[q, j])
-    (`token_prices`). The same screen: each float64 utility is within delta
-    <= 2^-51 (1 + max |price|) of the exact one (the quotient, the price's
-    rounding to float64 and the subtraction), so only entries within TOL =
-    2^-30 (1 + max |price|) of a question's float maximum can be its exact
-    maximum or tied with it; where more than one is, their exact Fractions
-    decide, in order, ties to the earlier entry."""
-    have = [int(j) for j in have]
-    n = odds.shape[0]
-    out = np.full(n, -1, dtype=np.int64)
-    if not have or n == 0:
-        return out
-    hv = np.array(have, dtype=np.int64)
-    k = np.asarray(steps)[:, hv].astype(np.int64)
-    pf = np.empty(k.shape, dtype=np.float64)
-    fcache: dict[tuple[int, int], float] = {}
-    for c, j in enumerate(have):
-        col = k[:, c]
-        for kk in np.unique(col).tolist():
-            key = (j, int(kk))
-            if key not in fcache:
-                fcache[key] = float(price(j, int(kk)))
-            pf[col == kk, c] = fcache[key]
-    tol = 2.0 ** -30 * (1.0 + float(np.abs(pf).max()))
-    u = odds[:, have].astype(np.float64) / ODDS_SCALE - pf
-    top = u.max(axis=1)
-    near = u >= (top - tol)[:, None]
-    count = near.sum(axis=1)
-    out[:] = hv[np.argmax(near, axis=1)]
-    for q in np.flatnonzero(count > 1).tolist():
-        best, best_u = -1, None
-        for c in np.flatnonzero(near[q]).tolist():
-            j = have[c]
-            uu = Fraction(int(odds[q, j]), ODDS_SCALE) - price(j, int(k[q, c]))
-            if best_u is None or uu > best_u:
-                best, best_u = j, uu
-        out[q] = best
-    return out
+    return MenuOdds(entries=ids, odds=out, picks=picks)
 
 
 def _exact_pick(odds_row, cands, price) -> int:

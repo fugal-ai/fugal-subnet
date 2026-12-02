@@ -43,8 +43,8 @@ class HeadArtifact:
     models: list[str]       # L model IDs
     commit_hash: str        # SHA256 for dedup seniority
     success: dict | None = None
-    # A format-2 head (head_v2, from protocol v5.1.1's block): its hidden layer
-    # and token rows; W and b are then None (it has no linear rows).
+    # A format-2 head (head_v2, from protocol v5.1.1's block): its hidden
+    # layer; W and b are then None (it has no linear rows).
     mlp: object | None = None
 
 
@@ -141,8 +141,8 @@ def validate_head_v4(z: dict, *, v2_rules: bool = False) -> dict:
     """The v4 acceptance of a head's arrays, or ValueError.
 
     `v2_rules` (v0.12.0, head_v2.active: from protocol v5.1.1's block): a
-    format-2 head (`head_format` = 2: W1, b1, W2, b2, optional T2, t2 in
-    place of W, b; head_v2.validate) is accepted, and every head's rows are
+    format-2 head (`head_format` = 2: W1, b1, W2, b2 in place of W, b;
+    head_v2.validate) is accepted, and every head's rows are
     capped (a linear head's W rows within head_v2.ROW_NORM_CAP_LINEAR).
     False is the acceptance below, byte for byte.
 
@@ -236,12 +236,12 @@ def _check_common_v4(z: dict) -> int:
 
 
 def _validate_head_v2(z: dict) -> dict:
-    """A format-2 head (head_v2): the v2 fields required, T2/t2 and the
-    format-1 optional fields allowed, nothing else (never W or b)."""
+    """A format-2 head (head_v2): the v2 fields required, the format-1
+    optional fields allowed, nothing else (never W or b)."""
     from fugal_subnet import head_v2
 
     fields = set(z)
-    allowed = head_v2.V2_REQUIRED_FIELDS | head_v2.V2_TOKEN_FIELDS | V4_IGNORED_FIELDS
+    allowed = head_v2.V2_REQUIRED_FIELDS | V4_IGNORED_FIELDS
     if {"W", "b"} & fields:
         raise ValueError("a head carries either W, b (format 1) or W1, b1, W2, b2 "
                          "(head_format 2), never both")

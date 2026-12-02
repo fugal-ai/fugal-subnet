@@ -24,9 +24,9 @@ def test_a_block_that_is_not_a_boundary_int_is_refused(bad):
         v5_rules.first_epoch(bad)
 
 
-def test_finney_compiles_no_v5_1_block_yet_and_the_variable_may_not_move_it(monkeypatch):
-    assert config.FINNEY_V5_1_BLOCK is None
-    assert config.v5_1_block(config.FINNEY_GENESIS_HASH) is None
+def test_finney_compiles_the_v5_1_block_and_the_variable_may_not_move_it(monkeypatch):
+    assert config.FINNEY_V5_1_BLOCK == 9_642_240          # v0.12.0's one switch
+    assert config.v5_1_block(config.FINNEY_GENESIS_HASH) == 9_642_240
     monkeypatch.setattr(config, "V5_1_BLOCK_ENV", 360)
     with pytest.raises(ValueError):
         config.v5_1_block(config.FINNEY_GENESIS_HASH)
@@ -40,9 +40,9 @@ def test_a_malformed_variable_is_refused_by_name(monkeypatch):
 
 
 # v0.11.1: protocol v5.1.1's block (dense coverage, request updates, host tiers).
-def test_finney_compiles_no_v5_1_1_block_yet_and_the_variable_may_not_move_it(monkeypatch):
-    assert config.FINNEY_V5_1_1_BLOCK is None
-    assert config.v5_1_1_block(config.FINNEY_GENESIS_HASH) is None
+def test_finney_compiles_the_v5_1_1_block_and_the_variable_may_not_move_it(monkeypatch):
+    assert config.FINNEY_V5_1_1_BLOCK == config.FINNEY_V5_1_BLOCK == 9_642_240
+    assert config.v5_1_1_block(config.FINNEY_GENESIS_HASH) == 9_642_240
     monkeypatch.setattr(config, "V5_1_1_BLOCK_ENV", 720)
     with pytest.raises(ValueError):
         config.v5_1_1_block(config.FINNEY_GENESIS_HASH)

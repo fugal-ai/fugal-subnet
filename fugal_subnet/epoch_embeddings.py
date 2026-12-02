@@ -148,7 +148,8 @@ def compute(texts: Sequence[str], model_name: str | None = None) -> np.ndarray:
     the root's published bytes are used for picks, and every other validator checks its own
     rows against them within `close`'s tolerance (1e-4), about a thousand times the
     thread-order rounding (~1e-7). Measured 2026-12-01: ~3 s per exam text on one busy x86
-    thread, so one thread would take ~11 minutes for a ~212-text exam."""
+    thread (~11 minutes for a ~212-text exam); on 2 CPUs 1.81 s per text (6.4 minutes),
+    peak RSS 4.1 GB."""
     import os
 
     import torch
@@ -159,7 +160,9 @@ def compute(texts: Sequence[str], model_name: str | None = None) -> np.ndarray:
     if model_name is None:
         model_name = resolve_model_dir()
     before = torch.get_num_threads()
-    torch.set_num_threads(max(1, min(COMPUTE_THREADS_MAX, os.cpu_count() or 1)))
+    # The CPUs this process may run on (a container's or taskset's limit), not the host's.
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    torch.set_num_threads(max(1, min(COMPUTE_THREADS_MAX, cpus or 1)))
     try:
         kw = {"model_name": model_name}
         out = np.zeros((len(texts), DIM), dtype=np.float32)

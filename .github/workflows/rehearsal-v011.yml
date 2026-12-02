@@ -22,7 +22,7 @@ jobs:
   v011-resume:
     name: v011_resume against a real subtensor node
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 345
     env:
       PYTHONUTF8: "1"
     steps:
@@ -63,7 +63,11 @@ jobs:
           FUGAL_SKIP_BENCHMARKS: mmlu,math,gsm8k,humaneval,livecode,gpqa,ifeval,aime
         run: |
           free -g
-          uv run python scripts/dress_rehearsal.py --scenario v011_resume
+          # 40-minute epochs: the first remixed exam embeds ~200 questions live on both
+          # validators at once; 10-minute epochs (the default) are shorter than that on a
+          # 4-vCPU runner (2026-12-01: B-2 took ~40 min and the run fell behind). Finney's
+          # epochs are 72 minutes, with the exam built ~36 minutes in.
+          uv run python scripts/dress_rehearsal.py --scenario v011_resume --v4-epoch-seconds 2400
 
       - name: Publish the report
         if: always()

@@ -7074,6 +7074,91 @@ its own block changes that function only. Checks: `tests/test_dense_coverage.py`
 `tests/test_dense_coverage_e2e.py`, `scripts/check_determinism.py` (stage
 `dense_coverage_v51`).
 
+### v0.12.0: head format 2, row-norm caps and the trial (from `FINNEY_V5_1_1_BLOCK`)
+
+Owner-approved 2026-12-01 (`docs/decisions/HIDDEN_LAYER_HEAD.md`). The router's
+formula, pick = argmax over entries e of P(right | q, e) - lam x cost(q, e), in full.
+ONE gate: `head_v2.active(epoch, v511_block)` (protocol v5.1.1's block,
+config.v5_1_1_block; off while unset). Before it every reader loads heads exactly as
+v0.11.1 (`head_eval.load_head_v4` with `v2_rules=False`: a format-2 field is an
+"unsupported head field"), so loading, picks, specs and reveals are byte for byte
+today's. Who reads under the gate, each keyed on its own epoch: the validator's
+verification (`verify.expected_v5(v511_block=)` -> `V4Expected.head_v2_rules`), the
+TD (`td_v5.V5Session(v511_block=)` -> `V5EpochInputs.head_v2_rules`), the heads the
+validator loads to build the next spec (keyed on the deciding epoch, the epoch that
+verified them) and the miner's startup check. v4-era readers (labels_v4, v4_replay,
+v2_epoch, head_distance, pair odds) stay linear-only and refuse a format-2 head
+(`head_eval.linear_rows`).
+
+- **Format** (`head_v2.validate`): `head_format` = 2 (an integer scalar), `W1` (H x
+  1024, 1 <= H <= HIDDEN_MAX = 64), `b1` (H), `W2` (rows x H), `b2` (rows), optional
+  `T2` (rows x H) with `t2` (rows); never with `W`, `b`; `<f4`/`<f8` only, finite,
+  every element within HEAD_MAX_ABS_PARAM; rows, ids, byte and archive bounds as
+  format 1.
+- **Exact evaluation** (`head_v2.activations_exact`, `logit_exact`): u_j = fsum of
+  the exact elementwise products W1_ji h_i plus b1_j; rn32(u_j) by `struct.pack('<f')`
+  (IEEE round-to-nearest-even, subnormals kept; the host's struct and numpy casts are
+  held to pinned cases, `_check_rounding`, or nothing is evaluated); a_j = max(that,
+  +0); z_m = fsum(W2_mj a_j) + b2_m; odds from the pinned threshold table. No BLAS, no
+  transcendental function, no order dependence.
+- **The band** (`head_v2.forward`, docstring): stage 1 is `head_odds._band` on u (the
+  exact u lies in [fl(u - E1), fl(u + E1)]); binary32 rounding is monotone, so a unit
+  whose two ends round alike, or whose upper end rounds to <= 0, is fixed bit for
+  bit; any other unit is computed exactly, alone. With every activation exact, stage
+  2 is a linear head of width H on binary32 inputs: `_band(z, |W2_m|_1, |a|_inf, b2,
+  max(H, 5))` and `_settle` against the thresholds (and the token edges); a cell whose
+  band holds a threshold or an edge is computed exactly. Every integer returned is
+  the exact path's.
+- **Row-norm caps** (every head from the gate, format 1 included;
+  `head_v2.row_over_cap`): each row of `W` within HEAD_ROW_NORM_CAP_LINEAR, each row
+  of `W1`, `W2`, `T2` within HEAD_ROW_NORM_CAP_HIDDEN (exact rationals in config;
+  placeholders 10 and 4, set by the integrator from the L0 RouterArena projection).
+  A float64 sum of squares decides only with a 2^-30 relative margin; otherwise the
+  Fraction sum of exact squares is compared with cap^2. An over-cap head is refused
+  at load with its reason, so it is never verified, served or picked. (Evidence: the
+  cap cut a memoriser's edge from +12 to +2.6 points.)
+- **Tokens and the pick's price** (`head_v2.token_step`, `tokens_table`,
+  `head_odds.token_prices`): y_m = fsum(T2_mj a_j) + t2_m is the predicted log2
+  output tokens; k = floor(64 y) from the double as a Fraction, clamped to [0,
+  TOKENS_K_MAX = ceil(64 log2 MAX_ANSWER_TOKENS) = 1088]; tokens = TOKENS[k] =
+  round-half-up(2^(k/64)), built with `decimal` and pinned (TOKENS_SHA256). The pick
+  prices entry e on question q at price_in x (e's pick mean_in) + price_out x
+  TOKENS[k], an exact Fraction in menu_state._cost's units, and decides by
+  `head_odds.pick_rows_tokens` (float screen, exact Fractions among near ones, ties to
+  the earlier entry). A format-2 head without `T2` and every linear head are priced at
+  `menu_state.pick_costs`, as today.
+- **Predicted cost enters the pick only** (LIVE_MENU_V4.md 11.2, constraint 5).
+  Threaded: the head's picks, computed once into the spec (`exam_v5.exam_picks`);
+  the spec publishes picks, so replay and rebuild never recompute them. Kept per
+  entry, deliberately: (1) the scored cost of an item is the median attested cost of
+  the picked cell's votes, never a prediction; (2) the spec's `exam_costs_v5` and
+  `v5_epoch._mean_cost` (V_XY, `arena_score.value_scale_nd`) stay the per-entry pick
+  table: V only scales a cost difference into accuracy units, is label-free, and
+  must be recomputable by a follower and a rebuild from the published spec alone
+  (no embeddings, no head pass); a per-question predicted V would also let a head
+  move its own normaliser by what it predicts, i.e. be scored on its prediction;
+  (3) B*'s V is an entry's, which has no prediction; (4) dense coverage
+  (`dense_coverage.build`) orders and caps coverage cells, which are not picks, by
+  the entry's pick cost.
+- **The trial** (`head_v2.trial`, `seat_v5.rules_for(epoch, v51_block, v511_block)`
+  -> `SeatRules.v2_trial_until`): for HEAD_V2_TRIAL_EPOCHS = 40 epochs from the
+  gate's first epoch a format-2 contender (`Contender.v2`) is selected, examined and
+  its comparisons published, but cannot hold, take, fill or upgrade (its reasons say
+  so). Linear heads and every decision without a format-2 contender are unchanged.
+  The format is fixed by the head's bytes: `Served.v2` from the verified bytes
+  (`head_eval.head_format`), kept in the book (`HeadFacts.v2`) and published as the
+  `heads_v5` row's sixth field, 2, only for a format-2 head (which exists only from
+  the gate), so a rebuild reads it and every earlier row is unchanged.
+
+Checks: `tests/test_head_v2.py` (format, gate, caps at the boundary, fast == exact on
+random and adversarial heads, order independence, no BLAS on the exact path, picks
+against a brute-force Fraction argmax, the readers' gate), `tests/test_head_v2_seat.py`
+(trial, book), `tests/test_head_v2_train.py`, the determinism stages
+`head_v2_forward`, `head_v2_picks`, `head_v2_tokens`
+(`scripts/check_determinism.py --perturb`). The constants are in the v5 digest
+(`consensus_v5.REGISTERED`: config's caps and trial, `head_v2`'s format, table and
+rounding cases).
+
 ### v5 state: rebuilt from the root's reveals
 
 A validator's v5 state (seat, head book, window records, the specs ahead) is

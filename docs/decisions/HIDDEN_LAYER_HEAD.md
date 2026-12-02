@@ -1,6 +1,36 @@
-# Design note: an optional hidden-layer router head (proposed for the release after v0.11.0)
+# Design note: an optional hidden-layer router head (head format 2)
 
-Status: **proposal, not built.** Nothing in v0.11.0 reads this format. It needs an owner decision and a register row before it is implemented.
+Status: **built in v0.12.0** (owner-approved 2026-12-01), from protocol v5.1.1's block
+(`config.v5_1_1_block`). Code: `fugal_subnet/head_v2.py` (format, exact forward pass,
+token table, caps, trial gate), `head_eval.load_head_v4(v2_rules=)`,
+`head_odds.picks_and_odds_v4`, `seat_v5.SeatRules.v2_trial_until`; reference trainer
+`scripts/train_head.py --v5`. Rules: `docs/INVARIANTS.md`, "v0.12.0: head format 2".
+What was built differs from the proposal below in four ways:
+
+1. **A per-question token output** (`T2`, `t2`): the head predicts log2(output tokens) per
+   entry, and the pick prices each question at its own prediction (the router's full
+   formula, P(right | q, e) - lam x cost(q, e)). Predicted cost enters the pick only.
+2. **Row-norm caps on every head** (`HEAD_ROW_NORM_CAP_LINEAR`, `HEAD_ROW_NORM_CAP_HIDDEN`;
+   placeholders 10 and 4 until the integrator sets them from the RouterArena projection),
+   linear heads included.
+3. **A trial of 40 epochs** (`HEAD_V2_TRIAL_EPOCHS`), not 10: format-2 heads are examined
+   and published but cannot hold or take the seat.
+4. **H <= 64, one hidden layer**, as proposed.
+
+**Evidence added 2026-12-01** (same protocol as the table below):
+
+| Design | Effect |
+|---|---|
+| Hidden-layer head with per-question cost vs the live pick table | **+1.10** [+0.09, +2.16] Arena points (615 held-out pool questions) |
+| Linear head with per-question cost vs the live pick table | +0.61, not significant |
+| Capped 64-wide hidden layer vs a capped linear head, on the pool | **+4.0** [+2.0, +6.0] |
+| A memoriser's edge without the cap, and with it | +12 -> **+2.6** |
+
+Real user questions carry no dataset label, so a per-category cost table cannot price them;
+a prediction from the question's embedding can. The cap is what keeps the larger format
+from paying a memoriser.
+
+The rest of this note is the proposal as written before the build.
 
 ## Why
 Today a router head is one linear layer: a score per menu entry, `z_m = W_m · h + b_m`, on the pinned 1024-wide question embedding `h`. A linear score adds up independent signals ("mathematical", "long", "medical"). It cannot express a combination such as "hard **and** mathematical → only a reasoning entry answers it; easy and mathematical → a cheap entry is as good". A small hidden layer can.

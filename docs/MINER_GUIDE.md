@@ -1150,6 +1150,67 @@ measured image, so no operator input reaches it. When a date moves you do
 nothing: no new image, no freeze, no approved entry, no re-provisioning. Only
 a switch whose code is not yet in your image still needs a new image.
 
+## New model in one epoch: add_model_row.py
+
+When a new model joins the menu, a head with no row for it never routes to
+it. `scripts/add_model_row.py` adds that one row to the head you already
+run, without retraining the rest:
+
+```bash
+# The plan and the estimated cost: nothing is called, no key is read ($0)
+python scripts/add_model_row.py --head my_head.npz --model lab/new-model \
+    --hosts host-a --reasoning effort=medium --max-tokens 32000 \
+    --price-in 0.40 --price-out 1.60          # USD per million tokens
+
+# [PAID, at most --max-usd, default $2] call, grade, fit, write
+python scripts/add_model_row.py ... --live --max-usd 2 --out my_head_plus.npz
+```
+
+- **The request** (`--model`, `--hosts`, `--reasoning`, `--max-tokens`) is
+  the menu entry's: copy it from the entry as it appears on the menu (or
+  from your proposal). The entry id is `<model>@<effort>` (or the model alone
+  for a setting with no effort); `--entry` overrides it.
+- **The sample**: `--sample` questions (default 200) of the public v5.1 pool
+  on the exam's mix (each RouterArena dataset by its weight,
+  `exam_v5.draw_exam`). Code questions are left out unless `--allow-code`
+  (they need the code sandbox to grade).
+- **The calls** (`--live` only) are the TD's: the entry's request fields,
+  the harness system prompt and the question's templated prompt, sent to
+  OpenRouter with the key from `~/.fugal/openrouter.key` (read in process,
+  never printed). Each reply is graded by the subnet's arena graders
+  (`td_v5.grade_y`); a failed call is dropped, not counted wrong.
+  `--max-usd` is a hard ceiling: a call starts only if what was billed so far
+  plus every in-flight call's worst case (full answer budget at
+  `--price-out`) fits under it. The labels are written beside the output
+  (`.labels.json`); `--labels` refits from them without calling again.
+- **The fit** touches only the new row. A linear head gets a logistic row on
+  the question embeddings within `HEAD_ROW_NORM_CAP_LINEAR` (10); a format-2
+  head gets a new row of `W2` and `b2` on its frozen hidden layer (the exact
+  activations, `head_v2.activations_exact`) within
+  `HEAD_ROW_NORM_CAP_HIDDEN` (3). Every other row is copied bit for bit, so
+  every existing entry's odds are unchanged. The optional token means and
+  cost profile are dropped (no protocol from v4 on reads them). The new head
+  is reloaded with the validators' loader before it is written.
+- **Embeddings**: `--embeddings FILE` (an `.npz` with `question_ids` and `H`,
+  such as the pinned v5 pool file; only questions it covers are drawn), or
+  the pinned backbone embeds the drawn questions' route texts locally.
+
+**Timeline**, from protocol v5.1.1's block (v0.12.0), for a model listed on
+OpenRouter at epoch E − 1 (one epoch is 360 blocks, about 72 minutes):
+
+| epoch | what happens |
+|---|---|
+| E − 1 | the model is listed; a miner's auto-propose (or your own `--v4-proposal`) proposes it; the root admits it at E·360 − 30 |
+| E | it joins the menu (provisional); coverage calls on it start; run `add_model_row.py --live` now and push the new head |
+| E + 1 | the exam of E + 1 is built on MenuState(E): the new entry is in it, so a holder head that already carries its row is examined on it from this epoch, and takes over at its first verification |
+| E + 2 | the product (fugal-core's `follow_champion.py`) follows the holder's head |
+
+So a holder who adds the row as soon as the entry joins has the product
+using it about two epochs (about 144 minutes) after the model is listed.
+The new head is a new hash: under v5.1 the holder's own upgrade is seated by
+the seat's upgrade rule (keep the old head serving beside it until it is),
+and a format-2 head is still subject to its 40-epoch trial.
+
 ## Updating Your Head
 
 Retrain on newer data, then re-provision: `dstack-cloud stop` and `start`

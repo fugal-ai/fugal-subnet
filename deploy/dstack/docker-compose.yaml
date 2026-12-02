@@ -31,7 +31,7 @@
 # network/netuid and the activation blocks, so one digest yields two entries.
 services:
   miner:
-    image: ghcr.io/fugal-ai/fugal-miner@sha256:eda3d7ef959ec8e773a5941f6fd5315e8756fe1d7eaebb5d7c90bd3e749458b1
+    image: ghcr.io/fugal-ai/fugal-miner@sha256:61551460b57ac188909ec8be9a58f62d7c4ac0e8cc4bb981639cb1fffc288e56
     restart: unless-stopped
     ports:
       - "8091:8091"   # axon: validators reach the miner here (open to the world)

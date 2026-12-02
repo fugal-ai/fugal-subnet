@@ -2179,7 +2179,7 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
                            "then: scripts/train_head.py --v5.", err=True)
         if _head.mlp is not None:
             click.echo("Note: a format-2 (hidden-layer) head verifies only from the v5.1.1 "
-                       "block, and holds no seat during its trial (HEAD_V2_TRIAL_EPOCHS).")
+                       "block.")
             return
     else:
         from fugal_subnet.head_eval import load_head_from_npz

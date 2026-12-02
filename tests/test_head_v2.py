@@ -292,8 +292,11 @@ def test_v4_era_pair_odds_refuse_a_format_2_head():
 # --- the gate and the trial ---------------------------------------------------------------
 
 
-def test_the_gate_and_the_trial_follow_the_v511_block():
+def test_the_gate_and_the_trial_follow_the_v511_block(monkeypatch):
+    """The mechanism, at a 40-epoch trial; v0.12.0 ships 0 (no trial)."""
     from fugal_subnet import v5_rules
+    assert head_v2.TRIAL_EPOCHS == 0
+    monkeypatch.setattr(head_v2, "TRIAL_EPOCHS", 40)
     bpe = v5_rules.BLOCKS_PER_EPOCH
     block = 30000 * bpe
     assert not head_v2.active(10 ** 6, None) and not head_v2.trial(10 ** 6, None)
@@ -301,7 +304,7 @@ def test_the_gate_and_the_trial_follow_the_v511_block():
     assert head_v2.trial(30000, block) and head_v2.trial(30000 + head_v2.TRIAL_EPOCHS - 1, block)
     assert not head_v2.trial(30000 + head_v2.TRIAL_EPOCHS, block)
     assert not head_v2.trial(29999, block)
-    assert head_v2.trial_end(block) == 30040 and head_v2.TRIAL_EPOCHS == 40
+    assert head_v2.trial_end(block) == 30040
 
 
 def test_the_writers_produce_heads_that_load():

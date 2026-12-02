@@ -7206,7 +7206,8 @@ v2_epoch, head_distance, pair odds) stay linear-only and refuse a format-2 head
   771 unseen RouterArena questions capped linear 79.10, capped MLP64 at cap 3 79.04,
   at cap 5 78.10; a memoriser's edge on the pool falls from +12 to +1.5 at cap 3.)
 - **The trial** (`head_v2.trial`, `seat_v5.rules_for(epoch, v51_block, v511_block)`
-  -> `SeatRules.v2_trial_until`): for HEAD_V2_TRIAL_EPOCHS = 40 epochs from the
+  -> `SeatRules.v2_trial_until`; **v0.12.0 ships HEAD_V2_TRIAL_EPOCHS = 0, so no epoch
+  is on trial**, and the rest of this item is the mechanism): for HEAD_V2_TRIAL_EPOCHS epochs from the
   gate's first epoch a format-2 contender (`Contender.v2`) is selected, examined and
   its comparisons published, but cannot hold, take, fill or upgrade (its reasons say
   so). Linear heads and every decision without a format-2 contender are unchanged.

@@ -20,7 +20,8 @@ def _reasons(d, head):
     return d.evidence["heads"][head.hash]["reasons"]
 
 
-def test_rules_carry_the_trial_only_inside_its_window():
+def test_rules_carry_the_trial_only_inside_its_window(monkeypatch):
+    monkeypatch.setattr(head_v2, "TRIAL_EPOCHS", 40)   # the mechanism; v0.12.0 ships 0
     assert seat_v5.rules_for(89, V51_BLOCK, V511_BLOCK) is seat_v5.RULES_V5_1
     r = seat_v5.rules_for(90, V51_BLOCK, V511_BLOCK)
     assert r.v51 and r.v2_trial_until == 90 + head_v2.TRIAL_EPOCHS
@@ -44,6 +45,12 @@ def test_a_format_2_head_on_trial_cannot_fill_or_take_and_is_still_examined():
     # after the trial the same evidence takes the seat
     d = w.decide(S(h.hash, 90, ()), rules=seat_v5.RULES_V5_1)
     assert d.event == "take" and d.holder == m.hash
+
+
+def test_the_shipped_trial_is_zero_so_no_epoch_is_on_trial():
+    assert head_v2.TRIAL_EPOCHS == 0
+    assert not any(head_v2.trial(e, V511_BLOCK) for e in range(85, 200))
+    assert seat_v5.rules_for(90, V51_BLOCK, V511_BLOCK).v2_trial_until is None
 
 
 def test_linear_heads_are_unaffected_by_the_trial():

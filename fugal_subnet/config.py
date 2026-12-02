@@ -2013,9 +2013,13 @@ HEAD_LAM_MAX_V5 = 10000
 HEAD_ROW_NORM_CAP_LINEAR = "10"
 HEAD_ROW_NORM_CAP_HIDDEN = "3"
 # A hidden-layer (format 2) head is examined and its results published from the
-# v5.1.1 block, but it cannot hold or take the seat until this many epochs after
-# the block's first epoch (seat_v5.SeatRules.v2_trial). Linear heads are unaffected.
-HEAD_V2_TRIAL_EPOCHS = 40
+# v5.1.1 block, and cannot hold or take the seat until this many epochs after the
+# block's first epoch (seat_v5.SeatRules.v2_trial). 0 (owner, 2026-12-02): no trial.
+# Format 2 was verified across x86/aarch64, against fugal-core and in both
+# rehearsals, and every current head is refused at the switch anyway (row-norm
+# caps), so a trial would only tilt the restart toward linear heads. The mechanism
+# stays, tested, should a later format need one.
+HEAD_V2_TRIAL_EPOCHS = 0
 # Labels are integers 0..Y_SCALE_V5 (RouterArena metrics may be fractional).
 Y_SCALE_V5 = 10000
 # A TD's exam/coverage calls: none starts later than EXAM_BUDGET_S_V5 seconds

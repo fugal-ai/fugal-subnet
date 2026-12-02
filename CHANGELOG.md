@@ -81,9 +81,9 @@ All notable changes to this project will be documented here. Releases follow [Se
 - **Row-norm caps on every head (from the v5.1.1 block).** Each linear row within
   `HEAD_ROW_NORM_CAP_LINEAR` = 10, each hidden-layer row within
   `HEAD_ROW_NORM_CAP_HIDDEN` = 3, checked exactly; an over-cap head is refused.
-- **A 40-epoch trial for format-2 heads.** Examined and published from the block,
-  they cannot hold or take the seat until `HEAD_V2_TRIAL_EPOCHS` epochs after it.
-  Linear heads are unaffected. The head book marks a format-2 head with a sixth
+- **No trial for format-2 heads** (`HEAD_V2_TRIAL_EPOCHS` = 0): a hidden-layer head
+  competes for the seat from the block, like a linear one (verified across x86 and
+  aarch64, against fugal-core, and in both rehearsals). The head book marks a format-2 head with a sixth
   `heads_v5` field.
 - **Reference trainer:** `scripts/train_head.py --v5` trains a capped linear or
   hidden-layer head by projected gradient.

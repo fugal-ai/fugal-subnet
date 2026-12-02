@@ -42,8 +42,8 @@ layer, as before, or one small hidden layer (at most 64 units) that can learn
 combinations such as "hard and mathematical"; either shape weighs each model's
 price the same way. Every validator computes a head exactly, to the same integer on any
 computer. Every head's weights are capped in size (so a head cannot simply
-memorise answers), and a new hidden-layer head spends its first 40 epochs after
-the block on trial: tested and published, but unable to take the seat.
+memorise answers), and a hidden-layer head competes for the seat from the block,
+exactly like a linear one.
 
 When a miner has a new router, it posts the file's fingerprint (its sha256
 hash) on the blockchain. From then on nobody can claim that file was theirs

@@ -177,9 +177,8 @@ are priced exactly as for a linear head: each entry at its pick cost on the
 epoch's menu. The caps are `HEAD_ROW_NORM_CAP_LINEAR` = 10 and
 `HEAD_ROW_NORM_CAP_HIDDEN` = 3; a head over either is refused.
 
-**Trial.** A format-2 head is examined and its comparisons are published from
-the block, but it cannot hold or take the seat for the first
-`HEAD_V2_TRIAL_EPOCHS` (40) epochs after it. Linear heads are unaffected.
+**No trial.** A format-2 head is examined and can hold or take the seat from the
+block, like a linear head (`HEAD_V2_TRIAL_EPOCHS` = 0).
 
 **Reference trainer.** `scripts/train_head.py --v5 --models <entry ids> ...`
 trains a capped head by projected gradient: `--hidden-units 0` for format 1,
@@ -1283,7 +1282,7 @@ So a holder who adds the row as soon as the entry joins has the product
 using it about two epochs (about 144 minutes) after the model is listed.
 The new head is a new hash: under v5.1 the holder's own upgrade is seated by
 the seat's upgrade rule (keep the old head serving beside it until it is),
-and a format-2 head is still subject to its 40-epoch trial.
+and a format-2 head is judged exactly like a linear one (no trial).
 
 ## Updating Your Head
 

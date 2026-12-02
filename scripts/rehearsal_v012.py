@@ -35,7 +35,7 @@ epoch A: the ROOT and a FOLLOWER (v0.12.0, v5.1 block = v5.1.1 block = B), and a
 SHORTENED FOR THE REHEARSAL, in process only, and restored afterwards: the seat's N_MIN,
 N_MIN_V5_1 and N0 (150), the exam's reserve pace (FRESH_RESERVE_EPOCHS 20, so ~250-question
 exams from a 6,000-question synthetic pool) and HEAD_V2_TRIAL_EPOCHS (8; there is no env
-override for it, `--full-trial` runs the shipped 40). Every rule is the shipped one.
+override for it; v0.12.0 ships 0, and `--trial-8` exercises the mechanism). Every rule is the shipped one.
 
 Other sections: 2, the one switch (both rule sets from B with equal blocks; the startup
 block check; no `v511 > v51` assumption left in the code); 3, the head rules at the
@@ -86,7 +86,7 @@ B_BLOCK = B * BPE
 J = B + 2                     # the auto-proposed model is admitted for J
 G = J + 3                     # it passes its gates: newly full
 P = G + 3                     # its exploration pairs reach PROPOSAL_USEFUL_MIN_PAIRS
-TRIAL = 8                     # HEAD_V2_TRIAL_EPOCHS in the rehearsal (shipped: 40)
+TRIAL = 8                     # --trial-8: a shortened trial, to exercise the mechanism
 POOL_N = 6000
 Y = 10_000
 TOKENS = (1000, 2000)         # every call's attested (prompt, completion) tokens
@@ -477,7 +477,7 @@ class World:
 
 
 def section_world(t: Table, trial: int):
-    last = B + trial + 4
+    last = B + max(trial, 8) + 4   # at least B+12: the new-model section needs the epochs
     t0 = time.time()
     w = World(t, trial).run(last)
     R, F, S = w.log["root"], w.log["follower"], w.log["shadow"]
@@ -570,21 +570,29 @@ def section_world(t: Table, trial: int):
     trial_end = B + w.trial
     in_trial = range(B, trial_end)
     held_trial = all(R[e]["decision"].holder == lin.head for e in in_trial)
-    reasons = [r for e in in_trial for r in
-               R[e]["decision"].evidence.get("heads", {}).get(mlp.head, {}).get("reasons", [])]
-    t.check("format-2 head: cannot hold or take during the trial",
-            all(R[e]["decision"].holder != mlp.head for e in in_trial)
-            and any(f"on trial until epoch {trial_end}" in r for r in reasons),
-            f"{len(in_trial)} epochs")
-    compared = [e for e in in_trial if "vs_holder" in R[e]["decision"].evidence.get(
-        "heads", {}).get(mlp.head, {})]
-    t.check("format-2 head: its comparisons are made and published during the trial",
-            bool(compared), f"vs_holder from B+{compared[0] - B}" if compared else "none")
-    t.check("linear holder unaffected by the trial: holds and is paid throughout",
-            held_trial and all(R[e]["paid"].get(lin.uid, 0) > 0 for e in in_trial))
+    if w.trial:
+        reasons = [r for e in in_trial for r in
+                   R[e]["decision"].evidence.get("heads", {}).get(mlp.head, {}).get("reasons", [])]
+        t.check("format-2 head: cannot hold or take during the trial",
+                all(R[e]["decision"].holder != mlp.head for e in in_trial)
+                and any(f"on trial until epoch {trial_end}" in r for r in reasons),
+                f"{len(in_trial)} epochs")
+        compared = [e for e in in_trial if "vs_holder" in R[e]["decision"].evidence.get(
+            "heads", {}).get(mlp.head, {})]
+        t.check("format-2 head: its comparisons are made and published during the trial",
+                bool(compared), f"vs_holder from B+{compared[0] - B}" if compared else "none")
+        t.check("linear holder unaffected by the trial: holds and is paid throughout",
+                held_trial and all(R[e]["paid"].get(lin.uid, 0) > 0 for e in in_trial))
+    else:
+        reasons = [r for e in range(B, last + 1) for r in
+                   R[e]["decision"].evidence.get("heads", {}).get(mlp.head, {}).get("reasons", [])]
+        t.check("no trial (shipped HEAD_V2_TRIAL_EPOCHS = 0): no format-2 head is held back",
+                not any("on trial" in r for r in reasons), f"{len(reasons)} reasons logged")
     took = [e for e in range(trial_end, last + 1) if R[e]["decision"].holder == mlp.head]
-    t.check("format-2 head: takes the seat after the trial (it is better)",
-            bool(took) and took[0] == trial_end and R[took[0]]["decision"].event == "take",
+    t.check("format-2 head: takes the seat once its evidence suffices (it is better)"
+            + (" and not before the trial ends" if w.trial else ""),
+            bool(took) and (took[0] == trial_end or not w.trial)
+            and R[took[0]]["decision"].event == "take",
             f"B+{took[0] - B} ({R[took[0]]['decision'].event})" if took else "never")
 
     # 4. new models
@@ -732,9 +740,12 @@ def section_switch(t: Table):
                        for e in (B - 1, B)],
         "spec menu k+1": [v5_epoch.spec_menu_epoch(e, B_BLOCK) == e - 1 for e in (B - 1, B)],
     }
+    # the trial gates open at B only when the shipped trial is not 0 (v0.12.0 ships 0)
+    def want(k):
+        return [False, bool(head_v2.TRIAL_EPOCHS)] if "trial" in k else [False, True]
     t.check("every v5.1 and v5.1.1 gate opens at B and none before",
-            all(g == [False, True] for g in gates.values()),
-            ", ".join(k for k, g in gates.items() if g != [False, True]) or "9 gates")
+            all(g == want(k) for k, g in gates.items()),
+            ", ".join(k for k, g in gates.items() if g != want(k)) or "9 gates")
     pat = re.compile(r"v511_block\s*<=\s*v51_block|v51_block\s*>=\s*v511_block|"
                      r"v511_block\s*>\s*v51_block|v51_block\s*<\s*v511_block|"
                      r"v5_1_1_block\s*<=\s*v5_1_block|V5_1_1_BLOCK\s*<=")
@@ -793,13 +804,13 @@ def main(argv=None) -> int:
                     help="synthetic heads and items in the reused v0.11.0 sections (CI)")
     ap.add_argument("--real-backbone", action="store_true",
                     help="also run v0.11.0's remix section on the pinned Qwen3-0.6B (CPU)")
-    ap.add_argument("--full-trial", action="store_true",
-                    help=f"run the shipped HEAD_V2_TRIAL_EPOCHS ({head_v2.TRIAL_EPOCHS}) "
-                         f"instead of {TRIAL}")
+    ap.add_argument("--trial-8", action="store_true",
+                    help=f"exercise the trial mechanism with a {TRIAL}-epoch trial instead of "
+                         f"the shipped HEAD_V2_TRIAL_EPOCHS ({head_v2.TRIAL_EPOCHS})")
     ap.add_argument("--skip-td", action="store_true",
                     help="leave out the TD-on-remixed-items section (v0.11.0's)")
     a = ap.parse_args(argv)
-    trial = head_v2.TRIAL_EPOCHS if a.full_trial else TRIAL
+    trial = TRIAL if a.trial_8 else head_v2.TRIAL_EPOCHS
     t0, t = time.time(), Table()
     section_switch(t)
     section_heads(t)

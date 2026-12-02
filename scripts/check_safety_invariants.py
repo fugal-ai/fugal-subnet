@@ -97,7 +97,8 @@ POOL_V5_DATA_SHA256 = {
 #                head format 2 + row-norm caps, per-question tokens and the paid
 #                challenge rejected, new models in ~2 epochs, auto-propose,
 #                pay unchanged, no private reserve)
-OWNER_DECISIONS_SHA256 = "8a0da92c65a584547bfe133a9f1177816c5616ea2489c4e01c0538981a070a2d"
+#   82587805...  2026-12-02, no format-2 trial (HEAD_V2_TRIAL_EPOCHS 40 -> 0)
+OWNER_DECISIONS_SHA256 = "82587805cbf5e2534e36ad953a3ab89142807a42fd2e075fd210637de9c67406"
 OWNER_DECISIONS_PATH = ROOT / "docs" / "decisions" / "OWNER_DECISIONS.md"
 
 # The price table is the consensus cost denominator: every validator prices

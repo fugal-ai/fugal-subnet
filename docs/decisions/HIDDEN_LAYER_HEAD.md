@@ -9,8 +9,10 @@ pick cost, exactly as for a linear head. What was built differs from the proposa
 
 1. **Row-norm caps on every head**, linear heads included: `HEAD_ROW_NORM_CAP_LINEAR` = 10
    (each row of `W`), `HEAD_ROW_NORM_CAP_HIDDEN` = 3 (each row of `W1` and `W2`).
-2. **A trial of 40 epochs** (`HEAD_V2_TRIAL_EPOCHS`), not 10: format-2 heads are examined
-   and published but cannot hold or take the seat.
+2. **No trial** (`HEAD_V2_TRIAL_EPOCHS` = 0; owner, 2026-12-02). Built with 40, then set
+   to 0 once format 2 was verified across x86/aarch64, against fugal-core and in both
+   rehearsals: every current head is refused at the switch (row-norm caps), so a trial
+   would only have tilted the restart toward linear heads. The mechanism stays, tested.
 3. **H <= 64, one hidden layer**, as proposed.
 4. **No per-question cost output.** A token head (predicted output tokens per entry, the
    pick priced per question) was built and dropped on 2026-12-01: it scored +1.10

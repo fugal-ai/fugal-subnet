@@ -57,6 +57,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         # v5.1: the plausibility test's noise floor (v5_epoch.implausible)
         "IMPLAUSIBLE_VAR_FACTOR_V5_1",
+        # v0.12.0 (from the v5.1.1 block): every head's row-norm caps and format 2's trial
+        "HEAD_ROW_NORM_CAP_LINEAR", "HEAD_ROW_NORM_CAP_HIDDEN", "HEAD_V2_TRIAL_EPOCHS",
         # the protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): where the
         # fold starts, its lead and the switches it may set
         "FINNEY_SCHEDULE_FROM_BLOCK", "SCHEDULE_LEAD_EPOCHS", "SCHEDULE_SWITCHES",
@@ -95,6 +97,13 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     # v0.11.0 (v5.1): a failed call is priced at what it could have produced
     # while it ran (honest_cost.ran_tokens).
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
+    # v0.12.0: head format 2 (from the v5.1.1 block): the format's fields and bounds,
+    # the token table and its steps, the caps and the trial, the binary32 rounding
+    # every host is held to.
+    "fugal_subnet.head_v2": ("HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "TOKEN_STEPS", "TOKENS_K_MAX",
+                             "TOKENS_SHA256", "V2_REQUIRED_FIELDS", "V2_TOKEN_FIELDS",
+                             "V2_PARAM_FIELDS", "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN",
+                             "TRIAL_EPOCHS", "_ROUNDING_CASES"),
     # v0.11.0: v5.1's dense coverage (per-hotkey call budget, spend cap, key domain).
     "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
     # v5.1 (gated: menu_rules.tier_first_epoch): a signed list naming host tiers.

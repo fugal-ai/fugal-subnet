@@ -7546,7 +7546,14 @@ of the validator's side:
 1. **After the router, never inside it.** The step runs only when the
    router's epoch has ended. On the two paths where it completes (scored, and
    no valid proof) the step follows `save_state` and the router's weights,
-   and nothing of the router's follows it. When the router's epoch fails, the
+   and nothing of the router's follows it. One exception (v0.12.5): with a v5
+   exam spec pending, the loop waits for the next boundary after the router's
+   weights, so the end-of-epoch step always fell past the weights deadline
+   (live from e00026782). There the step runs once, after the router's
+   weights and the root's joins and before that wait (`if mech1_early:`), and
+   the end-of-epoch step is skipped (`if not mech1_early:`). It cannot delay
+   the router: the step never starts where its budget could reach the next
+   boundary, which the spec step waits for anyway. When the router's epoch fails, the
    step runs after the epoch's `try`, in the wait before the retry, and that
    wait is shortened by what the step took; once per epoch on that path, so
    an epoch that fails on every retry is not slowed by a mechanism-1
@@ -7554,7 +7561,7 @@ of the validator's side:
    pending, deferred, a failed submission, the rate limit), the loop's wait
    for the next epoch (`if epoch_index is None:`) asks again every 60 seconds
    (five blocks), its 30-second sleep shortened by what the step took, until
-   the epoch is set or the step answers that it can no longer submit. Four
+   the epoch is set or the step answers that it can no longer submit. Five
    call sites in all, and no other, and each hands the step the validator's
    protocol schedule the same way (`schedule=schedule_tracker`), so the
    scorer an ask selects (M5) does not depend on which path asked. Before

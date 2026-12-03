@@ -251,7 +251,7 @@ container inside a confidential VM.
 | `--mock/--live` | `--mock` | Mock (default) or live TDX attestation |
 | `--log-level` | `INFO` | Logging level |
 | `--v4-proposal` | unset | Protocol v4 only: a menu entry this miner proposes (JSON). The miner serves it as a document and commits its hash beside its head (below); the root admits it at the next boundary when the rules pass it. Proposing costs nothing: the field measures the entry |
-| `--auto-propose/--no-auto-propose` | on | v0.12.0: each epoch, propose the newest model on OpenRouter's public listing that the rules and the signed list in force would admit (`FUGAL_AUTO_PROPOSE=0` turns it off; an explicit `--v4-proposal` always wins). Public pages only: no key, no model call, no spend. See "Automatic proposals" below |
+| `--auto-propose/--no-auto-propose` | on | v0.12.0: each epoch, propose the newest model on OpenRouter's public listing that the rules and the signed list in force would admit (v0.12.2: first-party hosts first, and a health re-host of a retired entry before any new model) (`FUGAL_AUTO_PROPOSE=0` turns it off; an explicit `--v4-proposal` always wins). Public pages only: no key, no model call, no spend. See "Automatic proposals" below |
 | `--v4-state-dir` | `results/v4` | Protocol v4 only: where the TD keeps its last accepted menu and the published set (`FUGAL_V4_STATE_DIR`) |
 | `--v4-anchor` | unset | Protocol v4 only, a last resort: a menu file to start from (`FUGAL_V4_ANCHOR`) |
 | `--v4-challenge` | `0` | Protocol v4 only [PAID when not 0]: the challenge the TD answers each epoch, 0 (none), 500 or 1000 questions (`FUGAL_V4_CHALLENGE`; below) |
@@ -275,6 +275,41 @@ would admit (`fugal_subnet/auto_propose.py`):
   no service tier, no fallbacks; effort `medium` when every pinned host takes
   `reasoning_effort`, else `{"enabled": true}`; it passes the compiled entry
   rules and the price ceiling at its listed price.
+
+**v0.12.2: better hosts, and re-hosting entries whose hosts failed.**
+
+- **Host choice.** Only hosts the signed list in force allows, and only
+  healthy ones on the model's public endpoints page (`status` 0, and a
+  30-minute uptime of at least 90% when the page states one). Among those,
+  the lab's first-party hosts come first: the lab's own host, or a host the
+  list's `first_party` names for that lab (for example `google` ->
+  `google-ai-studio`, `google-vertex/global`; `amazon` -> `amazon-bedrock`;
+  `openai` -> `azure`). Then third-party hosts at 8 bits or more (`fp8`,
+  `int8`, `bf16`, ...), then the rest, cheapest first within each. A
+  sub-8-bit third-party quantization (`mxfp4`, `fp4`, `int4`, ...) is never
+  preferred while a first-party or 8-bit-or-more host would pass; it is
+  proposed only when nothing better passes.
+- **Health re-hosts.** Your miner remembers each entry's request while it is
+  on the menu. When an entry is retired for health (`failing`: too many of
+  its calls fail; `gone`: none of its pinned hosts is listed) and the model
+  now has a healthy allowed host order other than the one it failed on, the
+  miner proposes the same id again pinned to that order. The root re-admits
+  a health-retired id before its cooldown ends only from the v5.1.1 block
+  (request updates), so nothing is re-hosted before then. Example: `@low` of
+  a Google model retired `failing` on `[google-ai-studio,
+  google-vertex/global]` while Vertex is down is re-proposed on
+  `[google-ai-studio]`. An id retired for any other reason (a join gate,
+  displacement, a list change, the price ceiling) waits out its 48-epoch
+  cooldown, and no other reasoning setting of that model is proposed in the
+  meantime either. An entry retired before your miner ever saw it on the menu
+  is not re-hosted (the miner does not know which hosts failed).
+- **Order each epoch.** Health re-hosts first (the newest retirement first),
+  then new models (newest first). Still one proposal at a time, and at most
+  eight endpoints pages read an epoch across both.
+- **Where it runs.** The auto-proposer is part of the miner process, which
+  runs inside your TD (`neurons/miner.py` is the image's entrypoint). The
+  v0.12.2 behaviour therefore takes effect only on a release image that
+  carries v0.12.2; a TD on an older image keeps proposing the v0.12.0 way.
 
 It proposes only when your box served a proof the epoch before (the root
 admits only a proposer with a verified proof), and at most one new proposal

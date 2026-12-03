@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fugal-gateway/attestation_info.schema.json",
+  "title": "What a relay returns from GET /attestation/info?nonce=<hex>. report_data = SHA-512(b'fugal-inference/1' || hotkey_pubkey || td_pubkey || tls_spki_sha256 || nonce)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "hotkey",
+    "td_pubkey",
+    "tls_spki_sha256",
+    "nonce",
+    "report_data",
+    "attestation",
+    "relay_version",
+    "providers"
+  ],
+  "properties": {
+    "schema": {
+      "const": "fugal.inference.attestation/1"
+    },
+    "hotkey": {
+      "type": "string",
+      "pattern": "^[1-9A-HJ-NP-Za-km-z]{47,48}$"
+    },
+    "td_pubkey": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "tls_spki_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "nonce": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32,128}$"
+    },
+    "report_data": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    },
+    "attestation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "quote"
+          ],
+          "properties": {
+            "kind": {
+              "const": "tdx"
+            },
+            "quote": {
+              "type": "string",
+              "pattern": "^[0-9a-f]+$"
+            },
+            "tpm_intermediates": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "event_log": {},
+            "envelope": {
+              "type": "object"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "mock"
+            }
+          }
+        }
+      ]
+    },
+    "relay_version": {
+      "type": "string"
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider",
+          "slots"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "target": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "host"
+            ],
+            "properties": {
+              "host": {
+                "type": "string",
+                "pattern": "^[a-z0-9.-]+$"
+              },
+              "region": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "project": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]+$"
+              },
+              "models": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._@-]*$"
+                }
+              }
+            }
+          },
+          "logging": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "checked_at"
+            ],
+            "properties": {
+              "state": {
+                "enum": [
+                  "verified_off",
+                  "enabled",
+                  "unknown",
+                  "not_verifiable"
+                ]
+              },
+              "checked_at": {},
+              "models": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "model",
+                    "state",
+                    "checked_at"
+                  ],
+                  "properties": {
+                    "model": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "verified_off",
+                        "enabled",
+                        "unknown"
+                      ]
+                    },
+                    "checked_at": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

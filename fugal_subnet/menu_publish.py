@@ -462,7 +462,7 @@ class MenuRead:
 
 
 def with_joins(base: MenuRead, join, menu_bytes: Callable[[str], bytes | None],
-               lists: ListBook) -> MenuRead:
+               lists: ListBook, params: ms.MenuParams | None = None) -> MenuRead:
     """`base` (the epoch's base menu, as read) with the epoch's joins: the
     root's join pointer `join` (chain_proposals.JoinPointer, or None) and the
     delta's bytes from `menu_bytes(hash)` (this node's copy, the store, a
@@ -486,7 +486,7 @@ def with_joins(base: MenuRead, join, menu_bytes: Callable[[str], bytes | None],
     allowlist = lists.get(mr.KIND_MENU_ALLOWLIST, base.state.labs) if base.state.labs.serial \
         else None
     try:
-        entries = cp.check_delta(base.state, raw, allowlist)
+        entries = cp.check_delta(base.state, raw, allowlist, params=params)
     except cp.DeltaStale as e:
         logger.warning("The root's join delta for %s is stale (%s); no entry joins",
                        epoch_id_for_block(base.epoch), e)
@@ -497,7 +497,7 @@ def with_joins(base: MenuRead, join, menu_bytes: Callable[[str], bytes | None],
         return dataclasses.replace(out, join_status="refused", detail=str(e))
     if not entries:
         return out
-    return dataclasses.replace(out, state=ms.apply_joins(base.state, entries),
+    return dataclasses.replace(out, state=ms.apply_joins(base.state, entries, params),
                                join_status="joined")
 
 
@@ -512,7 +512,7 @@ def read_epoch_menu(epoch: int, previous: ms.MenuState, committed_hash: str | No
     only when the hash is not the carried menu's. Never raises."""
     return with_joins(_read_base_menu(epoch, previous, committed_hash, menu_bytes=menu_bytes,
                                       lists=lists, params=params), join,
-                      join_bytes or menu_bytes, lists)
+                      join_bytes or menu_bytes, lists, params)
 
 
 def _read_base_menu(epoch: int, previous: ms.MenuState, committed_hash: str | None, *,

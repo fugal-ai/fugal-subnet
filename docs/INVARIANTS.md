@@ -26,7 +26,7 @@ here, and a check that enforces it.**
 
 | | Invariant | Enforced by |
 |---|---|---|
-| **I1** | **Determinism.** Same epoch inputs ⟹ byte-identical scores on any honest validator. | `scripts/check_determinism.py` (both modes, in CI — 35 stages: the live path, and `menu_derivation`, `seat_v4`, `explore_shares_v4`, `endpoint_vote`, `token_means`, `provisional_gates`, `retirement`, `menu_publication`, `head_odds_v4`, `pool_mix_v4`, `bound_v4`, `pick_cost_v4`, `picks_v4`, `memo_v4`, `v4_replay` and `published_v4` for the v4 menu state, the labels, odds and seat, exploration, the menu step's inputs, the menu's publication, heads, the question mix, the seat's one bound, the pick-cost table, the real-picks check, the memorisation check, a re-anchor's replay of its own epochs and the published set as nodes move it, built ahead of v4), `fugal_subnet/determinism.py`, `check_safety_invariants.check_epoch_id_single_source`, `slicer.protocol_version_for_boundary` (`tests/test_v2_activation.py`), TEE proof verification (all validators verify the same attested proof) |
+| **I1** | **Determinism.** Same epoch inputs ⟹ byte-identical scores on any honest validator. | `scripts/check_determinism.py` (both modes, in CI — 47 stages: the live path, and `menu_derivation`, `seat_v4`, `explore_shares_v4`, `endpoint_vote`, `token_means`, `provisional_gates`, `retirement`, `menu_publication`, `head_odds_v4`, `pool_mix_v4`, `bound_v4`, `pick_cost_v4`, `picks_v4`, `memo_v4`, `v4_replay` and `published_v4` for the v4 menu state, the labels, odds and seat, exploration, the menu step's inputs, the menu's publication, heads, the question mix, the seat's one bound, the pick-cost table, the real-picks check, the memorisation check, a re-anchor's replay of its own epochs and the published set as nodes move it, built ahead of v4; `protocol_schedule` for the signed schedule's fold; the v5 stages, with `seat_v51` and `v51_epoch` for v5.1's seat and epoch and `site_evidence_v511` for v0.12.0's site evidence), `fugal_subnet/determinism.py`, `check_safety_invariants.check_epoch_id_single_source`, `slicer.protocol_version_for_boundary` (`tests/test_v2_activation.py`), TEE proof verification (all validators verify the same attested proof) |
 | **I2** | **Bounded ingestion.** No miner-supplied bytes reach deserialization, allocation, or execution without size, shape, and value bounds. | `run_miner_attacks.py`, `tests/test_head_properties.py`, `tests/test_head_v4.py`, `check_safety_invariants.py` (no-pickle) |
 | **I3** | **Monotonic incentive.** A miner cannot raise its score except by routing better or more cheaply, and **no policy that does not read the question can score above zero**. Artifact-keyed evidence with miss=0 prevents selective publication; the burn-in ramp prevents penalty-washing by reset. | Constant-policy frontier (`frontier.py`, `tests/test_frontier.py`, `tests/test_degenerate_constant_policy.py`), the v2 copy rule (`copy_rule.py`, `tests/test_copy_rule.py`), the v2 champion rule (`champion.py`, `tests/test_champion.py`; constant policies are no longer zero by construction in v2, see its entry), commit-reveal, behavioural dedup (global model index), evidence accumulation, `run_attacks.py`, `run_tee_attacks.py` |
 | **I4** | **Non-interference.** A miner cannot lower another miner's score, prevent them being scored, or move the reference they are scored against — including by being present or absent. | `tests/test_non_interference.py`, TEE architecture (no shared model pool), nonce-derived exploration targets, reference frame pooled over time, coldkey-median shared grades from v2 (`tests/test_shared_grades.py`) |
@@ -245,6 +245,15 @@ exploration, routing decisions, proof, verification, reference frame, scores,
 weights — was run on x86_64 (AVX2) and on aarch64 (Ampere) and produced
 byte-identical digests at all nine stages. That is the property consensus
 actually rests on, and it is now evidence rather than assertion.
+
+**Re-measured 2026-12-02 (v0.12.0, 46 stages, x86_64 vs aarch64):** 45 stages
+identical, including every v5/v5.1 stage and both head-format-2 stages
+(`head_v2_forward`, `head_v2_picks`). The one difference is the protocol-v1
+`scores` stage: its `thrift` floats differ in the last bit (e.g.
+0.5039370078740157 vs ...156), also between the live v0.10.1 and v0.12.0
+builds on x86. Protocol v1 has not scored an epoch since the v2 block
+(9,485,640), and that stage's `weights` digest is identical everywhere, so no
+live path reads it.
 
 The backbone is a separate question and a weaker one. `check_determinism.py`
 feeds the pipeline `rng.randn` embeddings, not Qwen3-0.6B — the stage is named
@@ -2175,8 +2184,12 @@ collected close to N shares for one TDX VM each. Diligence 2026-10, finding 5.
    `MIN_VALIDATOR_STAKE` (default 50, in the chain's `total_stake` units for
    the UID: alpha plus 0.18 × root TAO, childkey-inherited) and nothing else;
    a validator permit alone was dropped 2026-11-03 because the chain grants one
-   to any nonzero stake on a young subnet. It refuses to start with the
-   threshold at zero (`neurons/miner.py`, `caller_allowed`). Mock stays open.
+   to any nonzero stake on a young subnet. From v0.11.0 a permit is required
+   as well: only validators read proofs, so stake alone admits no one (the
+   "active validator" notion of `axon_allowlist`, less its recent-weights test,
+   which a new validator cannot pass before it first queries). It refuses to
+   start with the threshold at zero (`neurons/miner.py`, `caller_allowed`).
+   Mock stays open.
 2. **Parameter clause.** `head_distance.relative_distance`, rows aligned by
    model id; below `DEDUP_PARAM_DISTANCE` (0.2) two heads are one. Measured
    (`docs/decisions/HEAD_EFFICACY.md`, experiment 3): independent heads sit at 0.42+,
@@ -4419,7 +4432,9 @@ protocol 4, and the v1-v3 path imports none of the v4 menu modules
 4. **Billed cost is read exactly** (I1). `usage.cost` is read from the
    reply's own text, not through a float, as integer nanodollars rounded half
    up (`runtime.billed_nanodollars`); the serving host is the provider the
-   reply names, bounded. Both are attested per result; neither decides a score.
+   reply names, bounded. Both are attested per result. Protocol v5 read the
+   billed cost as a vote's cost; from v5.1 a vote costs the menu price of its
+   attested tokens and the bill decides nothing ("v5.1: a vote's cost").
 5. **A TD measures no proposal; a provisional entry's calls are bounded**
    (I3, I5, I6). There is no measurement in a v4 proof and no spending
    ceiling: a proof that carries a proposal, or a result with
@@ -6658,3 +6673,1463 @@ Unknown or pre-transition identities fail admission; no old evidence is resumed.
 `tests/test_success_contract.py` enforces these boundaries, and the reference module
 is checked against its exact core source in CI. The candidate manifest blocks live
 startup/export pending review. See `SUCCESS_CONTRACT.md` for the reset runbook.
+
+## Protocol v5 (draft; applies only from a v5 activation block no release has set)
+
+Protocol v5 scores a head on its real picks at RouterArena's trade-off between
+accuracy and cost. An S-point is one accuracy point after the log-cost
+adjustment of RouterArena's own score (`fugal_subnet/arena_score.py`); every
+comparison below is a paired mean of per-question items in S-points, bounded
+by `seat_bound.lower_bound` (valid at every look, alpha 1%).
+
+### I1 — v5: the exam spec is a pure function of published data
+
+The exam for epoch E (its questions, each contender's pick, the cells to
+label, the baseline B* and its questions, the ring of hotkeys and the cell
+assignment) is computed from the boundary nonce, the heads verified by E−2,
+the menu state and the pool alone (`exam_v5.build_spec`). The menu is
+E−2's before protocol v5.1.1's block and E−1's (its joins applied, read at
+its boundary) from it (`v5_epoch.spec_menu_epoch`; "v0.12.0: a new entry is
+examined the epoch after it joins", below). The root publishes
+it in its reveal of E−2; every validator recomputes it, and a validator whose
+recomputation differs from the root's treats that epoch's exam as void
+(nobody is scored on it). Check: determinism stages `exam_spec_v5`,
+`arena_items_v5`, `seat_v5` (`scripts/check_determinism.py --perturb`).
+
+### I3 — v5: the seat in one rule
+
+`fugal_subnet/seat_v5.py`, re-run every epoch on the window's items:
+
+- **Incumbent.** The holder, if it stands, is not an exact copy, and is not
+  shown worse than B*.
+  Otherwise there is none and the former holder joins the history.
+- **Upgrade.** A newer head of the holder's own coldkey replaces it unless it
+  is *shown* worse: the holder's bound over it passes −UPGRADE_MARGIN_V5
+  (+1/4). With fewer than N_MIN_V5 paired questions nothing is shown, so a
+  fresh retrain is not shown worse. It must also be payable itself (its bound
+  over B* passes 0). It keeps the holder's place (`holder_since`).
+- **Standing.** A holder that stops standing goes to the history and the
+  seat refills on merit the same epoch. A returning former holder has no
+  resume right: it walks as an ordinary contender in first-commit order.
+- **Walk.** The other contenders, earliest first commit first (ties by head
+  hash): C replaces the incumbent when its bound over the incumbent passes
+  TAKE_MARGIN_V5 (or there is none) and its bound over B* passes 0. A later
+  head must beat whoever holds the seat at its turn, so neither a farm of
+  near-copies nor a lucky late copy of an earlier head passes without the
+  margin. An empty seat is filled only this way: on merit, never by a draw.
+- **Contenders.** Per coldkey the newest standing head, plus the holder; at
+  most CONTENDERS_MAX_V5, the earliest commits kept. Exact copies
+  (`copy_rule` ownership) never contend.
+- **Pay.** 85/10/5 to the holder and the history (`payout.seat_weights`); a
+  seat is paid only while its head is live this epoch and its bound over B*
+  passes 0. Every unpaid share burns. While no head beats
+  the best single model, the whole weight burns.
+- **Half burns.** The seat vector is scaled by MINER_PAID_FRACTION_V5 = 1/2
+  (`seat_v5.PAID_FRACTION`, registered in the v5 digest): miners are paid at
+  most half the miner emission and the rest goes to the burn uid every epoch
+  (owner decision 2026-11-24).
+
+Check: `tests/test_seat_v5.py`, the `seat_v5` determinism stage, the attack
+world `fugal_subnet/attacks/seat_v5_world.py`.
+
+### I5 — v5: no head is judged on labels it could have read
+
+A head is fixed by its commitment, so it can only have learned the labels of
+questions published before it was committed. Two rules on the published set
+(`memo_v4.Published`, the chain-driven view every node holds; from v5 a
+reveal's exam and coverage votes are published outcomes too,
+`memo_v4.published_ids`):
+
+- **The exam is fresh.** Its questions are drawn from the pool's unpublished
+  reserve only, leaving out every question of a spec already built, at
+  ceil(R / FRESH_RESERVE_EPOCHS_V5) an epoch (at most EXAM_QUESTIONS_V5)
+  (`v5_epoch.next_spec`, `reserve`, `exam_size`). When a question is drawn,
+  none of its labels is public.
+- **Per-comparison eligibility.** A question counts in the comparison of X
+  with Y (or of X with B*) only when its labels were never published or were
+  first published in an epoch at or after the later of the compared heads'
+  commit epochs (`v5_epoch.eligible_after`): a reveal of epoch f is public
+  from epoch f + 1, so a head committed in epoch c can have read it only if
+  f ≤ c − 1. This covers what the draw cannot see, a question published by
+  another path between the draw and the exam.
+- **Commit epochs are block epochs (v0.8.1).** A head's commit block is the
+  RAW block of its hotkey's commitment (never the v1 seniority key), and its
+  commit epoch is slicer's epoch index of that block (`v5_epoch.commit_epoch`
+  = block // blocks_per_epoch), the unit `memo_v4.Published` counts in.
+  v0.8.0 recorded the seniority key (registration × 10^10 + commit) and
+  divided by EPOCH_INTERVAL (seconds): every earlier exam dropped out and the
+  seat could not fill; dividing a raw block by seconds would instead have
+  admitted every published question. From `config.v5_commit_fix_block`
+  (finney: FINNEY_V5_COMMIT_FIX_BLOCK) the head book holds raw blocks (a
+  v0.8.0 key reads as key % 10^10) and the book's owner and the walk order
+  are by the earliest raw commitment; before it, v0.8.0's arithmetic, so
+  those epochs replay as published. Check: `tests/test_v5_commit_blocks.py`.
+
+- **Coverage never touches the exam.** The v5 pool is split once, by a keyed
+  hash of each question id (`arena_sets.in_coverage`, COVERAGE_PARTITION_V5
+  of it to coverage), into an exam part and a coverage part. Exams draw only
+  the exam part; coverage (the training labels) draws only the coverage part
+  and reuses it freely (`td_v5.coverage_v5`). Coverage labels being public
+  therefore never shrinks the exam's reserve.
+
+So memorisation gains nothing by construction; v4's statistical per-head
+refusal is not used. The reserve is the evidence's budget: it shrinks by about
+1/FRESH_RESERVE_EPOCHS_V5 an epoch, and a release that adds questions raises
+it. Check: `tests/test_v5_memo_resync.py`, the `v5_epoch` determinism stage,
+`tests/test_graders_arena.py` (the partition).
+
+### v5: routers see the question, never RouterArena's template
+
+The exam pool's questions carry two texts (`benchmarks/arena_sets.py`): the
+templated `prompt` RouterArena's harness builds (the answering model gets it,
+and grading needs its answer format) and `route_text`, the row's own content
+(context when non-empty, question, options as listed) without any template
+sentence, label or format instruction. Routers are scored on picks computed
+from the embeddings of `route_text` only (the pinned EMBEDDINGS_V5_SHA256
+file), because RouterArena forbids routing on its harness's instruction text
+and a real user sends none. `route_text` is in the pool's content hash
+(pool_manifest_v5.json). Check: `tests/test_graders_arena.py`.
+
+### I1/I5 — v5.1: each epoch reads the pool of its era (v0.11.0)
+
+From v0.11.0 every v5 node loads the v5.1 pool (`arena_sets.CAP_TOTAL_V5_1` x
+RouterArena's shares, same floor, same sources, same RouterArena exclusions,
+pool_manifest_v5_1.json) and serves each epoch the pool of its era
+(`arena_sets.era_of`, keyed on the v5.1 block by `v5_rules.active`):
+
+1. **Before the v5.1 block, the v5 pool to the byte.** `arena_sets.view_v5`
+   cuts the v5.1 pool back to CAP_TOTAL's caps in the pool's own order
+   (sha256(POOL_SALT:question_id); a cap is a prefix of that order, so the
+   smaller pool is a prefix of the larger per dataset) and gives Ethics_justice
+   v5's gold. The loader refuses a pool whose v5.1 content hash or whose v5
+   view's content hash differs from its manifest (`loader._verify_against_manifest_v5`),
+   and `scripts/build_pool_v5.py` writes nothing unless the view is
+   pool_manifest_v5.json's pool. So an epoch before the block draws coverage
+   (`td_v5.V5Session.pool_for`, `verify.expected_v5` through
+   `validator._v5_era`), reserves its exam and grades exactly as a v0.10.0 node.
+2. **The exam's era is its own epoch's.** The spec built at E for epoch
+   E + SPEC_LAG reserves from the exam part of epoch E + SPEC_LAG's era
+   (`validator._v5_score` → `v5_epoch.next_spec(by_dataset=...)`): the exam is
+   called and graded at E + SPEC_LAG, on that era's pool. A validator must run
+   v0.11.0 at least SPEC_LAG epochs before the block, so the spec of the first
+   v5.1 epoch is built by a v0.11.0 root.
+3. **Ethics_justice gold follows the source from the block.** hendrycks/ethics
+   justice label 1 means reasonable, so the v5.1 gold is the label (True);
+   v5 (and RouterArena) used 1 - label. The TD grades an epoch with its era's
+   gold (it grades the question its era's pool gives it), the validator checks
+   against the same (`validator._v5_era(...).gold`). Votes on Ethics_justice
+   cast before the block are left out of v5.1 epochs' windows (the exam rule
+   of the record's epoch; exam_v5/v5_epoch).
+4. **Embeddings: copied, not recomputed.** The v5.1 file
+   (`config.EMBEDDINGS_V5_1_SHA256`) holds the v5 file's rows for the v5
+   questions byte for byte (`scripts/build_embeddings_v5_1.py check`), so a
+   pick of a v5 question is the same on either file. A node with no v5.1 block
+   reads only the v5 view and the v5 file; with one, the v5.1 file.
+
+Check: `tests/test_pool_v5_1.py`, `tests/test_graders_arena.py`,
+`tests/test_validator_v5_inputs.py`.
+
+### I4 — v5: an exam cell is a vote of operators, never of the compared ones
+
+Each exam cell (question, menu entry) is labelled by EXAM_VOTES_V5 hotkeys of
+distinct coldkeys, assigned by a keyed walk of the ring. Votes are pooled as
+exploration pairs are (failed calls dropped, the plausibility check, the
+median). In the comparison of X with Y, no vote from X's or Y's coldkey
+counts; a question left without a usable vote gives that comparison no item.
+A cell whose usable votes all failed, from at least two coldkeys
+(`exam_v5.FAILED_CELL_MIN_VOTERS`), counts as a wrong answer at zero cost, as
+the product would fail it. A cell on an entry that left the menu between the
+spec (E−2) and its exam (E) is not called and not expected
+(`tee/verify.expected_v5`, the harness): it has no vote at all, so it gives
+that comparison no item and never counts as a failure.
+So no operator's re-runs, withheld calls or own grading can move its own
+comparisons. Check: `tests/test_exam_v5.py`.
+
+**From v5.1** (`config.v5_1_block`; each rule keyed on the exam's epoch,
+`v5_rules`):
+
+- **Sized by referees.** A question joins the exam only while every cell so
+  far, its own included, still gets EXAM_VOTES_V5 referees of distinct
+  coldkeys within each hotkey's budget (`exam_v5.build_spec(v51=True)` runs
+  the assignment as the cells grow). Several hotkeys on one coldkey count
+  once per cell, so no exam holds a cell short of referees.
+- **Referees off their own picks, as a preference.** A cell is filled first
+  from coldkeys whose own contender did not pick that entry on that question
+  (owners from the head book, never a spec field: the spec's canonical JSON
+  is v5's), then from pickers if still short (`exam_v5._assign(pickers=)`).
+  The exclusion above already keeps a picker's vote out of its own
+  comparisons, so few coldkeys never empty the exam. The referee draw stays
+  keyed by the boundary-hash nonce.
+- **All-failed means every referee.** A cell is a wrong answer at no cost
+  only when EVERY assigned referee left after the comparison's exclusion
+  returned a failed call, at least FAILED_CELL_MIN_VOTERS of them
+  (`exam_v5._cell_label(assigned=)`); a referee that sent no vote leaves the
+  comparison without an item on that question. Two operators can no longer
+  turn a rival's answer into a wrong one by failing while the third referee
+  is missing.
+
+Check: `tests/test_v51_votes.py`, the v5.1 part of the `exam_spec_v5` and
+`arena_items_v5` stages, `run_miner_attacks` ("v5.1: …").
+
+### I8 — v5: a TD labels only the cells assigned to it
+
+A v5 TD answers the cells the exam spec assigns to its hotkey (checked
+against the root's committed spec hash) and its coverage share, nothing
+else; a vote for a cell not assigned to the voting hotkey is refused by
+verification. Check: `tests/test_td_v5.py`.
+
+v5.1 changes how the root and every validator BUILD the assignment (sizing
+by referees, referees off their own picks); the TD and verification read it
+from the spec as before (`exam_v5.assigned_cells`), so they need no change
+and a v5 TD answers a v5.1 spec exactly.
+
+### v5.1: a vote's cost is the menu price of its attested tokens
+
+From v5.1 (keyed on the vote's epoch) every exam and coverage vote costs
+floor((prompt_tokens × price_in + completion_tokens × price_out) × 10^9 /
+10^12) nanodollars: the proof's attested token counts (in its hash payload)
+at the entry's price on the menu of the vote's epoch (`menu_state.Entry`
+price_in / price_out, picodollars per token; `v5_epoch.menu_prices`,
+`_cost_nd(prices=)`). Completion tokens include reasoning tokens as the
+provider reports them; retried attempts are summed as the TD records them;
+no cache discount. What a provider or an operator's account billed
+(`provider_cost`) never enters, so a $0 bring-your-own-key account, a
+provider's time-of-day price or the draw of which referee answered no longer
+moves an item; the median of the cell's priced votes is its cost. B* is
+scored on the same priced coverage votes. The row a reveal publishes keeps
+its seven fields with the priced cost, so a follower reads what the root
+read. An entry the epoch's menu does not price (never expected: cells and
+coverage come from the menu) falls back to v5's reading.
+
+**The window across the switch** (`v5_epoch.WindowRules`): when the
+deciding epoch is v5.1, a record of an earlier epoch also drops its
+non-failed votes that cost 0 (billed costs a row cannot re-price) and its
+votes on questions whose gold v5.1 corrects (`validator._v5_old_gold`:
+Ethics_justice, by the pool item's `ra_name`). Before the switch nothing is
+dropped, so every earlier epoch replays as published. Check:
+`tests/test_v51_votes.py`.
+
+### v5.1: a failed call is priced at the tokens it could have produced while it ran
+
+Under v5 a call that failed, and above all one cut at the call deadline, is 0
+tokens at $0, and every token mean (pooled exploration pairs), every pick cost
+(graded cells) and every vote's cost (`exam_v5._cell_label`, non-failed votes
+only) dropped it. A model that sometimes answers at great length is then priced
+as if it never did: v5's reveals show xiaomi/mimo-v2.6-flash failing on 7.7% of
+its exploration calls (45 of 588) against 0% for google/gemini-3.8-flash@low,
+and an unbounded run of it reaches its 131,072-token limit after ~39 minutes.
+The provider bills what was generated before the cut.
+
+From v5.1 (keyed on the epoch of the call) a failed call costs what it could
+have produced in the time it ran (`fugal_subnet/honest_cost.py`): completion
+tokens = min(the entry's answer limit on the epoch's menu,
+`RAN_RATE_TOKENS_PER_S` × its attested wall time `QuestionResult.latency_ms` /
+1000); prompt tokens = the entry's mean prompt tokens (`Entry.mean_in`, milli,
+rounded half up); priced as every v5.1 vote (`ran_cost_nd`). A refusal after a
+second costs about nothing, a call cut at the 600 s deadline about 24,000
+completion tokens. `RAN_RATE_TOKENS_PER_S` = 40 is a floor of the measured
+output rates of the entries that run long (37 to 54 tokens/s), so a cut call is
+never priced above what it produced. There is no answer cap: the answer limit
+is the hosts' own, the deadline the task's.
+
+Where it enters, each read only from the block (byte for byte v5 before):
+
+- **Votes** (`v5_epoch.votes_from_proof(ran=menu_ran(state))`): a failed vote
+  carries that cost; its label stays 0 and `failed` stays 1 (health and the
+  all-failed rule read it as before). The row keeps its seven fields.
+- **Cells** (`exam_v5._cell_label` with `assigned`, the v5.1 cell): the label is
+  the median of the answered votes as before; the cost the median of ALL usable
+  votes, failed ones at their run; an all-failed cell is a wrong answer at the
+  median of its failures' runs, not at 0.
+- **Token means and pick costs** (`menu_inputs.summarize_epoch(ran_cost=True)`):
+  the summary gains `ran` (failed exploration calls) and `ran_graded` (failed
+  scored calls), rows of the graded shape, each failed call once whoever made
+  it; `token_stats` counts `ran` as pairs of those tokens, `pick_stats` counts
+  `ran_graded` as cells. Accuracy, exploration counts and health never read
+  them. The keys are absent from a summary without failures and from every
+  pre-block summary.
+
+- **B\*** (`v5_epoch.baseline_table` with the deciding epoch's `WindowRules`):
+  a failed coverage vote of a v5.1 epoch counts as a wrong answer at its
+  run's price (one call is the whole cell: v5.1's all-failed cell), so B\*
+  pays for its runs as a router's pick does; a failed vote of an earlier
+  epoch carries no run's price and stays out, as under v5.
+
+Registered: `honest_cost.RAN_RATE_TOKENS_PER_S`, `NANO`, `PICO`
+(consensus_v4 NOT_V4 v5-only, consensus_v5.REGISTERED). Check:
+`tests/test_honest_cost.py`.
+
+### v5.1.1 (v0.11.1): an entry is re-pinned to other hosts by a request update (from `FINNEY_V5_1_1_BLOCK`)
+
+Under v5 an entry's hosts and quantization were part of its identity
+(`menu_state._IDENTITY`) and a proposal for an id on the menu was refused
+(`already_on_menu`), so a model whose pinned hosts stopped serving it could
+only be retired ("failing", "gone") and filed again after
+`PROPOSAL_COOLDOWN_EPOCHS`.
+
+From the gate (ONE helper, `menu_rules.repin_first_epoch`: protocol v5.1.1's
+first epoch, config.v5_1_1_block, off while unset; before it a v5.1 epoch is
+v0.11.0's byte for byte; `repin_params` builds every node's `menu_state.MenuParamsV51`
+from it, so the compiled `READER_PARAMS` and the v4 section are unchanged):
+
+- **Request update** (LIVE_MENU_V4.md 4.4): a proposal for an id on the menu
+  with the same model and reasoning setting and a different pinned host order
+  or quantization (`menu_state.is_host_update`) is admitted like a join
+  (`chain_proposals._verdict`: every rule of a join, its listed price and
+  answer limit, one per id per epoch, counted in the epoch's join limit but
+  adding no entry). `apply_joins` moves the entry one revision up on the new
+  hosts at the listed price and limit, restarts its pair counts and pick table
+  (the window reads pairs by revision), keeps its token means as the prior
+  the new revision's pairs replace, its place, `joined_epoch`, `scored_from`
+  and provisional record. The proposer is the update's.
+- **Health retirement is no bar to a return**: an id retired for "failing" or
+  "gone" may be filed again before its cooldown ends; every other reason's
+  cooldown stands.
+- **A provisional entry is not re-pinned (v0.12.0).** It must stay revision
+  1 of its proposer (`menu_state.validate`), so an admitted update of one
+  made every node's `check_delta` refuse the whole delta: one proposal could
+  cancel every join of an epoch. `_verdict` refuses it
+  (`refused:provisional_repin`); the epoch's other joins apply. Its proposer
+  files again once the gates have decided it.
+- Every node applies joins with the same params: the validator's menu node
+  and join step and audit, and the miner's TD (`td_v4.V4Session(menu_params=)`
+  through `epoch_menu` and `with_joins`); `check_delta` re-runs admission with
+  them. Closed (`MenuParams`), every verdict and every menu is v5's.
+
+Check: `tests/test_repin.py` (v0.12.0: `test_a_repin_of_a_provisional_entry_*`,
+`test_a_provisional_repin_no_longer_blocks_the_epochs_other_joins`).
+
+### v5.1.1 (v0.11.1): a signed list may name host service tiers (format 3; from `FINNEY_V5_1_1_BLOCK`)
+
+A host's service tier is a different product at a different price
+(`menu_rules.HOST_TIER_SUFFIXES`), so v4 refused any tier in an entry and in a
+list. Gemini 3.8 Flash's `google-ai-studio/flex` is the same model at about
+half the price (measured 2026-12-01: 15/15 calls answered, median 2.8 s against
+2.7 s standard, 54% of the standard cost per call). The gate is ONE helper,
+`menu_rules.tier_first_epoch`: protocol v5.1.1's first epoch
+(config.v5_1_1_block), off while unset.
+
+- **The list names each tier** (format 3: `tiers`, a non-empty sorted array of
+  `<listed host>/<tier>`; a list without tiers is format 2, byte for byte).
+  `_check_host` admits a tier tag only when the list in force names exactly
+  that host and tier; the host (and the first-party rule) is the tag without
+  its tier. `held_list` hashes the tiers with the rest.
+- **The gate** (ONE helper, `menu_rules.tier_first_epoch`: protocol v5.1.1's
+  first epoch; `tier_params` / `menu_params_v51` build every node's
+  `MenuParamsV51.tiers_from`): before it the step holds a newer list that names
+  tiers (event `lab_list_held`; the list in force stays) and the reader refuses
+  a committed menu that adopts one. Closed, no list with tiers is ever in
+  force, so no entry can pin one.
+- An entry moves to a tier by a request update (re-pin, above), filed like any
+  proposal. The owner signs the format-3 list (serial above the one in force).
+
+Check: `tests/test_host_tiers.py`.
+
+### v5.1: the plausibility check has a noise floor and drops only what disagrees
+
+`v5_epoch.implausible` flags a coldkey whose exam labels stray from the
+other coldkeys' on shared cells: (Σy − Σp)² > z² · f · max(Σp(1 − p), 1/(4n)).
+In v5, f = 1. On the published v5 votes (e26600–e26706, 537 coldkey-epochs
+with at least 8 shared cells) the statistic's sd is about 1.23, not 1, and
+at z = 4 four coldkey-epochs that look honest were flagged (largest |z|
+5.97). From v5.1 (keyed on the vote's epoch) f = IMPLAUSIBLE_VAR_FACTOR_V5_1
+= 5/2 (z_eff ≈ 6.3), which flags none of them. A flag in a v5.1 record drops
+only that coldkey's non-failed exam votes whose label is at least half the
+scale from the others' mean on that cell (`v5_epoch.disagreeing`) and its
+coverage votes (a coverage cell has nothing to check it against); its other
+exam votes still count. A v5 record keeps v5's reading (a flag drops the
+coldkey's every vote that epoch). Check: `tests/test_v51_votes.py`.
+
+### v5.1.1 (v0.11.1): dense coverage (gated by `dense_coverage.active`, from `FINNEY_V5_1_1_BLOCK`)
+
+The gate is protocol v5.1.1's block (config.v5_1_1_block; the spec via
+`next_spec(v511_block=)`, B* via `WindowRules.v511_block`); off while unset, and
+before it a v5.1 epoch is v0.11.0's byte for byte. Before the gate each hotkey
+labels COVERAGE_CALLS_V5 = 48 cells of its own
+(`td_v5.coverage_v5`: coverage-part questions drawn under its private nonce,
+each sent to one entry by the menu's coverage shares). From the gate (keyed on
+the SPEC's epoch for the spec, on the vote's epoch for B*) the root's exam spec
+carries the epoch's coverage as a dense set (`ExamSpec.coverage`,
+`dense_coverage.build`), with the same call budget and spend cap:
+
+- **Questions.** K = floor(48 × ring hotkeys / full entries) questions of the
+  coverage part (never the exam part), drawn on the RouterArena mix by
+  `exam_v5.draw_exam` under `dense_coverage.coverage_key(spec key)` (the spec's
+  key, domain separated, so post-commitment as the spec's).
+- **Cells and assignment.** Every drawn question × every FULL entry of the
+  menu the spec is built on, one hotkey per cell: the i-th question's entries,
+  dearest first (the spec's pick cost, then id), go to the sorted ring's
+  hotkeys from offset (base + i), base keyed per epoch, each to the next
+  hotkey under its 48 calls; so who pays for the dear entries rotates. If a
+  hotkey's expected spend (its cells' pick costs) is over
+  EXPLORE_COVERAGE_SPEND_CAP_USD_V4 ($1.10), K drops until none is.
+- **The spec field.** `coverage`: [[question, entry, hotkey], ...] sorted,
+  emitted only from the gate (an empty list still marks a gated spec); a spec
+  without it is v5's JSON byte for byte. `from_json` refuses a cell named twice
+  or a hotkey outside the spec's ring.
+- **TD and checks.** `td_v5.coverage_plan` is the one plan both sides run: with
+  a dense spec, this hotkey's dense cells whose question is in the pool and
+  whose entry is on the epoch's menu (as exam cells), plus `coverage_v5`'s
+  draw kept only on PROVISIONAL entries (a new entry's join labels) and,
+  v0.12.0, on NEWLY FULL entries under 100 pairs (`dense_coverage.keeps_drawn`,
+  below), less any cell this hotkey labels as a dense cell; without
+  one (before the gate, or a coverage-only epoch) `coverage_v5`'s draw. The
+  validator checks a dense proof's coverage as a set of (question, entry)
+  cells, each once (`verify._v5_coverage_check`), not as a {question: entry}
+  map.
+- **Consumers.** B* (`v5_epoch.baseline_table`) counts a gated record's cell
+  once, at the median label and cost of its coldkeys' votes. The pooled pairs
+  (`validator._v4_pool(dense=True)`) weigh a dense pair WEIGHT_SCALE (every
+  full entry is labelled on a dense question: inclusion probability one) and,
+  being non-private, never fall under the per-operator cap; provisional
+  entries' scattered cells keep the private table. Reveal rows keep their form.
+- **Sizing.** At ~8 hotkeys and ~60 full entries K = 6: ~6 labels per entry per
+  epoch, ~288 in the 48-epoch window, B*'s 100 reached after 17 epochs from an
+  empty window (the window still holds the pre-pause records at a resume).
+  Every entry is labelled on the SAME questions, so a question carries the
+  whole menu's outcomes (training data for "which entry wins on which
+  question").
+
+One gate: `dense_coverage.active(epoch, v51_block)`; moving dense coverage to
+its own block changes that function only. Checks: `tests/test_dense_coverage.py`,
+`tests/test_dense_coverage_e2e.py`, `scripts/check_determinism.py` (stage
+`dense_coverage_v51`).
+
+### v0.12.0: a new entry is examined the epoch after it joins (from `FINNEY_V5_1_1_BLOCK`)
+
+Owner decision 2026-11-29: about 144 minutes from a model's launch to the
+product using the holder's updated router. Two rules, both from protocol
+v5.1.1's block (config.v5_1_1_block; off while unset), before which every
+spec, plan and check is v0.11.1's byte for byte.
+
+**1. The spec of k + 2 is built on MenuState(k + 1).** ONE gate,
+`v5_epoch.spec_menu_epoch(spec epoch, v511_block)` (keyed on the SPEC's
+epoch): before the block the deciding epoch k's menu; from it k + 1's, as
+every node reads it at k + 1's boundary (`MenuNode.at_boundary`: the
+root's menu commitment for k − 1 and its join pointer for k + 1, the delta
+applied by `with_joins`). `v5_epoch.next_spec` is
+`spec_on_menu(spec_draft(...), menu)`: the draft (questions, contenders,
+the v5.1 remix and its agreed embeddings, the ring) reads no menu; the
+picks, the exam's entries, the pick costs and the dense coverage read the
+menu. The validator drafts while scoring k (`_v5_score`), and after its
+weights (the root: after its joins for k + 1) waits for k + 1's boundary,
+reads that menu (`validator._v5_spec_menu`, three tries) and finishes the
+spec (`_V5Scored.finish_spec`) before it writes reveal k, which carries it
+as before. Root and followers run the same read and the same function, so
+they reach the same spec bytes; a node that cannot read MenuState(k + 1)
+builds no spec (the root: epoch k + 2 is coverage only; a follower: that
+exam is void here, as for any spec it cannot match). The root's reveal k is
+written a few seconds after k + 1's boundary instead of before it; it is
+published in iteration k + 1, as before.
+
+**2. A newly full entry keeps its drawn coverage until 100 pairs.** With a
+dense spec (which exists only from `dense_coverage.active`'s block),
+`td_v5.coverage_plan`, the one plan the TD and every validator run, keeps
+`coverage_v5`'s drawn cells on every entry `dense_coverage.keeps_drawn`
+names: provisional, or joined by a proposal (scored_from after
+joined_epoch), at revision 1, with the menu's published exploration-pair
+count (`explore_pairs`, refreshed every MENU_REFRESH_EPOCHS) under
+`menu_state.PROPOSAL_USEFUL_MIN_PAIRS` = 100. A drawn cell that is also one
+of this hotkey's dense cells is dropped (each cell is answered once). The
+validator's expected cells are the same function's (`verify.expected_v5`,
+`_v5_coverage_check`), so the check stays exact. The extra calls are on
+those entries only and sit under the drawn part's spend cap
+(EXPLORE_COVERAGE_SPEND_CAP_USD_V4).
+
+**Timeline** of an entry admitted for epoch E (proposed in E − 1, read at
+E·360 − 30, decided by the step for k = E, full on MenuState(E + 2)):
+
+| epoch | v0.11.1 | from the v5.1.1 block (v0.12.0) |
+|---|---|---|
+| E − 1 | proposal committed; root admits at E·360 − 30, commits `join:E` | same |
+| E | provisional; drawn coverage aimed at it | same |
+| E + 1 | not in the exam (spec built in E − 1 on menu(E − 1)) | in the exam (spec built in E − 1 on menu(E), the join applied) |
+| E + 2 | full; in the exam (spec on menu(E), provisional picks count under v5.1); no coverage label | full; in the exam; drawn coverage kept (rule 2) |
+| E + 3 | not in the dense set (spec on menu(E + 1), still provisional); no coverage label | in the dense set (spec on menu(E + 2)); drawn cells until 100 pairs |
+| E + 4 | in the dense set | same |
+
+A head trained on E's labels (reveal E, published in E + 1) is verified at
+E + 2 and examined at E + 4 in both; a head that already carries the row is
+examined from E + 1 instead of E + 2.
+
+Checks: `tests/test_fast_joins.py` (the gate, the draft-and-menu split byte
+for byte, exam cells on the new entry from the post-join menu, the
+validator's deferred spec, the boundary read, the loop's order, the drawn
+cells on the real TD path and the validator's exact check),
+`tests/test_dense_coverage_e2e.py`, `scripts/check_determinism.py`
+(stages `exam_spec_v5`, `dense_coverage_v51`).
+
+### v0.12.0: head format 2, row-norm caps and the trial (from `FINNEY_V5_1_1_BLOCK`)
+
+Owner-approved 2026-12-01 (`docs/decisions/HIDDEN_LAYER_HEAD.md`). ONE gate:
+`head_v2.active(epoch, v511_block)` (protocol v5.1.1's block, config.v5_1_1_block; off
+while unset). Before it every reader loads heads exactly as v0.11.1
+(`head_eval.load_head_v4` with `v2_rules=False`: a format-2 field is an "unsupported
+head field"), so loading, picks, specs and reveals are byte for byte today's. Who reads
+under the gate, each keyed on its own epoch: the validator's verification
+(`verify.expected_v5(v511_block=)` -> `V4Expected.head_v2_rules`), the TD
+(`td_v5.V5Session(v511_block=)` -> `V5EpochInputs.head_v2_rules`), the heads the
+validator loads to build the next spec (keyed on the deciding epoch, the epoch that
+verified them) and the miner's startup check. v4-era readers (labels_v4, v4_replay,
+v2_epoch, head_distance, pair odds) stay linear-only and refuse a format-2 head
+(`head_eval.linear_rows`).
+
+- **Format** (`head_v2.validate`): `head_format` = 2 (an integer scalar), `W1` (H x
+  1024, 1 <= H <= HIDDEN_MAX = 64), `b1` (H), `W2` (rows x H), `b2` (rows); never with
+  `W`, `b`; `<f4`/`<f8` only, finite, every element within HEAD_MAX_ABS_PARAM; rows,
+  ids, byte and archive bounds as format 1.
+- **Exact evaluation** (`head_v2.activations_exact`, `logit_exact`): u_j = fsum of
+  the exact elementwise products W1_ji h_i plus b1_j; rn32(u_j) by `struct.pack('<f')`
+  (IEEE round-to-nearest-even, subnormals kept; the host's struct and numpy casts are
+  held to pinned cases, `_check_rounding`, or nothing is evaluated); a_j = max(that,
+  +0); z_m = fsum(W2_mj a_j) + b2_m; odds from the pinned threshold table. No BLAS, no
+  transcendental function, no order dependence.
+- **The band** (`head_v2.forward`, docstring): stage 1 is `head_odds._band` on u (the
+  exact u lies in [fl(u - E1), fl(u + E1)]); binary32 rounding is monotone, so a unit
+  whose two ends round alike, or whose upper end rounds to <= 0, is fixed bit for
+  bit; any other unit is computed exactly, alone. With every activation exact, stage
+  2 is a linear head of width H on binary32 inputs: `_band(z, |W2_m|_1, |a|_inf, b2,
+  max(H, 5))` and `_settle` against the thresholds; a cell whose band holds a
+  threshold is computed exactly. Every integer returned is the exact path's.
+- **The pick is today's.** A format-2 head's picks are `head_odds.pick_rows` on the
+  per-entry pick costs (`menu_state.pick_costs`), as a linear head's; the spec's
+  `exam_costs_v5`, `exam_v5.mean_pick_cost_nd` / V_XY and `dense_coverage.build` are
+  untouched. (A per-question token output was built and dropped on 2026-12-01: -1.71
+  against the best single model on 771 unseen RouterArena questions; LIVE_MENU_V4.md
+  11.2's decision stands.)
+- **Row-norm caps** (every head from the gate, format 1 included;
+  `head_v2.row_over_cap`): each row of `W` within HEAD_ROW_NORM_CAP_LINEAR = 10, each
+  row of `W1` and `W2` within HEAD_ROW_NORM_CAP_HIDDEN = 3 (exact rationals in config).
+  A float64 sum of squares decides only with a 2^-30 relative margin; otherwise the
+  Fraction sum of exact squares is compared with cap^2. An over-cap head is refused
+  at load with its reason, so it is never verified, served or picked. (Evidence: on
+  771 unseen RouterArena questions capped linear 79.10, capped MLP64 at cap 3 79.04,
+  at cap 5 78.10; a memoriser's edge on the pool falls from +12 to +1.5 at cap 3.)
+- **The trial** (`head_v2.trial`, `seat_v5.rules_for(epoch, v51_block, v511_block)`
+  -> `SeatRules.v2_trial_until`; **v0.12.0 ships HEAD_V2_TRIAL_EPOCHS = 0, so no epoch
+  is on trial**, and the rest of this item is the mechanism): for HEAD_V2_TRIAL_EPOCHS epochs from the
+  gate's first epoch a format-2 contender (`Contender.v2`) is selected, examined and
+  its comparisons published, but cannot hold, take, fill or upgrade (its reasons say
+  so). Linear heads and every decision without a format-2 contender are unchanged.
+  The format is fixed by the head's bytes: `Served.v2` from the verified bytes
+  (`head_eval.head_format`), kept in the book (`HeadFacts.v2`) and published as the
+  `heads_v5` row's sixth field, 2, only for a format-2 head (which exists only from
+  the gate), so a rebuild reads it and every earlier row is unchanged.
+
+Checks: `tests/test_head_v2.py` (format, gate, final caps and the cap at the
+boundary, fast == exact on random and adversarial heads, order independence, no BLAS
+on the exact path, picks against a brute-force Fraction argmax, the readers' gate),
+`tests/test_head_v2_seat.py` (trial, book), `tests/test_head_v2_train.py`, the
+determinism stages `head_v2_forward` and `head_v2_picks`
+(`scripts/check_determinism.py --perturb`), the "(v2 rules)" cases of
+`run_miner_attacks`. The constants are in the v5 digest (`consensus_v5.REGISTERED`:
+config's caps and trial, `head_v2`'s format bounds and rounding cases).
+
+### v0.12.0: the site evidence (point estimates; from `FINNEY_V5_1_1_BLOCK`)
+
+Owner-approved 2026-12-02: the product (fugalai.com, fugal-core's
+`follow_champion`) serves the router the published evidence ESTIMATES is best,
+while pay keeps the proof. ONE gate: `seat_v5.rules_for(epoch, v51_block,
+v511_block)` sets `SeatRules.site` from protocol v5.1.1's block
+(`v5_rules.active(epoch, v511_block)`; off while unset). Before it the seat
+evidence is byte for byte v0.11.1's: no `mean`, no `site`.
+
+From the gate, published in the reveal's `seat_v5.evidence` (and recomputed by
+every follower from the same window, so identical everywhere):
+
+- **`mean` on every bound document** (`{"n", "lower", "passes", "mean"}`:
+  `vs_baseline`, `paid_vs_baseline`, `vs_holder`, `vs_fallback`,
+  `b_over_holder`, `fallback_over_holder`, `holder_over_upgrade`,
+  `b_over_upgrade`, `paid_through_fallback`, and the `site` bounds):
+  `seat_v5.mean_units`, the bound's point estimate, `total // n` (the mean
+  paired difference rounded down, exact integer division) in the same units as
+  `lower` (1 / `BOUND_UNITS_PER_POINT_V4` of an S-point); null with no items. A
+  bound over B* negates its items, so its mean is `(-total) // n`.
+- **`site`**: `holder` (the holder as decided this epoch, or null),
+  `baseline` (B*'s entry id, "" with none), `holder_vs_baseline` (the
+  holder's bound over B*, margin 0; null with no holder) and `challengers`
+  (per other contender of `seat_v5.select`, sorted by head hash: `vs_holder`,
+  its bound over the decided holder at the take margin, and `vs_baseline`,
+  over B* at 0; empty with no holder).
+
+**It decides nothing.** The site section is computed after the seat, pay and
+the evidence above are decided (`decide`, step 6), from the same pure item
+callables and the same bound cache; no seat, pay, weight, state, spec or
+digest reads `mean` or `site`. Comparisons the walk did not make (a contender
+earlier than a take against the new holder) are computed for publication only.
+
+**The site's rule** (`fugal_subnet/site_leader.serve_choice`, not consensus;
+fugal-core carries a port held to it by a parity test): a challenger with at
+least `MIN_PAIRS` = 1,000 paired questions against the holder and a positive
+`mean` over both the holder and B* (the largest lead over the holder, then over
+B*, then the lower hash); else the holder if its `mean` over B* is positive;
+else B*'s entry itself (also with no holder); with no B*, the holder or
+nothing.
+
+Checks: `tests/test_site_leader.py` (the rule; the evidence changes no decision
+and is absent before the block; in `score_epoch` only from the block),
+`scripts/check_determinism.py` (stage `site_evidence_v511`: the same seat with
+and without the evidence, and the serve choice), `scripts/rehearsal_v012.py`
+(absent before B, published from B, root and follower reveals identical, the
+site follows the better format-2 head during its trial).
+
+### v5 state: rebuilt from the root's reveals
+
+A validator's v5 state (seat, head book, window records, the specs ahead) is
+a pure function of the root's reveals (`v5_epoch.rebuild`). A node with no
+state or a stale one rebuilds it before it scores (`v5_node.V5Node.resync`,
+called from the epoch loop): a fresh follower holds the root's state. The
+bytes of the heads in the book are kept beside the state, each checked
+against its sha256 when read back, so a restart still gives the holder and
+the contenders their picks. Check: `tests/test_v5_memo_resync.py`.
+
+**v0.11.0: a follower that differs from the root re-anchors.** On a release
+with the v5.1 block set, a follower whose state after epoch E - 1 (its seat
+state or its head book) differs from the one the root published in its
+reveal of E - 1 rebuilds it from the root's reveals before it scores E
+(`V5Node.diverged`, `neurons/validator._v5_resync`), as a stale node does.
+Why: a follower whose exam is void (its spec does not match the root's, for
+instance because it cannot hold a head's bytes) gathers no evidence, and a
+different holder then makes every later spec differ too, so before this it
+kept its own seat for good. On 2026-11-30 the followers kept the old holder
+after the root's upgrade at 26712; replaying the published reveals of
+26706-26722 with the followers' exams void from 26708 reproduces their
+weights exactly, while a single void epoch only delays the upgrade one epoch.
+This also brings every validator back to one state after a pause longer
+than the window: from the second epoch after the pause every follower holds
+the root's state. The root never re-anchors; a follower without the root's
+reveal of E - 1 scores on what it holds (logged). No released behaviour
+changes without a v5.1 block. Check: `tests/test_v5_follower_resync.py`.
+
+### I1/I3 — v5.1: the exam remix and its agreed embeddings (from `FINNEY_V5_1_BLOCK`)
+
+Owner decisions of 2026-12-01. From the first EXAM epoch at or after
+`config.v5_1_block` (`v5_rules.active(spec_epoch, ...)`; the spec of epoch E+2
+is built in epoch E), exam items are remixed each epoch so routers are scored
+on unseen variants. Before it every spec is v5's to the byte (no `emb` or
+`remix` key in its JSON).
+
+- **The task profile** (`fugal_subnet/task_profile.py`): an epoch's exam is
+  described by one profile (pool era, remixed datasets, grader, answer budget,
+  call deadline, coverage layout). `ARENA_V5` before the block,
+  `ARENA_V5_1` from it; their budget (None: each entry's `max_tokens`) and
+  deadline (`EXAM_CALL_DEADLINE_S_V5`) are today's values. `PROFILES` is in the
+  v5 section of the digest.
+- **What is remixed.** A candidate of `arena_sets.REMIX_DATASETS` (the
+  multiple-choice datasets graded by the chosen option's letter) whose pool item
+  carries its row (`metadata.mc`: context, question, options; the v5.1 pool
+  only, in its content hash; `view_v5` drops it so the v5 pool's hash is
+  unchanged). Its options are asked in the order
+  `arena_sets.remix_perm(spec key, question id, n)`: positions sorted by
+  HMAC-SHA256(spec key, "<REMIX_DOMAIN>:<id>:<round>:<i>"), the first
+  non-identity round. The spec key (`v5_epoch.spec_nonce`) exists only from the
+  epoch boundary, after every head the spec judges was committed.
+  `arena_sets.remix_item` re-renders the prompt and route text from the row
+  (`format_prompt`, `route_text`) and writes the gold, the same option's new
+  index, in its dataset's form (`REMIX_GOLD_STYLE`). The identity order gives
+  back the item exactly (checked on all 51,729 remixable items of the pool).
+- **The spec** (`exam_v5.ExamSpec`) carries `remix` {question: order} for the
+  questions it takes and `emb`, the sha256 of the embeddings the picks were
+  made on. The TD calls and grades each remixed cell as `remix_item(item,
+  order)` (`tee/harness._run_benchmark_v5`); B*'s cells are the same variants.
+- **The embeddings** (`fugal_subnet/epoch_embeddings.py`). No pinned file can
+  hold a remixed text's row, so each exam's candidates (remixed or not) are
+  embedded when the spec is built, with the pinned success profile on CPU,
+  batch 1, one thread (`epoch_embeddings.compute`; for an unremixed text this
+  is the pinned v5 file's row bit for bit). A forward pass is not identical
+  on every CPU, so one set of bytes is used: the root writes
+  `<netuid>/emb/<exam epoch id>.bin` to its bucket (create-only), reads it
+  back and uses those bytes; every other validator computes its own rows,
+  fetches the root's (waiting at most `wait_s`), checks they are the same
+  questions and within `TOLERANCE_MAX_ABS` / `TOLERANCE_MIN_COSINE` of its own,
+  and picks on the ROOT's bytes. When they cannot be had or are not close the
+  epoch is not scored there (`neurons/validator.V5EmbeddingsMissing`, as
+  `V5HeadsMissing`), never on rows the root's spec was not built on. A
+  validator with no root and no reference bucket (a chain it runs alone) uses
+  its own rows. The format (`epoch_embeddings.encode`) is canonical; replay
+  reads the published specs (picks included) and never runs the backbone.
+- **Validators load the backbone** from the block (about 3.2 GB of RAM while
+  embedding, a few minutes per exam on one thread). The v5.1 pool's pinned
+  embeddings file is no longer required (`EMBEDDINGS_V5_1_SHA256` stays
+  registered for an optional reference file); the v5 file still serves the
+  specs built before the block.
+
+### I3 — v5.1: the seat follows the router file (from `FINNEY_V5_1_BLOCK`)
+
+Owner decisions of 2026-11-29 (`docs/decisions/OWNER_DECISIONS.md`): the
+best router as soon as possible after a new model, whoever builds it. From
+the first epoch whose boundary is at or after `config.v5_1_block` (deciding
+epochs, `seat_v5.rules_for`; `fugal_subnet/v5_rules.py`), `seat_v5.decide`
+runs with `RULES_V5_1`. Before it every v5 epoch decides, reveals and digests
+exactly as published (the rules are passed in, never read from a global).
+
+- **The file, not the miner.** The holder and its fallback are contenders
+  from the seat state alone, standing or not, and the head book never drops
+  them (`v5_epoch.observe(keep=...)`). Only a take, B* or the fallback moves
+  the seat. Pay still needs the head live this epoch: an offline holder's
+  share burns.
+- **The holder's update.** A newer head of the holder's coldkey takes the
+  seat in the epoch it is first verified when it is live (served by its
+  owner's coldkey this epoch), not shown worse than the holder (+1/4) nor than
+  B*, and not a head the seat reverted from. Its own bound over B* is no
+  longer required to take: that bound only decides pay.
+- **The fallback** (`seat_v5.state.fallback`). The holder an update replaces
+  becomes the fallback when its own bound over B* passes (an unproven holder
+  keeps the fallback it had; an itemless head never becomes one). Every epoch
+  the fallback is compared with the holder: shown worse than the fallback
+  (+1/4) or than B*, the holder is reverted from (`event` "revert"; it joins
+  `seat_v5.state.reverted`, at most `SEAT_REVERTED_MAX_V5_1`, and never takes
+  the seat again by the update path). The fallback is dropped once the holder,
+  on N_MIN paired questions with it, is not shown worse and its own bound over
+  B* passes. A challenger also takes the seat by beating the fallback by
+  TAKE_MARGIN_V5, so updates that are never measured cannot shut it out.
+- **Pay through the fallback.** The holder is paid while its bound over B*
+  passes, or, while it has fewer than N_MIN baseline questions, while its
+  fallback's does. An update never costs the seat its pay; a worse one is
+  reverted.
+- **N_MIN.** `N_MIN_V5_1` = 1000 paired questions (v5: 2000); N0 unchanged.
+- **Order.** First commit block, then the head's tie key, then the head hash
+  (`seat_v5.order_key`). The tie key (`v5_epoch.tie_key`) is a sha256 over the
+  block hash of the first epoch boundary at or after the commitment's block
+  (`tie_epoch`), the head and the committing hotkey; heads in the book when
+  v5.1 starts take theirs from that epoch's nonce (`backfill_tie`). The same
+  key orders same-block claims of one head (`observe(tie_of=...)`). It is
+  published as `heads_v5`'s fifth field, so a rebuild reads it.
+- **Provisional entries.** `next_spec` counts a pick of a provisional menu
+  entry as a pick (v5: only full entries), so a head's row for a new model is
+  scored from its first exam.
+- **Seat bytes.** A validator that does not hold the holder's or fallback's
+  bytes fetches them from the head publication by hash
+  (`V5Node.ensure_heads`); without them it does not score the epoch
+  (`validator.V5HeadsMissing`) rather than build a spec the root's would not
+  match. The head publisher publishes the v5 seat heads with the reveal that
+  names them, served or not (`head_publisher._reveal_hashes`).
+- **Reveal shapes from the block.** `heads_v5` rows `[coldkey, hotkey,
+  first_commit_block, last_seen, tie]`; `seat_v5.state` adds `fallback` (a
+  head hash, only when set) and `reverted` (a list, only when non-empty);
+  `seat_v5.evidence` adds `rules` "v5.1", `fallback`, `reverted`. Before the
+  block both are exactly v5's.
+- **Digest.** From the block the reveal's `environment` carries the `v5`
+  section (`consensus_v5.section()`) and `consensus_digest` covers it
+  (`fingerprint.environment_fingerprint(v51=True)`). `consensus_v5` no longer
+  imports the validator script (`v5_epoch.MENU_CATEGORY`).
+
+Check: `tests/test_seat_v51.py`, `tests/test_v51_epoch.py`, the `seat_v51` and
+`v51_epoch` determinism stages, `SEAT_V51_ATTACKS` in
+`fugal_subnet/attacks/run_miner_attacks.py`.
+
+## The protocol schedule (built; off until a release compiles `FINNEY_SCHEDULE_FROM_BLOCK`)
+
+### I1 — the protocol schedule is a fold over the root's pointer
+
+A schedulable switch's block (`config.SCHEDULE_SWITCHES`, compiled `None`)
+comes from a schedule the owner signs (docs/decisions/SIGNED_SCHEDULE.md).
+What must be true:
+
+1. **Every node folds the same sequence or stops.** The schedule in force for
+   epoch E is a pure function of the root's pointer `sched:<serial>:<digest>`
+   read pinned at every boundary from `SCHEDULE_FROM_BLOCK` through E, the
+   bytes each pointer names, and compiled constants (`SCHEDULE_LEAD_EPOCHS`,
+   the document format, the pinned signers). The digest covers the document
+   **and its signature**, so a source can only serve or not serve; bytes that
+   do not match are "not served", never a refusal. A node with no bytes for a
+   named pointer stops its fold there (`ScheduleUnresolved`) and never folds
+   past it on a guess. Validators and TDs run the same `ScheduleTracker`.
+2. **Forward only.** A document is adopted only with a serial above the one
+   in force; a replay of an older one stays refused for as long as it is
+   named. An absent or unparseable pointer carries the schedule in force.
+3. **History is frozen.** A document first seen at epoch e may set, move or
+   remove only blocks at or after `(e + SCHEDULE_LEAD_EPOCHS) x
+   blocks_per_epoch`, on both sides; "first seen" is the chain's, not the
+   document's. So whether a switch applies to any epoch before
+   `e + SCHEDULE_LEAD_EPOCHS` is the same under every later schedule, and a
+   node may replay a past epoch on today's schedule. A fold through S decides
+   every epoch through `S + SCHEDULE_LEAD_EPOCHS` (`certain_through`); a
+   switch's consumer refuses an epoch past it.
+4. **Compiled blocks win, loudly.** `config.switch_block` returns a compiled
+   block when there is one; a schedule that contradicts it raises
+   `ScheduleConflict` (the release check refuses such a release first). The
+   fold never reads compiled blocks, so it is the same on every version.
+5. **Trust is in the image.** The signature is checked in process against
+   `signed_lists/allowed_signers` (pinned by `menu_rules.LIST_SIGNERS_SHA256`),
+   under the lists' namespace; `kind` inside the signed bytes keeps a schedule
+   and a list apart. Nothing fetched decides trust.
+
+The root writes the pointer as the last field of its commitment
+(`join_step.RootFields`): field 0 (the reveal pointer) and field 1 (the join
+pointer) are where v0.8.1 readers look, unchanged.
+
+Checks: `tests/test_protocol_schedule.py` (refusals: unsigned, wrong signer,
+git-namespace key, tampered, draft, other chain, replayed and equal serial,
+too soon, a passed or near block moved or removed; a validator and a TD,
+restarting and missing the store, agree at every boundary; a fresh node folds
+what a long-running one did), `check_determinism.py` stage
+`protocol_schedule` (the fold in pieces with restarts, under `--perturb`),
+`check_safety_invariants.check_protocol_schedule` (shipped schedules verify
+and are named by their digest, no compose sets `FUGAL_SCHEDULE_FROM_BLOCK`,
+compiled blocks agree with the newest shipped schedule), and the constants in
+`consensus_v5.REGISTERED`.
+
+## Mechanism 1 (inference; built, does nothing while the subnet runs one mechanism)
+
+A subnet can run several incentive mechanisms, each with its own weights and
+its own share of the subnet's emission; a miner keeps one UID for all of them.
+The router is mechanism 0, and I1-I9 and everything above are about it.
+Mechanism 1 will pay miners for serving inference. What is built is the
+validator's side (`fugal_subnet/inference`,
+`neurons/validator._inference_step`): once the subnet's mechanism count is
+raised, every validator sets its mechanism-1 weights each epoch. Until the
+activation block of a release (M5) the whole vector goes to the burn UID
+(`inference.scoring.burn_everything`); v0.10.0 schedules payment at block
+9,628,200. From it
+the vector comes from the gateway's signed ledger ("Mechanism 1: the ledger
+scorer", L1-L8), and then validators must agree on it: that agreement is what
+L1-L8 and M5 hold. Whatever the scorer does, the second mechanism must not be
+able to reach the first.
+
+### M1 — mechanism 0 never imports mechanism 1, and no digest covers it
+
+1. **No import.** Nothing under `fugal_subnet/` or `neurons/` imports
+   `fugal_subnet.inference`, except `neurons/validator.py` inside
+   `_inference_step`, when the step runs: importing the validator does not
+   load the package, and a package that failed to import could not stop a
+   validator starting. The package imports its own modules, `config` (its
+   switch), `epoch_logger` (where the log goes), `tee.verify` (only
+   `inference/approved.py`, for `parse_approved`: a relay entry has the
+   router miner's entry format and one parser reads both), and for the ledger
+   scorer `chain_reads` and `benchmarks.slicer` (L7 below), nothing else of
+   the repository. The relay (`fugal_subnet/inference/relay`) is a separate
+   program, what a mechanism-1 miner runs in its own TDX VM; it runs in no
+   validator and no router miner, and it is held to a list of its own
+   (`MECH1_RELAY_MAY_IMPORT`): its own modules, `tee.provision` (the sealed
+   channel's primitives), `tee.dstack_client` (the guest agent socket) and,
+   for mock mode's synthetic quote only, `tee.runtime` and `config`. The
+   validator's side of the package and the relay import nothing of each
+   other, and none of the modules the relay reads imports the package.
+2. **No digest.** No mechanism-1 name is in a consensus digest. Its variables
+   are classified in two lists neither `consensus_v4` nor `consensus_v5`
+   hashes, and in no other: `OPERATIONAL_ENV_VARS_MECH1`
+   (`FUGAL_INFERENCE_MECH1`, and the ledger scorer's `FUGAL_INFERENCE_SCORER`,
+   `FUGAL_INFERENCE_LEDGER_URL` and `FUGAL_INFERENCE_LEDGER_KEYS`) and
+   `CONSENSUS_ENV_INPUTS_MECH1`
+   (`FUGAL_INFERENCE_TEE_MEASUREMENTS`, the relay's approved list, kept apart
+   from the router miner's: `docs/APPROVED_ENTRY_ROTATION.md`, "Relay image
+   list"; no validator or neuron reads it, it is parsed by
+   `inference/approved.py` for the checks that keep the two lists apart, and the
+   gateway holds the list it enforces in its own file; and another chain's
+   `FUGAL_INFERENCE_LEDGER_ON_BLOCK` and `_OFF_BLOCK`, M5). A mechanism-1 variable in a list a mechanism-0 digest covers, in
+   both lists, or in a third list fails the check. Its constants are
+   classified `NOT_V4` name by name, so a constant added to the package fails
+   `consensus_v4.problems()` until it is classified, and none is registered.
+   A release that adds mechanism-1 code publishes the digests it published
+   before.
+
+Checks: `check_safety_invariants.check_mechanism_1_isolated` (the imports on
+both sides, the registries and the lists), `tests/test_inference_mech1.py`
+(`test_the_shape_check_catches`: the check fails on a planted import, on
+either side, and between the relay and the validator's side;
+`test_the_relay_has_an_import_list_of_its_own`;
+`test_importing_the_validator_does_not_import_mechanism_1`;
+`test_the_switch_is_in_no_digest_mechanism_0_publishes`;
+`test_the_check_catches_a_misclassified_mechanism_1_variable`),
+`tests/test_inference_approved.py` (the relay list is read on its own and no
+digest names it), `tests/test_inference_relay_image.py` (what the relay loads
+when it runs is that list and nothing heavy; the image copies only the relay
+package, the package `__init__` files on its import path and that list, none
+of the validator's side:
+`test_the_images_copied_paths_are_within_the_relays_import_list`,
+`test_the_relay_runs_from_exactly_the_files_the_image_copies`), and
+`tests/test_consensus_v4_frozen.py` (the v4 section's bytes).
+
+### M2 — a mechanism-1 failure never changes or delays mechanism 0's weights
+
+1. **After the router, never inside it.** The step runs only when the
+   router's epoch has ended. On the two paths where it completes (scored, and
+   no valid proof) the step follows `save_state` and the router's weights,
+   and nothing of the router's follows it. When the router's epoch fails, the
+   step runs after the epoch's `try`, in the wait before the retry, and that
+   wait is shortened by what the step took; once per epoch on that path, so
+   an epoch that fails on every retry is not slowed by a mechanism-1
+   submission each time. When an answer was "not yet" (`Outcome.retry`:
+   pending, deferred, a failed submission, the rate limit), the loop's wait
+   for the next epoch (`if epoch_index is None:`) asks again every 60 seconds
+   (five blocks), its 30-second sleep shortened by what the step took, until
+   the epoch is set or the step answers that it can no longer submit. Four
+   call sites in all, and no other, and each hands the step the validator's
+   protocol schedule the same way (`schedule=schedule_tracker`), so the
+   scorer an ask selects (M5) does not depend on which path asked. Before
+   the activation block the step burns once and is done (its answer is not
+   "not yet"); from it on, a ledger not published yet is asked again.
+2. **Why it runs after a failed epoch at all.** Mechanism 1's weights depend
+   on nothing the router computes. Skipping the step whenever the router's
+   epoch raised would let one fault stop both mechanisms, and a validator
+   whose mechanism-1 weights go stale stops counting in that mechanism. A
+   retry that succeeds reaches the step again and finds the weights on chain.
+3. **It cannot raise.** `inference.epoch_step` returns an outcome for every
+   failure (a chain read, the burn UID, the scorer, the submission, its own
+   log), and `_inference_step` catches whatever is left, a package that does
+   not import included.
+4. **It touches nothing of mechanism 0's.** It reads mechanism 1's own
+   `LastUpdate` (storage index `netuid + 4096`), submits through the weight
+   extrinsics with `mechid=1`, and never calls `subtensor.set_weights` or
+   `blocks_since_last_update`, which are mechanism 0's. The chain keeps
+   `LastUpdate` and the weights rate limit per mechanism, so a mechanism-1
+   submission does not rate-limit the router's.
+5. **One attempt, by the router's deadline.** One submission per call, none
+   after the block the router's own retries stop at (`_weights_deadline`),
+   so a mechanism-1 submission is not started in the next epoch.
+6. **One time budget, ending before the router's next epoch.** The whole
+   step (chain reads, the UID table, the ledger's fetch, the submission's
+   wait) runs in a worker thread and has `mech1.STEP_BUDGET_S` (90 s) in
+   all; past it the call answers "pending" and returns. A step left running
+   submits nothing once its budget is spent, and no second step starts while
+   it runs. No step starts within `mech1.START_GUARD_BLOCKS` (8 blocks, 96 s
+   at 12 s a block) of the epoch's deadline, so a step that takes its whole
+   budget ends by the deadline, five blocks before the router's next
+   boundary. A step asked again from the wait therefore cannot push the
+   router's next epoch back: the wait is never longer than the 30 seconds it
+   was, and the step it holds ends before the boundary that wait is for.
+
+Known limit: a step left running past its budget still holds the chain
+connection it shares with the router (the SDK's connection is not
+interruptible from outside). It submits nothing late; what it can do is make
+one chain read alongside the router's, as any slow read could before.
+
+**The emergency switch.** `FUGAL_INFERENCE_MECH1=0` switches the step off: it
+then submits nothing, and the last mechanism-1 vector this validator submitted
+**stays in force on chain and keeps paying** what it paid. To stop mechanism 1
+paying miners, leave the step on and set `FUGAL_INFERENCE_SCORER=burn`: each
+epoch's vector is then the burn vector. It is the one emergency switch, and
+it is honoured on every network, finney included: it can only reduce payouts,
+so it is the one local mechanism-1 setting finney does not ignore (M5). A validator started with the step off
+while its last submitted vector pays miners logs a warning saying so
+(`neurons/validator._warn_if_mechanism_1_off_while_paying`, read from its own
+`inference.jsonl`).
+
+Checks: `check_safety_invariants.check_mechanism_1_isolated` (the four call
+sites and what surrounds them, the wait's inside `if epoch_index is None:`
+with its sleep shortened; no `set_weights` in the package) and
+`tests/test_inference_mech1.py` (`test_the_hook_never_raises`,
+`test_the_hook_survives_a_package_that_does_not_import`,
+`test_a_failed_chain_read_never_raises_and_never_submits`,
+`test_a_report_that_cannot_be_written_or_logged_is_not_raised`,
+`test_mechanism_0_is_never_read_or_written`,
+`test_it_reads_mechanism_1s_last_update_not_the_routers`,
+`test_nothing_is_submitted_after_the_epochs_deadline`,
+`test_a_failed_router_epoch_steps_mechanism_1_once_per_epoch`,
+`test_the_step_inside_the_epochs_try_is_caught`,
+`test_only_a_not_yet_outcome_is_asked_again`,
+`test_a_pending_epoch_is_asked_again_from_the_wait_until_it_is_set`,
+`test_the_interval_between_asks_from_the_wait`,
+`test_asked_again_after_the_cutoff_it_burns_exactly_once`,
+`test_no_step_starts_too_close_to_the_epochs_end_to_finish_inside_its_budget`,
+`test_a_chain_read_that_hangs_gives_up_inside_the_budget`,
+`test_the_hook_returns_inside_the_budget_when_the_step_hangs`,
+`test_switched_off_while_a_paying_vector_is_in_force_warns_at_start`,
+the shape check's planted cases for the wait's call site), and
+`tests/test_inference_scorer.py` (`test_a_fetch_that_hangs_gives_up_inside_the_budget`,
+`test_asked_again_from_the_wait_a_late_ledger_burns_exactly_once`).
+
+### M3 — a mechanism-1 failure pays no miner
+
+The step submits one of two vectors: the scorer's, or all-burn. A scorer
+that raises, or returns anything that is not a set of emission fractions (a
+negative, NaN or infinite weight, something that is not a UID), burns the
+epoch whole. A failure anywhere else (a chain read, an unreadable burn UID)
+submits nothing; no partial or guessed vector exists. What a scorer leaves
+unearned goes to the burn UID, never to the miners that did earn.
+
+After a failed submission the last revealed mechanism-1 vector stays in force
+on chain. Before the activation block that vector is all-burn too. From it, a
+stale vector pays the previous ledger's shares for one more epoch; L6 says what
+that means and why it is accepted.
+
+Checks: `tests/test_inference_mech1.py` (`test_no_failure_pays_a_miner`,
+`test_a_scorer_that_fails_or_misbehaves_burns_everything`,
+`test_an_unresolvable_burn_uid_submits_nothing_and_does_not_raise`,
+`test_what_is_not_earned_goes_to_the_burn_uid`,
+`test_a_weight_that_is_not_a_share_of_emission_is_refused`).
+
+### M4 — with one mechanism the step does nothing; with two, once an epoch
+
+While the subnet's mechanism count is 1 the step makes one chain read (the
+count) and stops: no other read, no burn UID resolved, no submission, no log
+line. The same release runs before and after the count is raised. With two
+or more, an epoch's mechanism-1 weights are submitted once however often the
+epoch is retried or the process restarted: the record is the chain's own
+`LastUpdate` for mechanism 1 at or after the epoch's boundary block, so there
+is no local state to lose.
+
+Checks: `tests/test_inference_mech1.py`
+(`test_one_mechanism_sends_nothing_and_resolves_nothing`,
+`test_a_retried_epoch_submits_once`, `test_the_next_epoch_submits_again`,
+`test_the_storage_index_is_the_sdks`), and
+`tests/test_v4_flip.py::test_mechanism_1_does_nothing_on_a_one_mechanism_subnet`
+(the shipped loops on a one-mechanism chain read the count every epoch and
+send and log nothing). On a real local chain:
+`python scripts/dress_rehearsal.py --scenario inference_mech1` (Docker, not
+part of "all"; `scripts/dress_rehearsal_inference.py`).
+
+### M5 — the ledger scorer is on by block, from the release, never by a local setting on finney
+
+Which scorer decides an epoch's mechanism-1 weights is
+`activation.select(epoch, the release's data, the schedule's view)`:
+burn-only before the activation block, the signed ledger (L1-L8 below) from
+it, burn-only again from the deactivation block. Nobody coordinates a
+switch-over: every validator on a release that carries the block changes
+scorer at the same epoch, and needs no mechanism-1 variable to do it.
+
+1. **A pure function of the block and shipped data.** The data is the
+   release's (`activation.shipped`): finney's two blocks
+   (`config.FINNEY_INFERENCE_LEDGER_ON_BLOCK`, `_OFF_BLOCK`), its store
+   (`FINNEY_INFERENCE_LEDGER_URL`) and the ledger keys
+   (`INFERENCE_LEDGER_KEYS`). The selection reads no chain, no network and
+   nothing a node accumulates, so a validator that starts after the
+   activation block answers exactly as one that ran through it. **v0.10.0
+   schedules payment at block 9,628,200**, with finney's store and one
+   ledger key; releases before it set no block, store or key.
+2. **The signed schedule may set a block the release leaves None.** Once a
+   release switches the protocol schedule on (I1 above), a schedule may name
+   `inference_ledger_on` and `inference_ledger_off`. The fold that adopts it
+   is mechanism 0's, unchanged: signed by a listed key, serial forward only
+   (no replay), every block an epoch boundary set, moved or removed at least
+   `SCHEDULE_LEAD_EPOCHS` ahead and never after it passed. Mechanism 1 only
+   reads the view the validator's loop already holds (`ScheduleView.block`,
+   `certain_through`); it registers nothing in `config.SCHEDULE_SWITCHES`
+   (in the v5 digest) and changes no schedule code. A schedule carries
+   blocks only, so the store and the keys come from the release alone. A
+   compiled block takes precedence; a schedule that names it with another
+   block makes the epoch burn on every node (`schedule_conflict`), and an
+   epoch past the view's `certain_through` burns (`schedule_unresolved`).
+   Setting the off block at or before the on block cancels an activation.
+3. **No local setting enables it early on finney.** On finney, and on a
+   chain whose genesis hash cannot be read, `FUGAL_INFERENCE_SCORER=ledger`,
+   `FUGAL_INFERENCE_LEDGER_ON_BLOCK`, `_OFF_BLOCK`, `_URL` and `_KEYS` are
+   ignored (logged once). The one local setting finney honours is
+   `FUGAL_INFERENCE_SCORER=burn`, which forces burn-only and can only reduce
+   payouts. Another chain (a rehearsal, a test network) configures all of it
+   locally; a local value that is not one burns the epoch.
+4. **Boundaries.** Every block is an epoch boundary under
+   `slicer.blocks_per_epoch` (the one epoch function); one that is not burns
+   the epoch, and the release check refuses it.
+5. **Key windows.** Each ledger key carries the ledger epochs it signs for
+   (`first_epoch`, optional `last_epoch`). A ledger whose signer is outside
+   its window is refused (`key_outside_window`, all-burn), so the gateway's
+   key is rotated at an epoch by shipping the next key ahead with a later
+   `first_epoch` and closing the old one.
+6. **Mixed versions.** A validator on a release without the block keeps
+   burning; one on a release without this module keeps its own scorer, which
+   burns by default. Until every validator runs the release, mechanism 1's
+   weights differ between the two groups: the old ones' weight goes to the
+   burn UID. Yuma consensus clips each miner's weight to what a stake
+   majority gives it, so until validators holding a majority of stake run
+   the release, mechanism 1 stays close to all-burn, and the validators on
+   the minority side earn less of mechanism 1's validator dividends
+   meanwhile. No one is paid who should not be. **Mechanism 0 is
+   unaffected either way**: M1 holds, and no mechanism-0 score, reveal or
+   digest reads anything of this (the v4 section stays v0.7.0's, the v5
+   section is unchanged).
+
+The first ledger an activation pays is the one of the epoch before the
+activation epoch (the validator's epoch E scores the ledger of E - 1, L7).
+
+Checks: `tests/test_inference_activation.py`
+(`test_the_shipped_state_is_off`,
+`test_burn_before_the_block_the_ledger_from_it_and_burn_from_the_off_block`,
+`test_the_answer_reads_nothing_a_node_accumulates`,
+`test_the_answer_with_a_schedule_is_the_same_for_a_node_that_starts_late`,
+`test_on_finney_no_local_setting_turns_it_on_moves_it_or_repoints_it`,
+`test_the_operator_override_only_turns_it_off`,
+`test_an_activation_block_must_be_an_epoch_boundary`,
+`test_rotation_at_an_epoch`,
+`test_a_ledger_signed_outside_its_keys_window_is_refused`,
+`test_a_forged_schedule_entry_changes_nothing`,
+`test_a_replayed_schedule_entry_changes_nothing`,
+`test_a_schedule_cannot_set_a_block_inside_its_lead_or_off_a_boundary`,
+`test_a_schedule_that_contradicts_the_release_burns_and_one_that_agrees_does_not`,
+`test_an_epoch_the_schedule_does_not_decide_burns`,
+`test_activation_is_in_no_digest_and_mechanism_0_does_not_read_it`,
+`test_the_release_check_catches`), the attack suite's switch cases (below),
+`check_safety_invariants.check_mechanism_1_activation` (the compiled data:
+boundaries, an activation with a store and a covering key, no shipped
+schedule that contradicts it) and `tests/test_consensus_v4_frozen.py`.
+
+### Mechanism 1: the ledger scorer (from the release's activation block, 9,628,200 in v0.10.0; M5)
+
+The second scorer for mechanism 1 (`fugal_subnet/inference/artifact.py`,
+`pool.py`, `ledger_scorer.py`; selected in `mech1._step`). An owner-run
+gateway publishes, per epoch, a signed ledger of the dollars each miner's
+relay served. The validator turns it into weights:
+
+```
+denominator = max(pool_ndollars, total_earnings_ndollars)
+w_i         = 65535 * earnings_i // denominator     (at least 1 if earnings_i > 0)
+burn        = 65535 - sum(w_i)                      -> the burn UID
+```
+
+A miner is paid a dollar of emission for a dollar served while the pool
+covers what was served, pro rata when it does not; what nobody earned burns.
+v0.10.0 schedules payment at block 9,628,200 (M5): before it every epoch
+runs `burn_everything`; from it the ledger scorer runs, with the store and
+the one ledger signing key the release pins (`config.INFERENCE_LEDGER_KEYS`);
+without a store or a key covering the epoch it burns everything too. M1 to M4
+above hold
+unchanged; L1 to L8 are what the ledger scorer adds. What is trusted: the
+holder of the pinned key, for the dollar figures (a validator cannot see a
+buyer's request). What is not: the store the files are read from, the
+summary's own account of the chain, and the field's membership.
+
+#### L1 — a ledger is believed for its signature and its bytes
+
+The epoch's five files are read from `<store>/inference/v1/<epoch id>/`
+under size caps and one time budget (`artifact.fetch`), then checked by a
+pure function (`artifact.verify`), in this order: every file within its cap;
+`_FINALIZED` names manifest.json's sha256; the ed25519 signature verifies
+over manifest.json's exact bytes under a pinned key **before a byte of the
+manifest is parsed**, and the manifest names that key; the manifest is for
+this netuid, mechanism 1 and this epoch, and lists the two data files once
+each with the sha256 and size the bytes have; then the summary and every
+row.
+
+The caps count the bytes as they came over the wire. The fetch asks for each
+file as it is (`Accept-Encoding: identity`) and refuses a response that
+declares a content encoding anyway (`encoded`, all-burn), before reading it: a
+client that decodes on the fly hands each chunk over inflated, and a few
+kilobytes of compressed body inflate far past any cap before a count after
+the chunk sees them. A body that declares a length over its cap is refused
+unread.
+
+The published JSON Schemas are applied, and are not relied on: a JSON Schema
+`integer` admits `1.0`. The module's own checks hold that every money and
+count field is an `int` that is not a `bool`, is not negative and fits in 63
+bits; that no object has a field the contract does not name, or one field
+twice; that a hotkey is a canonical address of this chain (so one account
+has one spelling, and two rows name one miner only if their strings are
+equal); that the summary's row count and `total_earnings_ndollars` are the
+rows'. The schema copies under `fugal_subnet/inference/schemas/` are pinned
+by sha256 to the gateway's.
+
+The pinned keys are compiled (`config.INFERENCE_LEDGER_KEYS`), each with
+the ledger epochs it signs for (M5.5). On finney, and on a chain whose
+genesis hash cannot be read, no environment variable adds one; elsewhere
+`FUGAL_INFERENCE_LEDGER_KEYS` does, so a local chain's rehearsal can sign its
+own ledger.
+
+Checks: `tests/test_inference_scorer_artifact.py` (every rule above, each
+with the artifact signed correctly so it is refused for its own rule;
+`test_a_signature_by_an_unpinned_key_is_refused_before_anything_is_parsed`;
+`test_a_compressed_response_is_refused_before_it_is_inflated`,
+`test_any_declared_encoding_is_refused`, `test_the_cap_counts_the_bytes_on_the_wire`;
+`test_the_shipped_schemas_are_the_pinned_ones`,
+`test_the_gateways_copies_are_the_pinned_ones`;
+`test_no_release_pins_a_production_key`,
+`test_an_environment_key_counts_only_off_finney`) and
+`tests/test_inference_scorer.py`
+(`test_on_finney_an_environment_key_does_not_switch_the_scorer_on`).
+
+#### L2 — one ledger has one byte form
+
+The bytes are signed, so the same numbers in other bytes are not the same
+ledger. A file whose bytes differ from what the manifest hashed is refused
+(reordered rows, reordered keys, added whitespace, another line ending). A
+rows file that was *signed* in another form is refused too: each row must be
+the one canonical serialisation of itself (keys sorted, no whitespace, UTF-8
+as it is), rows strictly ascending by (hotkey, product, provider), no blank
+line. A perturbed ledger is never read through to the same vector. (The
+contract fixes no byte form for the summary and the manifest beyond their
+hash and signature, and none is imposed. A final newline after the last row
+is accepted present or absent.)
+
+Checks: `tests/test_inference_scorer.py`
+(`test_a_perturbed_artifact_is_refused_not_tolerated`,
+`test_a_perturbed_rows_file_is_refused_even_when_it_is_signed_again`) and
+`tests/test_inference_scorer_artifact.py`
+(`test_a_row_spelled_any_other_way_is_refused_even_signed`,
+`test_rows_are_in_strict_order_and_none_repeats`,
+`test_blank_lines_and_stray_newlines_are_refused`).
+
+#### L3 — the pool is the validator's own, at the ledger's pinned block
+
+The summary states five pool inputs and the block they were read at. The
+validator reads the same five itself at that block (`pool.read_inputs`, each
+read pinned, through `chain_reads.pinned` so a node that no longer keeps the
+block asks the archive), requires the summary's to equal them, and requires
+the two pool figures to be the formulas' (`pool.check`). One unit of
+difference in any of the seven numbers burns the epoch.
+
+```
+pool_alpha_rao = emission_alpha_rao * miner_share_ppb // 10**9 * mech_split_u16 // 65535
+pool_ndollars  = pool_alpha_rao * alpha_price_tao_ppb * tao_usd_micro // 10**15
+```
+
+| input | chain source (pallet `SubtensorModule`), at the pinned block |
+|---|---|
+| `emission_alpha_rao` | `SubnetAlphaOutEmission[netuid]` (alpha created for the subnet's participants per block, rao) × the blocks in one epoch (`slicer.blocks_per_epoch`) |
+| `miner_share_ppb` | slot 4 (miner) of `SubnetEmissionWeights[netuid]`, in parts of 2^64 − 1, as parts per billion, rounded down |
+| `mech_split_u16` | `MechanismEmissionSplit[netuid][1]` when a split of the right length is set; otherwise `65535 // MechanismCountCurrent[netuid]` |
+| `alpha_price_tao_ppb` | rule `max_spot_moving/1`: the larger of the pool's spot price (the runtime call `SwapRuntimeApi.current_alpha_price(netuid)`, TAO per alpha × 10^9, rounded down by the chain) and the moving price (`SubnetMovingPrice[netuid]`, a 32-bit binary fraction, brought to the same unit rounded up) |
+| `tao_usd_micro` | `TaoUsdPrice` as the runtime accepts it at that block (`accepted` raised 66 parts per million a block since `fed_at`, never above `feed`), in 10^-9 dollars, as microdollars rounded down; a feed more than 300 blocks old is no price and there is no pool |
+
+A smaller pool pays miners a larger share, so the price worth moving is a
+lower one, and the spot price of one block can be moved by a trade in that
+block; the moving price cannot. The summary's `sources` map records both
+prices and the rule's name as strings (`price_alpha_spot_ppb`,
+`price_alpha_moving_ppb`, `price_alpha_rule`), and the validator requires
+all three, and the chosen value, to be its own. The six rules a ledger's
+writer and its readers share are listed at the top of `inference/pool.py`.
+
+The ledger's blocks are held to its epoch: the pinned block is **exactly**
+the first block of the epoch after the ledger's (its boundary block, the
+block the gateway's finalizer reads at), so a publisher cannot choose the
+block whose price suits it, and the block is recent enough that a node
+without an archive still keeps it; the ledger was published at or after it
+and not after the chain's current block; and the pinned block's hash is this
+chain's (so a ledger made on another chain with the same subnet number is
+refused).
+
+**No read takes a storage default for the chain's value.** A node that no
+longer keeps the pinned block can answer each item's storage default instead
+of an error. A pool computed from defaults would differ from the ledger's
+and burn the epoch on that validator while its peers pay. Every read the
+pool and the UID table make refuses its item's default, asks the archive
+endpoints, and otherwise fails, so the step waits ("pending") and burns only
+from the cutoff, as for any read that fails:
+
+| read | its default | why a real value is never that, here |
+|---|---|---|
+| `SubnetEmissionWeights` | empty | a live subnet always has the vector |
+| `MechanismCountCurrent` | 1 | the subnet runs mechanism 1, so the count is at least 2 (a count that really was lower at the block fails everywhere and ends as no pool would: all-burn, at the cutoff) |
+| `SubnetAlphaOutEmission` | 0 | a subnet with emission to pay creates alpha every block (a real zero has nothing to pay, and ends the same way) |
+| `SubnetMovingPrice` | 0 | a traded pool's moving price is never 0 |
+| `TaoUsdPrice` | absent, or zeros | a fed price has a non-zero price and feed block; a feed that is too old is a fact, and still no pool |
+| spot price (runtime call) | 0 (empty reserves) | a traded pool never prices at 0 |
+| UID table at the pinned block | empty | a subnet with miners to pay has UIDs |
+| `MechanismEmissionSplit` | none set | none set is also a real state, so the value cannot tell: it is believed from a node that has answered every other read of the block itself, and asked of the archive (whose answer is believed) once the node has refused or failed one |
+
+The UID table is the selective metagraph's one hotkey field
+(`SubnetInfoRuntimeApi`, field `HOTKEYS_FIELD`), not a full metagraph sync.
+
+Known limits, stated so they are not rediscovered:
+- The pool is a rate, not a receipt. The chain adds the miners' slot of each
+  block's alpha to a pending total and pays it out at the subnet's own tempo;
+  the pool is that slot for one epoch's worth of blocks at the pinned block's
+  values. It equals what the chain accumulates when the per-block emission,
+  the emission weights and the split do not change inside the epoch, to
+  within one rao a block of rounding.
+- With no split set the chain gives each mechanism `budget // count`, which
+  no u16 states exactly; `65535 // count` is below it by at most one part in
+  65535. A subnet that wants the pool exact sets its split.
+- The alpha price can be pushed UP for one block by a trade (the spot side
+  of the maximum): the pool is then larger and more burns for that epoch.
+  Nobody is paid more by it.
+- A pool of zero (no emission, no price) makes the denominator the total
+  earned: the whole vector goes to the earners.
+
+Checks: `tests/test_inference_scorer_pool.py`
+(`test_the_formulas_on_finneys_numbers`,
+`test_every_input_is_read_at_the_pinned_block`,
+`test_one_unit_off_in_any_figure_is_a_mismatch`,
+`test_the_tao_usd_price_is_the_runtimes_accepted_price_at_the_block`,
+`test_the_moving_price_is_brought_to_the_spot_prices_unit_rounding_up`,
+`test_a_spot_price_pushed_down_in_the_pinned_block_does_not_shrink_the_pool`,
+`test_the_summary_states_both_prices_and_the_rule_and_each_is_checked`,
+`test_the_even_split_understates_the_chains_by_at_most_one_part_in_65535`,
+`test_a_discarded_block_is_read_from_the_archive`,
+`test_an_emission_vector_that_reads_empty_is_not_taken_for_zero`,
+`test_a_storage_default_is_not_taken_for_the_chains_value`,
+`test_a_storage_default_is_read_again_from_the_archive`,
+`test_an_unset_split_is_believed_only_from_a_node_that_keeps_the_block`) and
+`tests/test_inference_scorer.py` (`test_the_pool_must_be_the_validators_own`,
+`test_the_pinned_block_is_this_chains`,
+`test_the_ledgers_blocks_are_ones_its_epoch_can_have`,
+`test_a_node_that_answers_defaults_is_pending_not_a_burn_its_peers_do_not_make`,
+`test_the_uid_table_is_read_from_the_lightest_metagraph`), and
+`tests/test_inference_example_epoch.py::test_the_examples_blocks_are_ones_its_epoch_can_have`
+(the example's pinned block 9612360 is (26700 + 1) × 360; one block either
+side is refused).
+
+#### L4 — the scorer is a pure function of the artifact's bytes and the pinned reads, in integers
+
+`ledger_scorer.score_files(files, keys, reads, ...)` takes the five byte
+strings, the pinned keys and the validator's reads (`Reads`: the pinned
+block's hash, its own pool inputs, the hotkey of each UID at the pinned
+block and now, the current block) and returns the vector. It is handed no
+chain and no store, so two validators with the same bytes and the same reads
+submit the same vector. Every figure on the path is a Python integer: no
+float, no true division, no rounding call (`weights`). The vector is positive
+integers that sum to exactly 65535. Every UID that earned gets at least 1;
+when those floors push the total past 65535 the excess is taken one part at
+a time from the largest weight (of equal weights, the one that earned least,
+then the highest UID), so no miner ends below one that earned less.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_the_scorer_is_a_pure_function_of_the_bytes_and_the_reads`,
+`test_the_vector_is_positive_integers_summing_to_exactly_65535` and its
+neighbours, property tests over random earnings;
+`test_no_float_is_used_on_the_scoring_path`;
+`test_reclaiming_never_puts_a_miner_below_one_that_earned_less`).
+
+#### L5 — a hotkey is paid only for a UID it held then and holds now
+
+A hotkey is paid if it holds a UID at the ledger's pinned block and the same
+UID in the metagraph read at the step. A hotkey with no UID then, or whose
+UID has since gone to another hotkey, gets nothing, and its dollars stay in
+the denominator: its share burns, and is not spread over the others. Weights
+are set by UID, so the second read is what keeps a UID's new holder from
+being paid for the old one's work.
+
+Known limit: between that read and the weights taking effect (longer under
+commit-reveal) a UID can still change hands. The exposure is one epoch's
+share of one UID, until the next step.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_a_hotkey_is_paid_only_if_it_holds_the_same_uid_then_and_now`,
+`test_a_uid_that_changed_hands_is_not_paid_and_the_rest_do_not_move`,
+`test_an_unregistered_hotkeys_dollars_stay_in_the_denominator`).
+
+#### L6 — a failure pays no miner, and a late ledger burns
+
+`ledger_scorer.decide` never raises and answers one of three things:
+
+| answer | when | what is submitted |
+|---|---|---|
+| a vector | the ledger verified, matched the chain and scored | the ledger's vector |
+| a vector | a bad signature, hash, schema, row, block or pool; no store URL or pinned key; no pool on chain; anything unforeseen | all-burn, at once |
+| pending | the ledger is not published, or the store or a chain read failed just now | nothing; from the cutoff on, all-burn |
+| deferred | miners earned and none of them holds a UID (more likely a read gone wrong than a field that left) | nothing; from the cutoff on, all-burn |
+
+The cutoff is 30 blocks before the epoch's weights deadline
+(`CUTOFF_BLOCKS`). From it on, "not yet" becomes all-burn, so a ledger that
+never arrives does not leave last epoch's vector paying.
+
+**What a stale vector means.** The step is called when the router's epoch
+has ended, and, while its answer is "not yet", again from the loop's wait
+every five blocks until it has submitted (M2.1), so the cutoff is reached by
+an ask and a ledger that never arrives burns, once. Each call makes one
+submission attempt (M2.5), and the step's own record (mechanism 1's
+`LastUpdate`) makes every later ask in the epoch a no-op. If the validator
+is down, or the router's epoch fails on every retry (that path steps
+mechanism 1 once), or every ask before the deadline's guard fails, nothing
+is submitted that epoch and that validator's last revealed mechanism-1
+vector stays in force: it pays the previous ledger's shares for one more
+epoch. That is the rule, chosen over
+the alternative of committing a provisional all-burn first and the ledger's
+vector after it: two submissions an epoch do not fit the chain's weights
+rate limit and commit-reveal's delay, and would end the one-submission
+record M4 rests on. The exposure is bounded from the scorer's side: every
+vector it ever submits is one epoch's ledger or all-burn, so a stale vector
+is always a vector that was earned one epoch earlier, and the first later
+epoch in which the step runs replaces it.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_the_step_never_raises_and_no_failure_pays_a_miner`, which also flips
+random bits in every file; `test_not_published_is_pending_until_the_cutoff_and_all_burn_from_it`;
+`test_a_chain_read_that_fails_is_pending_then_burn_and_never_a_payment`;
+`test_no_earner_in_the_metagraph_is_deferred_then_burn`;
+`test_a_refused_artifact_burns_at_once_not_at_the_cutoff`;
+`test_without_a_store_or_a_key_the_ledger_scorer_burns`;
+`test_pending_submits_nothing_and_the_next_call_asks_again`;
+`test_asked_again_from_the_wait_a_late_ledger_burns_exactly_once`;
+`test_a_ledger_scorer_that_breaks_burns_in_integers`).
+
+#### L7 — the ledger's epoch comes from the one source of epoch ids
+
+In the validator's epoch E the ledger scored is the one of epoch E − 1
+(`LEDGER_EPOCH_LAG`): the last epoch that has ended. Its id is
+`slicer.epoch_id_for_block(E − 1)` and the blocks in an epoch are
+`slicer.blocks_per_epoch(config.EPOCH_INTERVAL)`; the package formats no
+epoch id of its own (constraint 8 in AGENTS.md), and an epoch whose boundary
+block is not its index times that length burns. The manifest, the summary
+and every row must carry that id and index; another epoch's artifact, validly
+signed, is refused for its epoch and again for its blocks (L3).
+
+For this the package imports two modules beyond those M1.1 lists:
+`fugal_subnet.chain_reads` (pinned reads with the archive fallback) and
+`fugal_subnet.benchmarks.slicer` (epoch ids and geometry). Neither is a
+score, a proof or a reveal of the router's, and both are named in
+`check_safety_invariants.MECH1_MAY_IMPORT`.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_the_ledger_scored_is_the_epoch_before_the_validators`,
+`test_an_epoch_whose_geometry_is_not_the_one_sources_burns`,
+`test_the_epoch_id_has_one_source`,
+`test_the_ledger_scorer_keeps_mechanism_1_outside_mechanism_0`,
+`test_every_ledger_constant_is_classified_and_in_no_digest`).
+
+#### L8 — the integers computed are the integers submitted
+
+The SDK's weight functions take fractions: they cast to float32, scale the
+largest weight to 65535, round, and drop what rounds to zero. The ledger's
+vector does not pass through them. `mech1.submit_u16` builds the same two
+calls (`set_mechanism_weights`, or the timelocked commit of the same vector)
+from the integers themselves; `burn_everything` keeps the float path, where
+the one weight is 1.0.
+
+Known limit: under Yuma consensus the chain itself rescales a submitted row
+so its largest weight is 65535 before storing it, and normalises the row
+when the epoch runs. The stored row is therefore proportional to the
+submitted integers (to one part in 65535 of the largest), not equal to them.
+
+Checks: `tests/test_inference_scorer.py`
+(`test_a_direct_set_hands_the_chain_exactly_the_integers`,
+`test_a_timelocked_commit_seals_exactly_the_integers`,
+`test_the_sdks_float_path_would_not_have_sent_these_integers`,
+`test_selected_the_ledgers_integers_are_what_is_submitted`,
+`test_the_sdk_still_has_what_the_integer_path_calls`).
+
+#### The mechanism-1 attack suite
+
+`python -m fugal_subnet.inference.attacks` (inside the package, so M1.1's
+"nothing else imports it" needs no exception) runs the shipped step on a
+constructed chain against hostile ledgers, a hostile store and a field that
+moves: a forged or altered manifest, another epoch's artifact or rows, a
+wrong netuid or mechanism, money that is a float, a bool, a string, negative
+or enormous, duplicate rows and duplicate fields, rows out of order or in
+another byte form, unknown fields, oversize files and rows, a total that is
+understated or above the pool, a pool that is not the chain's, a spot price
+pushed down in the pinned block, a pinned block that suits (inside the epoch, one block early,
+one block late), a UID that changed hands, an unregistered earner, one
+miner listed twice under another spelling, dust earners, a store that
+withholds or is slow or answers a compressed bomb, an empty field, a stale
+price; and the switch (M5): a
+local setting that tries to turn the scorer on, move its block or add a key
+on finney, the burn-only override after activation, an activation block that
+is not a boundary, a key used before or after its window, a schedule that
+contradicts the release or does not decide the epoch yet, a ledger after
+deactivation. (A forged or replayed schedule document is refused by the
+schedule's own fold; `tests/test_inference_activation.py` runs that fold on
+signed documents, since the package may not import it.) Each case names what it
+would gain; BLOCKED means nothing is paid on it, SURVIVED that it is scored
+and the gain did not happen, BROKEN that a miner is paid what it should not
+be. `tests/test_inference_scorer_attacks.py` holds every case and shows the
+load-bearing ones break when their rule is removed.
+
+#### The writer's own bytes
+
+Every check above runs on artifacts this repository builds for itself.
+`tests/fixtures/inference_example_epoch/` holds one epoch's five files as the
+gateway's finalizer wrote them (a constructed epoch, signed with a test key
+no release pins), and `tests/test_inference_example_epoch.py` puts those
+bytes through `artifact.verify` and `ledger_scorer.score`: the key id, the
+epoch id, the byte forms (newlines, base64), both hashes and sizes, the
+canonical rows and their order, the total, the pool figures recomputed from
+the summary's own inputs, the price as the larger of the two in `sources`,
+and a vector that sums to 65535 with the unearned part burned. Its chain is
+a made-up one, so that test stubs the chain-equality step (the pinned block's
+hash and the pool inputs are taken from the summary) and holds L3 only as
+arithmetic; the chain reads are held by `tests/test_inference_scorer_pool.py`.
+A failure there is a difference between the two sides of the contract, and
+the fixture is not what is edited.
+
+### The subnet pause (v0.10.1, owner decision 2026-11-30)
+
+`config.SUBNET_PAUSED` is a pinned constant, not an env variable. While it is
+True a validator on the release never runs an epoch: `neurons/validator._run_paused`
+sets 100% of mechanism 0 to the burn UID once an epoch (mechanism 1 pays
+nobody while the chain runs one mechanism; keep the count at 1 while paused),
+and nothing is collected, scored, revealed or digested. Every validator on
+the release sets the same vector, so they agree. Miner incentive reaches zero once
+validators holding more than half the stake (kappa) are paused. The burn
+UID is read at the current block, because a pruning node may no longer serve the
+boundary. The release that resumes the subnet sets it to False. Checked by
+`tests/test_subnet_pause.py`.

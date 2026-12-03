@@ -43,6 +43,9 @@ class HeadArtifact:
     models: list[str]       # L model IDs
     commit_hash: str        # SHA256 for dedup seniority
     success: dict | None = None
+    # A format-2 head (head_v2, from protocol v5.1.1's block): its hidden
+    # layer; W and b are then None (it has no linear rows).
+    mlp: object | None = None
 
 
 @dataclass
@@ -134,8 +137,14 @@ V4_PARAM_DTYPES = ("<f4", "<f8")
 _V4_MAX_ID_LEN = 256           # as the contract bounds a row id today
 
 
-def validate_head_v4(z: dict) -> dict:
+def validate_head_v4(z: dict, *, v2_rules: bool = False) -> dict:
     """The v4 acceptance of a head's arrays, or ValueError.
+
+    `v2_rules` (v0.12.0, head_v2.active: from protocol v5.1.1's block): a
+    format-2 head (`head_format` = 2: W1, b1, W2, b2 in place of W, b;
+    head_v2.validate) is accepted, and every head's rows are
+    capped (a linear head's W rows within head_v2.ROW_NORM_CAP_LINEAR).
+    False is the acceptance below, byte for byte.
 
     Required: every field of V4_REQUIRED_FIELDS, each as the contract checks
     it today (`contract`, `profile_id` and `backbone_revision` equal to the
@@ -148,6 +157,8 @@ def validate_head_v4(z: dict) -> dict:
     """
     from fugal_subnet.head_odds import check_head_bounds
 
+    if v2_rules and "head_format" in z:
+        return _validate_head_v2(z)
     fields = set(z)
     if not V4_REQUIRED_FIELDS <= fields or fields - V4_REQUIRED_FIELDS - V4_IGNORED_FIELDS:
         raise ValueError("unsupported head fields: "
@@ -186,12 +197,73 @@ def validate_head_v4(z: dict) -> dict:
         if key not in ("W", "b") and (a < 0).any():
             raise ValueError(f"negative {key}")
     check_head_bounds(z["W"], z["b"])
+    if v2_rules:
+        from fugal_subnet import head_v2
+        head_v2.check_row_norms("W", z["W"], head_v2.ROW_NORM_CAP_LINEAR)
     return z
 
 
-def load_head_v4(data: bytes) -> HeadArtifact:
+def _check_common_v4(z: dict) -> int:
+    """The fields a format-1 and a format-2 head share, checked alike: the
+    contract identity, provenance, cost profile id, `models` and the shapes
+    of `lam` and the optional token means. Returns the number of rows."""
+    for key, expected in (("contract", contract.CONTRACT), ("profile_id", contract.PROFILE_ID),
+                          ("backbone_revision", contract.REVISION)):
+        if contract.scalar(z, key) != expected:
+            raise ValueError(f"unsupported {key}")
+    if not contract.scalar(z, "provenance").strip():
+        raise ValueError("missing provenance")
+    if "cost_profile_id" in z:
+        cpid = contract.scalar(z, "cost_profile_id")
+        if len(cpid) != 64 or any(ch not in "0123456789abcdef" for ch in cpid):
+            raise ValueError("invalid cost profile identity")
+    models = z["models"]
+    if models.ndim != 1 or models.dtype.kind != "U" or not 1 <= len(models) <= HEAD_MAX_ROWS_V4:
+        raise ValueError(f"a v4 head carries 1 to {HEAD_MAX_ROWS_V4} rows, keyed by entry id")
+    ids = models.tolist()
+    if len(set(ids)) != len(ids) or any(not m.strip() or len(m) > _V4_MAX_ID_LEN for m in ids):
+        raise ValueError("row ids must be unique, nonempty and bounded")
+    n = len(ids)
+    for key, shape in (("lam", ()), ("mean_in_tokens", (n,)), ("mean_out_tokens", (n,))):
+        if key not in z:
+            continue
+        a = z[key]
+        if a.shape != shape or a.dtype.kind not in "fi" or not np.isfinite(a).all():
+            raise ValueError(f"invalid {key}")
+        if (a < 0).any():
+            raise ValueError(f"negative {key}")
+    return n
+
+
+def _validate_head_v2(z: dict) -> dict:
+    """A format-2 head (head_v2): the v2 fields required, the format-1
+    optional fields allowed, nothing else (never W or b)."""
+    from fugal_subnet import head_v2
+
+    fields = set(z)
+    allowed = head_v2.V2_REQUIRED_FIELDS | V4_IGNORED_FIELDS
+    if {"W", "b"} & fields:
+        raise ValueError("a head carries either W, b (format 1) or W1, b1, W2, b2 "
+                         "(head_format 2), never both")
+    if not head_v2.V2_REQUIRED_FIELDS <= fields or fields - allowed:
+        raise ValueError("unsupported head fields: "
+                         f"{sorted((head_v2.V2_REQUIRED_FIELDS - fields) | (fields - allowed))}")
+    n = _check_common_v4(z)
+    head_v2.validate(z, n)
+    return z
+
+
+def head_format(data: bytes) -> int:
+    """1 or 2: the format of a head file that loads (`load_head_v4` under the
+    v2 rules); a format-2 head is the one with a `head_format` member."""
+    return 2 if load_head_v4(data, v2_rules=True).mlp is not None else 1
+
+
+def load_head_v4(data: bytes, *, v2_rules: bool = False) -> HeadArtifact:
     """Load a protocol v4 head from raw .npz bytes: the same byte, archive and
-    no-pickle bounds as `load_head_from_npz`, then `validate_head_v4`."""
+    no-pickle bounds as `load_head_from_npz`, then `validate_head_v4`
+    (`v2_rules`: from protocol v5.1.1's block, head_v2.active; a format-2
+    head loads with W and b None and its layers in `mlp`)."""
     if not isinstance(data, (bytes, bytearray)):
         raise ValueError("a head is bytes")
     try:
@@ -203,19 +275,33 @@ def load_head_v4(data: bytes) -> HeadArtifact:
         # cannot unpack (and other errors for other damage): a v4 head the
         # reader cannot unpack is refused like any other unreadable head.
         raise ValueError(f"Head is not a readable .npz archive ({type(e).__name__}: {e})") from e
-    z = validate_head_v4(arrays)
+    z = validate_head_v4(arrays, v2_rules=v2_rules)
+    if "head_format" in z:
+        from fugal_subnet import head_v2
+        return HeadArtifact(None, None, z["models"].tolist(), "", z, mlp=head_v2.mlp_of(z))
     return HeadArtifact(z["W"], z["b"], z["models"].tolist(), "", z)
 
 
-def v4_head_verdict(head_bytes: bytes | None, state) -> str | None:
+def linear_rows(head) -> tuple:
+    """(W, b) of a linear head, or ValueError for a format-2 head: the v4-era
+    consumers that read rows directly (labels, replay, distances) take linear
+    heads only."""
+    if getattr(head, "mlp", None) is not None or getattr(head, "W", None) is None:
+        raise ValueError("a format-2 (hidden-layer) head has no linear rows; this v4-era "
+                         "path reads linear heads only")
+    return head.W, head.b
+
+
+def v4_head_verdict(head_bytes: bytes | None, state, *, v2_rules: bool = False) -> str | None:
     """None, or why a head cannot run a v4 epoch whose menu is `state`
     (a menu_state.MenuState): it does not load as a v4 head, or it has no
     row for any entry on the menu. Rows for other ids are never read, and an
-    entry with no row is the scoring rule's to price (grace, 9.1)."""
+    entry with no row is the scoring rule's to price (grace, 9.1).
+    `v2_rules`: as `load_head_v4` (from protocol v5.1.1's block)."""
     try:
         if head_bytes is None:
             raise ValueError("missing success head bytes")
-        head = load_head_v4(head_bytes)
+        head = load_head_v4(head_bytes, v2_rules=v2_rules)
     except ValueError as e:
         return f"Incompatible success head: {e}"
     ids = set(state.ids())

@@ -189,8 +189,16 @@ def axon_gate_notice(stake: float, permit: bool, threshold: float) -> str | None
     miners apply before answering a query (`neurons/miner.py`, `caller_allowed`).
     A refused query is indistinguishable from an absent miner on this side, so
     the one place it can be said is here, before the first epoch."""
-    if stake >= threshold:
+    if stake >= threshold and permit:
         return None
+    if stake >= threshold:
+        return (
+            f"This hotkey has stake {stake:.0f} on the subnet but no validator permit. "
+            "Live miners (v0.11.0 and later) answer only hotkeys that hold a permit and "
+            f"at least {threshold:.0f} stake, so until the chain grants one you receive "
+            "no proofs and see 'No valid proofs received' every epoch with no error on "
+            "either side."
+        )
     permit_note = (" A validator permit does not substitute for it."
                    if permit else "")
     return (
@@ -584,7 +592,8 @@ def _epoch_to_run(current_block: int, blocks_per_epoch: int, last_epoch_index: i
 def _epoch_boundary(subtensor, epoch_index: int, blocks_per_epoch: int,
                     activation_block: int | None,
                     v3_activation_block: int | None = None, *,
-                    v4_activation_block: int | None = None) -> tuple[int, str, str, int]:
+                    v4_activation_block: int | None = None,
+                    v5_activation_block: int | None = None) -> tuple[int, str, str, int]:
     """(boundary block, its hash, epoch id, protocol version) of an epoch.
 
     All four come from the boundary block, never the current one, so every
@@ -597,7 +606,8 @@ def _epoch_boundary(subtensor, epoch_index: int, blocks_per_epoch: int,
             epoch_id_for_block(epoch_index),
             protocol_version_for_boundary(boundary_block, activation_block,
                                           v3_activation_block,
-                                          v4_activation_block=v4_activation_block))
+                                          v4_activation_block=v4_activation_block,
+                                          v5_activation_block=v5_activation_block))
 
 
 class _SlicePlan(NamedTuple):
@@ -915,9 +925,58 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         # Protocol v4: no release schedules it on finney; another chain may
         # (FUGAL_V4_ACTIVATION_BLOCK, as v3's block before v3 was compiled).
         v4_block = _v4_activation_block(_cfg, genesis)
+        # Protocol v5 (config.v5_activation_block): never before v4.
+        v5_fn = getattr(_cfg, "v5_activation_block", None)
+        v5_block = v5_fn(genesis) if callable(v5_fn) else None
+        # v0.8.1: the block v5 reads raw commitment blocks from.
+        fix_fn = getattr(_cfg, "v5_commit_fix_block", None)
+        v5_fix_block = fix_fn(genesis) if callable(fix_fn) and v5_block is not None else None
+        # v0.11.0: the block protocol v5.1 applies from (v5_rules).
+        v51_fn = getattr(_cfg, "v5_1_block", None)
+        v51_block = v51_fn(genesis) if callable(v51_fn) and v5_block is not None else None
+        # v0.11.1: the block protocol v5.1.1 applies from (dense coverage, request
+        # updates, host tiers); never without a v5.1 block.
+        v511_fn = getattr(_cfg, "v5_1_1_block", None)
+        v511_block = (v511_fn(genesis) if callable(v511_fn) and v51_block is not None
+                      else None)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
     _check_v3_blocks_aligned(v3_block, odds_block, EPOCH_INTERVAL, menu_b_blk, v4_block)
+    if v5_block is not None:
+        # An epoch boundary in BLOCKS (blocks_per_epoch), as the v2-v4 blocks are
+        # checked: EPOCH_INTERVAL is seconds (finney 4320 s = 360 blocks).
+        from fugal_subnet.benchmarks.slicer import blocks_per_epoch, validate_activation_block
+        try:
+            validate_activation_block(v5_block, blocks_per_epoch(EPOCH_INTERVAL))
+            if v5_fix_block is not None:
+                validate_activation_block(v5_fix_block, blocks_per_epoch(EPOCH_INTERVAL))
+                if v5_fix_block < v5_block:
+                    raise ValueError(f"the v5 commit-block fix block {v5_fix_block} is before "
+                                     f"the v5 block {v5_block}")
+            if v51_block is not None:
+                validate_activation_block(v51_block, blocks_per_epoch(EPOCH_INTERVAL))
+            if v511_block is not None:
+                validate_activation_block(v511_block, blocks_per_epoch(EPOCH_INTERVAL))
+                # v0.12.0 ships v5.1 and v5.1.1 as one switch: equal blocks are allowed.
+                if v511_block < v51_block:
+                    raise ValueError(f"the v5.1.1 block {v511_block} is before the v5.1 "
+                                     f"block {v51_block}")
+                if v5_fix_block is not None and v51_block < v5_fix_block:
+                    raise ValueError(f"the v5.1 block {v51_block} is before the v5 commit-block "
+                                     f"fix block {v5_fix_block}")
+        except ValueError as e:
+            raise click.ClickException(f"v5 activation block: {e}") from e
+    if v5_block is not None:
+        logger.info("Protocol v5: from the first epoch whose boundary is at or after block %d",
+                    v5_block)
+        if v5_fix_block is not None:
+            logger.info("Protocol v5 raw commit blocks (v0.8.1): from block %d", v5_fix_block)
+        if v51_block is not None:
+            logger.info("Protocol v5.1 (v0.11.0): from the first epoch whose boundary is at or "
+                        "after block %d", v51_block)
+        if v511_block is not None:
+            logger.info("Protocol v5.1.1 (v0.11.1): from the first epoch whose boundary is at "
+                        "or after block %d", v511_block)
     if v4_block is not None:
         logger.info("Protocol v4: from the first epoch whose boundary is at or after block %d "
                     "(not a finney release: a test or local-chain override)", v4_block)
@@ -943,6 +1002,16 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         )
     my_uid = metagraph.hotkeys.index(my_hotkey)
     logger.info("Validator UID %d on %s netuid %d", my_uid, network, netuid)
+    # v0.11.0: the pause holds until protocol v5.1's block. With no v5.1 block
+    # set, a paused validator only burns (_run_paused). With the block set, it
+    # runs its epochs in full (collection, specs, seat evidence, its reveal) so
+    # the first v5.1 epochs have their specs and evidence, and burns the whole
+    # miner weight until the block (_resume_pending); from the block it pays.
+    if getattr(_cfg, "SUBNET_PAUSED", False) and v51_block is None and not check:
+        from fugal_subnet.benchmarks.slicer import blocks_per_epoch as _bpe
+        _run_paused(subtensor, wallet, netuid, metagraph, live, _bpe(EPOCH_INTERVAL),
+                    once=once)
+        return
     try:
         assert_chain_weight_parameters(subtensor, netuid, live=live)
     except RuntimeError as e:
@@ -1153,8 +1222,25 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             try:
                 v4_plan = _plan_v4.plan_v4(epoch_inputs[3][0])
                 epoch_inputs[4] = (epoch_inputs[3][0], epoch_inputs[3][1], None, None, None)
+                if v5_block is not None:
+                    # Protocol v5 keeps v4's menu and its plan on the v3 pool
+                    # (the epoch's nonce and committed slice); its exam,
+                    # coverage and gold are the v5 pool's (v5_inputs below).
+                    epoch_inputs[5] = epoch_inputs[4]
             except Exception as e:  # noqa: BLE001 - a v4 reason: refused only once v4 is due
                 v4_inputs_error = f"the v4 plan cannot be built on the v3 pool ({e})"
+    # Protocol v5 inputs: the v5 pool (loader.load_pool(5), verified against
+    # pool_manifest_v5.json) and its routing embeddings (route_text, pinned by
+    # config.EMBEDDINGS_V5_SHA256). A live validator with v5 scheduled refuses
+    # to start without them; before the pin exists ("TBD") nothing can run v5.
+    v5_inputs = None
+    if v5_block is not None:
+        try:
+            v5_inputs = _v5_load_inputs(_cfg, live=live, v51_block=v51_block)
+        except Exception as e:  # noqa: BLE001 - any failure here is a startup refusal
+            if live:
+                raise click.ClickException(f"protocol v5 inputs could not be loaded: {e}") from e
+            logger.warning("protocol v5 inputs could not be loaded (mock): %s", e)
     role_name = ("none" if role is None else "ROOT" if role.root else
                  "follower (verified)" if role.root_hotkey else "follower")
     # Protocol v4's inputs and refusals, for the READY line and the menu
@@ -1166,10 +1252,18 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         blocks_per_epoch=blocks_per_epoch_fn(EPOCH_INTERVAL), reveal_bucket=REVEAL_BUCKET,
         inputs_loaded=4 in epoch_inputs, inputs_error=v4_inputs_error,
         root_hotkeys=_cfg.root_hotkeys_v4(on_finney) if v4_block is not None else ())
+    # v0.11.0: with a v5.1 block set, the pinned backbone must be at hand (exam embeddings).
+    backbone_ok = (validator_setup.backbone_status()
+                   if v5_block is not None and v51_block is not None else None)
+    if backbone_ok is not None:
+        # Stated whether or not the line below is READY, so an operator (and the dress
+        # rehearsal) sees the backbone's own result even when something else is missing.
+        (logger.info if backbone_ok == "ok" else logger.warning)("v5.1 backbone: %s", backbone_ok)
     ready, ready_text = validator_setup.ready_line(
         entries=len(TEE_APPROVED_MEASUREMENTS), newest=setup_summary["newest"], v3=v3_status,
         archive=bool(ARCHIVE_ENDPOINTS), collateral=collateral_ok, role=role_name,
-        v4=v4_status.found, v4_missing=v4_status.missing, v4_due=v4_status.due)
+        v4=v4_status.found, v4_missing=v4_status.missing, v4_due=v4_status.due,
+        backbone=backbone_ok)
     (logger.info if ready and not v4_status.missing else logger.warning)(ready_text)
 
 
@@ -1299,7 +1393,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             root_hotkey=root_hotkey, reveal_delay=reveal_delay, live=live,
             blocks_per_epoch=blocks_per_epoch, v4_block=v4_block, state_path=STATE_PATH,
             reveal_bucket=REVEAL_BUCKET, root_hotkeys=_cfg.root_hotkeys_v4(on_finney),
-            status=v4_status, wallet=wallet)
+            status=v4_status, wallet=wallet, v511_block=v511_block)
     # Protocol v4's published set (fugal_subnet/memo_sync.py): held beside the
     # state, brought forward at every v4 boundary, folded from each reveal
     # this validator writes; the root publishes the snapshots its reveals name.
@@ -1310,7 +1404,26 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             first_epoch=v4_block // blocks_per_epoch, blocks_per_epoch=blocks_per_epoch,
             role=role, my_hotkey=my_hotkey, root_hotkey=root_hotkey,
             root_hotkeys=_cfg.root_hotkeys_v4(on_finney), reference_dir=reference_dir,
-            reveal_bucket=REVEAL_BUCKET, cfg=_cfg, state_path=STATE_PATH, menu_node=menu_node)
+            reveal_bucket=REVEAL_BUCKET, cfg=_cfg, state_path=STATE_PATH, menu_node=menu_node,
+            other_pool_ids=_v5_pool_ids(v5_inputs))
+    # Protocol v5 (fugal_subnet/v5_node.py): its state beside the validator's,
+    # and, on a follower, the reader of the root's published exam specs.
+    v5_node = None
+    if v5_block is not None:
+        v5_node = _v5_setup(subtensor=subtensor, netuid=netuid, role=role, cfg=_cfg,
+                            on_finney=on_finney, blocks_per_epoch=blocks_per_epoch,
+                            reveal_bucket=REVEAL_BUCKET, state_path=STATE_PATH)
+    # v5.1's exam remix: the exam's embeddings, agreed with the root (or None
+    # while no v5.1 block applies).
+    v5_embedder = (_v5_epoch_embedder(netuid=netuid, role=role, cfg=_cfg, on_finney=on_finney,
+                                      reveal_bucket=REVEAL_BUCKET)
+                   if v5_block is not None and v51_block is not None else None)
+    # The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): None until a
+    # release compiles its start block for this chain (finney: none yet).
+    schedule_tracker = _schedule_setup(
+        subtensor=subtensor, netuid=netuid, genesis=genesis, role=role, cfg=_cfg,
+        on_finney=on_finney, blocks_per_epoch=blocks_per_epoch, reveal_bucket=REVEAL_BUCKET,
+        state_path=STATE_PATH)
     if check:
         # Every startup check has run; nothing has been scored, committed or set.
         print(ready_text, flush=True)
@@ -1321,14 +1434,40 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         _close_chain(subtensor)
         raise SystemExit(0 if ready and not v4_status.missing else 1)
 
+    _warn_if_mechanism_1_off_while_paying()
     epoch_failed = False
+    # Mechanism 1 after a FAILED router epoch: the epoch it was last stepped
+    # for on that path, so a router epoch that keeps failing costs its retries
+    # one mechanism-1 step, not one each (see the end of the loop).
+    inference_stepped_failed = None
+    # Mechanism 1 of the last epoch, while its answer was "not yet": what the
+    # wait below needs to ask again, and when (`_inference_step`).
+    inference_retry = None
     while True:
         try:
             epoch_failed = False
+            # This pass's (epoch index, boundary block), once both and the
+            # metagraph are read: what mechanism 1 needs if the pass fails.
+            inference_epoch = None
             current_block = subtensor.get_current_block()
             epoch_index = _epoch_to_run(current_block, blocks_per_epoch, last_epoch_index, once)
             if epoch_index is None:
-                time.sleep(30)
+                # --- MECHANISM 1 (inference), while waiting for the next epoch ---
+                # An answer of "not yet" (the ledger not published, a store or
+                # chain read that failed) submitted nothing, and the last
+                # vector stays in force until something is: ask again every
+                # few blocks until the epoch is set or its deadline's guard has
+                # passed (the ledger's cutoff turns "not yet" into one all-burn
+                # before that). The step has its own time budget and starts
+                # only when that budget ends before the next boundary, and the
+                # wait is shortened by what it took, so the router's next epoch
+                # starts no later than it would have.
+                waited = 0.0
+                if _inference_retry_due(inference_retry):
+                    waited, inference_retry = _inference_step(
+                        subtensor, wallet, netuid, inference_retry[1], inference_retry[2],
+                        live, inference_retry[0], blocks_per_epoch, schedule=schedule_tracker)
+                time.sleep(max(0.0, 30 - waited))
                 continue
             if epoch_index <= last_epoch_index:
                 logger.warning("Epoch %d already processed — running again (--once)", epoch_index)
@@ -1338,13 +1477,18 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             # rules (v1 or v2).
             boundary_block, block_hash, epoch_id, protocol_version = _epoch_boundary(
                 subtensor, epoch_index, blocks_per_epoch, V2_ACTIVATION_BLOCK, v3_block,
-                v4_activation_block=v4_block,
+                v4_activation_block=v4_block, v5_activation_block=v5_block,
             )
 
             timer = EpochTimer()
+            v5_commit = None
             metagraph = subtensor.metagraph(netuid)
+            inference_epoch = (epoch_index, boundary_block)
             logger.info("=== Epoch %s (boundary block %d, hash %s, protocol v%d) ===",
                         epoch_id, boundary_block, block_hash[:16], protocol_version)
+            _schedule_epoch(schedule_tracker, epoch_index,
+                            root_fields=getattr(menu_node, "root_fields", None),
+                            netuid=netuid, reveal_bucket=REVEAL_BUCKET)
 
             # --- v4: THE EPOCH'S MENU, from the root's commitment at the boundary ---
             # MenuState(E) from the root's commitment for E - MENU_LAG, read
@@ -1541,7 +1685,23 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             # first), drawn once by the epoch's plan for every hotkey's check.
             v4_challenge_list = (
                 v4_epoch_plan.challenge_list(nonce, benchmark_pool, _cfg.SLICE_SIZE_V4)
-                if protocol_version >= 4 and v4_epoch_plan is not None else [])
+                if protocol_version == 4 and v4_epoch_plan is not None else [])
+            # v5: a node with no state or a stale one (a fresh follower, a
+            # restart after a gap) first rebuilds it from the root's reveals.
+            if protocol_version >= 5 and v5_node is not None:
+                _v5_resync(v5_node, epoch_index=epoch_index,
+                           first_epoch=v5_block // blocks_per_epoch, reference_dir=reference_dir,
+                           v51_block=v51_block)
+            # v5: the exam the TDs answer this epoch (the root's published
+            # spec), its costs, and why its items do not count here (or None).
+            v5_exam = (v5_node.exam_for(epoch_index) if protocol_version >= 5
+                       and v5_node is not None else (None, {}, "not a v5 epoch"))
+            if protocol_version >= 5:
+                logger.info("Exam for %s: %s%s", epoch_id,
+                            v5_exam[0].spec_hash()[:16] if v5_exam[0] is not None
+                            else "none (coverage only)",
+                            f"; void here: {v5_exam[2]}" if v5_exam[0] is not None
+                            and v5_exam[2] else "")
             expected_questions_hash = plan.questions_hash
             expected_question_ids = set(question_ids)
             explore_map, slice_gold = plan.explore_map, plan.slice_gold
@@ -1597,6 +1757,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             verified_heads: dict[int, bytes] = {}
             head_hashes: dict[int, str] = {}
             commit_blocks: dict[int, float] = {}
+            raw_commit_blocks: dict[int, int] = {}   # v5 (v0.8.1): the commitment's block
             n_invalid = 0
             # Kept apart from n_invalid on purpose. A proof this validator
             # could not check is not a proof it rejected, and the difference is
@@ -1650,7 +1811,26 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     n_unverifiable += 1
                     continue
                 uid_checks = checks
-                if protocol_version >= 4 and hotkey_ss58 and _offers_proof(responses[uid]):
+                if protocol_version >= 5 and hotkey_ss58 and _offers_proof(responses[uid]):
+                    # v5: this hotkey's coverage cells on the epoch's menu and
+                    # the exam cells the root's spec assigns it (I8).
+                    try:
+                        if v5_inputs is None:
+                            raise ValueError("the v5 pool and embeddings are not loaded")
+                        exp5 = _v5_expected(
+                            v4_menu.state, epoch_index=epoch_index, nonce=nonce,
+                            pool=_v5_era(v5_inputs, epoch_index).pool, hotkey=hotkey_ss58,
+                            spec=v5_exam[0], plan=v4_epoch_plan, v511_block=v511_block)
+                    except Exception as e:  # noqa: BLE001 - our expectation, not the miner's proof
+                        logger.error("UID %d: no v5 expectation could be drawn (%s: %s); its "
+                                     "proof is unchecked", uid, type(e).__name__, e)
+                        outcomes[uid] = "unverifiable"
+                        n_unverifiable += 1
+                        continue
+                    v4_expected[uid] = exp5.v4
+                    uid_checks = _v5_uid_checks(checks, exp5, slice_gold,
+                                                _v5_era(v5_inputs, epoch_index).gold)
+                elif protocol_version >= 4 and hotkey_ss58 and _offers_proof(responses[uid]):
                     # v4: this hotkey's exploration and measurement on the
                     # epoch's menu, and the gold for all of them.
                     try:
@@ -1694,10 +1874,13 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                         and (why_not := _head_within_bounds(checked.head_bytes,
                                                             protocol_version))):
                     logger.warning("UID %d proof rejected: %s", uid, why_not)
-                    checked = _Checked("invalid", checked.seniority)
+                    checked = _Checked("invalid", checked.seniority,
+                                       commit_block=checked.commit_block)
                 outcomes[uid] = checked.status
                 if checked.seniority is not None:
                     commit_blocks[uid] = checked.seniority
+                if checked.commit_block is not None:
+                    raw_commit_blocks[uid] = checked.commit_block
                 if checked.status == "invalid":
                     n_invalid += 1
                 elif checked.status == "unverifiable":
@@ -1804,6 +1987,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                            "gap_until": v2_gap_until, "anchor_at": v2_anchor_at,
                                "rules": v2_rules},
                            v2_window=v2_window, published=pub_holder)
+                # Mechanism 1 (inference): after the epoch is committed.
+                _took, inference_retry = _inference_step(
+                    subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                    blocks_per_epoch, schedule=schedule_tracker)
                 if once:
                     break
                 time.sleep(60)
@@ -1932,7 +2119,34 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             # head that routes like a senior one must beat it or it is a copy.
             burn_uid = resolve_burn_uid(subtensor, netuid, boundary_block, metagraph, live)
             v2_result = None
-            if protocol_version >= 2:
+            if protocol_version >= 5:
+                # --- PROTOCOL v5: the seat on real picks (fugal_subnet/v5_epoch.py) ---
+                # v0.8.1: raw commitment blocks from the fix block; v0.8.0's
+                # seniority keys before it (those epochs replay as published).
+                v5_blocks, raw_blocks = _v5_commit_blocks(
+                    boundary_block, v5_fix_block, seniority=commit_blocks, raw=raw_commit_blocks)
+                v2_result, uids, weights, v5_commit = _v5_score(
+                    v5_node, epoch_index=epoch_index, nonce=nonce, exam=v5_exam,
+                    state=v4_menu.state, verified_proofs=verified_proofs,
+                    verified_heads=verified_heads, head_hashes=head_hashes,
+                    coldkey_of=coldkey_of, v5_inputs=v5_inputs,
+                    commit_blocks=v5_blocks, raw_commit_blocks=raw_blocks,
+                    v51_block=v51_block, v511_block=v511_block,
+                    boundary_hash_of=_v5_boundary_hash_reader(
+                        subtensor, blocks_per_epoch, {epoch_index: str(block_hash)}),
+                    head_fetch=_v4_head_publication(netuid),
+                    epoch_embedder=v5_embedder,
+                    burn_uid=burn_uid,
+                    published=v4_view,
+                    pooled=_v4_pool(v4_menu.state, verified_proofs=verified_proofs,
+                                    expected=v4_expected, coldkey_of=coldkey_of, nonce=nonce,
+                                    flagged=frozenset(), shares=v4_shares,
+                                    dense=getattr(v5_exam[0], "coverage", None) is not None))
+                d = v2_result.decision
+                logger.info("v5 seat: %s, holder %s, history %s, paid %s, B* %s", d.event,
+                            (d.holder or "none")[:16], [h[:12] for h in d.history],
+                            sorted(h[:12] for h in d.payable), v2_result.baseline or "none")
+            elif protocol_version >= 2:
                 # --- PROTOCOL v2: the champion, its seats, and nothing else ---
                 # Shared coldkey-median cells (grades and attested tokens),
                 # the paired comparison window, the seat, and 85/10/5 across
@@ -2084,6 +2298,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                                             else _capped(uids, weights, prev_uids, prev_weights))
             if weight_capped:
                 logger.info("Weights capped vs previous epoch")
+            if _resume_pending(_cfg, v51_block, boundary_block):
+                logger.info("Paused until the v5.1 block %s: this epoch burns the whole miner "
+                            "weight", v51_block)
+                uids, weights = [burn_uid], [1.0]
 
             # --- REVEAL ---
             timer.start_phase("reveal")
@@ -2119,13 +2337,21 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 # so the menu's counts and the odds never pool differently.
                 v4_pooled = list(v2_result.pooled)
                 from fugal_subnet.v2_epoch import category_of as _category_of
+                # A v5 epoch's proofs answer v5 pool questions (exam cells and
+                # coverage), never the v4 slice's. The menu step sees them as
+                # ONE category (_v5_menu_category_of): v5 prices a pick per
+                # entry, and the pick stats allow at most PICK_MAX_CATEGORIES.
+                menu_category_of = (
+                    _v5_menu_category_of(v5_inputs) if protocol_version >= 5 else
+                    {q: _category_of(g, v4_tables.bench_category)
+                     for q, g in gold_answers.items()})
                 v4_fields, published_early, v4_deferred = _v4_menu_epoch(
                     menu_node, menu_publisher, v4_menu, epoch_index=epoch_index, nonce=nonce,
                     verified_proofs=verified_proofs, coldkey_of=coldkey_of, pooled=v4_pooled,
-                    category_of={q: _category_of(g, v4_tables.bench_category)
-                                 for q, g in gold_answers.items()},
-                    counted_heads=_v4_counted_heads(v2_result.decision.state,
-                                                    v2_result.senior_bars),
+                    category_of=menu_category_of,
+                    counted_heads=(v2_result.counted_heads if protocol_version >= 5 else
+                                   _v4_counted_heads(v2_result.decision.state,
+                                                     v2_result.senior_bars)),
                     window_epochs=CHAMPION_WINDOW_EPOCHS,
                     root=role is not None and role.root, uploader=reveal_uploader,
                     reveal_delay=reveal_delay, netuid=netuid,
@@ -2138,7 +2364,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     snapshot=pub_publisher,
                     served=sorted({str(getattr(p, "hotkey", "")) for p in verified_proofs.values()
                                    if getattr(p, "hotkey", "")}),
-                    join_audit=v4_join_audit)
+                    join_audit=v4_join_audit,
+                    ran_cost=_v51_epoch(protocol_version, epoch_index, v51_block))
 
             def write_reveal(v4_fields):
                 return reveal_epoch(
@@ -2149,6 +2376,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 exploration=exploration_for_reveal,
                 frame_excluded_coldkeys=sorted({coldkey_of[uid] for uid in suspicious}),
                 protocol_version=protocol_version,
+                v51=_v51_epoch(protocol_version, epoch_index, v51_block),
                 v2_fields=(
                     {**v2_result.reveal,
                      "frame_mix_weights": dict(sorted(mix.items())),
@@ -2168,7 +2396,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 )
             # A v4 root writes its reveal after its weights, its joins for the
             # next epoch and its menu step (below); every other reveal now.
-            reveal_ok = write_reveal(v4_fields) if v4_deferred is None else False
+            # v0.12.0: from the v5.1.1 block every v5 node writes it after the
+            # next exam spec is built on the next epoch's menu (below).
+            spec_pending = getattr(v2_result, "finish_spec", None)
+            reveal_ok = (write_reveal(v4_fields) if v4_deferred is None and spec_pending is None
+                         else False)
 
             # --- SET WEIGHTS ---
             timer.start_phase("set_weights")
@@ -2206,7 +2438,18 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                               root_fields=menu_node.root_fields, root_joins=menu_node.root_joins,
                               epoch_index=epoch_index, blocks_per_epoch=blocks_per_epoch,
                               my_hotkey=my_hotkey)
+            # --- v5 (v0.12.0): THE NEXT EXAM SPEC ON THE NEXT EPOCH'S MENU ---
+            # Root and followers alike: MenuState(k + 1) read at its boundary,
+            # its join delta applied (v5_epoch.spec_menu_epoch).
+            if spec_pending is not None:
+                timer.start_phase("v5_spec")
+                spec_pending(_v5_spec_menu(menu_node, subtensor, epoch=epoch_index + 1,
+                                           blocks_per_epoch=blocks_per_epoch))
+                timer.end_phase()
+            if v4_deferred is not None:
                 reveal_ok = write_reveal(v4_deferred())
+            elif spec_pending is not None:
+                reveal_ok = write_reveal(v4_fields)
 
             # --- PUBLISH REVEALS ---
             # Reveals old enough to be past the weight commit-reveal window go
@@ -2267,9 +2510,13 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             )
             write_epoch_log(epoch_log)
 
-            next_v2 = _next_v2_state(v2_result, v2_window, v2_seat, v2_copy,
+            next_v2 = _next_v2_state(v2_result if protocol_version < 5 else None,
+                                     v2_window, v2_seat, v2_copy,
                                      v2_window_degraded, CHAMPION_WINDOW_EPOCHS)
-            next_rules = epoch_rules if v2_result is not None else v2_rules
+            # A v5 epoch carries the v2-v4 state unchanged (it decides nothing
+            # there); its own state is v5_node's, committed below.
+            next_rules = (epoch_rules if v2_result is not None and protocol_version < 5
+                          else v2_rules)
 
             # COMMIT. The epoch is complete; only now does it become the state
             # the next epoch (or a retry of this one) starts from.
@@ -2284,6 +2531,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                            "gap_until": v2_gap_until, "anchor_at": v2_anchor_at,
                                "rules": v2_rules},
                        v2_window=v2_window, published=pub_holder)
+            if protocol_version >= 5 and v5_commit is not None:
+                v5_commit()
 
             # --- PUBLISH HEADS ---
             # Last, after the weights, the reveal and the saved state: the due
@@ -2292,6 +2541,14 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             if head_publisher is not None:
                 head_publisher.publish(epoch_index)
 
+            # --- MECHANISM 1 (inference) ---
+            # After everything of the router's: its weights, reveal, state and
+            # published heads for this epoch are done. Nothing unless the
+            # subnet runs two or more mechanisms; never raises.
+            _took, inference_retry = _inference_step(
+                subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                blocks_per_epoch, schedule=schedule_tracker)
+
         except KeyboardInterrupt:
             logger.info("Validator stopped by user")
             break
@@ -2299,11 +2556,27 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             epoch_failed = True
             logger.exception("Error in epoch")
 
+        # --- MECHANISM 1 (inference), when the router's epoch failed ---
+        # Mechanism 1's weights depend on nothing the router computes, so a
+        # router epoch that fails does not cost them: the step runs here, in
+        # the wait before the retry, which is shortened by what the step
+        # took. Once per epoch on this path, so a router epoch that fails on
+        # every retry is not slowed by a mechanism-1 submission each time; a
+        # retry that succeeds reaches the step above, which finds the weights
+        # on chain or tries again. Not before the boundary block and the
+        # metagraph were read: the step has no epoch to act on.
+        waited = 0.0
+        if _inference_due_after_failure(epoch_failed, inference_epoch, inference_stepped_failed):
+            inference_stepped_failed = inference_epoch[0]
+            waited, inference_retry = _inference_step(
+                subtensor, wallet, netuid, inference_epoch[1], metagraph, live,
+                inference_epoch[0], blocks_per_epoch, schedule=schedule_tracker)
+
         if once:
             break
 
         logger.info("Waiting for next epoch boundary (every %d blocks)...", blocks_per_epoch)
-        time.sleep(60)
+        time.sleep(max(0.0, 60 - waited))
 
     # Close the dendrite's HTTP session. Without this the process keeps a
     # non-daemon worker alive and `--once` never returns — an orchestrator or
@@ -2456,6 +2729,9 @@ class _EpochChecks(NamedTuple):
     # Protocol v4: this hotkey's expectation (tee/verify.V4Expected), passed
     # to verify_proof as `v4`; None before v4.
     v4: object | None = None
+    # Protocol v5: this hotkey's expectation (tee/verify.V5Expected), passed
+    # to verify_proof as `v5`; None before v5.
+    v5: object | None = None
 
 
 class _Checked(NamedTuple):
@@ -2469,6 +2745,7 @@ class _Checked(NamedTuple):
     seniority: float | None = None
     proof: object = None
     head_bytes: bytes | None = None
+    commit_block: int | None = None
 
 
 def _check_response(uid: int, resp, hotkey: str, committed: tuple, registration_block: int,
@@ -2490,6 +2767,7 @@ def _check_response(uid: int, resp, hotkey: str, committed: tuple, registration_
         logger.warning("UID %d: no hotkey in the metagraph; proof not checked", uid)
         return _Checked("invalid")
     weights_hash = getattr(resp, "weights_hash", "")
+    commit_block = None
 
     # The on-chain commitment, read at the boundary block. Only a head hash can
     # be committed: an empty or malformed value would compare equal to an
@@ -2501,6 +2779,7 @@ def _check_response(uid: int, resp, hotkey: str, committed: tuple, registration_
         # author keeps rank over whoever copied its previous head, and every
         # validator derives the same order (commitments.seniority_key).
         seniority = seniority_key(registration_block, committed[1])
+        commit_block = int(committed[1])
     elif checks.require_commitment:
         logger.warning(
             "UID %d proof rejected: weights_hash %s... not committed on-chain "
@@ -2515,9 +2794,9 @@ def _check_response(uid: int, resp, hotkey: str, committed: tuple, registration_
         bundle = _get_bundle_for_uid(uid, resp)
     except Exception as e:  # noqa: BLE001 - one miner, not the epoch
         logger.warning("UID %d: failed to get bundle: %s", uid, e)
-        return _Checked("invalid", seniority)
+        return _Checked("invalid", seniority, commit_block=commit_block)
     if bundle is None:
-        return _Checked("invalid", seniority)
+        return _Checked("invalid", seniority, commit_block=commit_block)
     proof, head_bytes = bundle
 
     # Defence in depth. verify_proof is contracted not to raise on miner
@@ -2542,7 +2821,8 @@ def _check_response(uid: int, resp, hotkey: str, committed: tuple, registration_
             collateral_budget=checks.collateral_budget,
             protocol_version=checks.protocol_version,
             menu=checks.menu,
-            **({"v4": checks.v4} if checks.v4 is not None else {}),
+            **({"v4": checks.v4} if checks.v4 is not None and checks.v5 is None else {}),
+            **({"v5": checks.v5} if checks.v5 is not None else {}),
         )
     except ImportError:
         raise
@@ -2551,7 +2831,7 @@ def _check_response(uid: int, resp, hotkey: str, committed: tuple, registration_
             "UID %d proof verification raised %s: %s — rejecting this "
             "miner, not the epoch", uid, type(e).__name__, e,
         )
-        return _Checked("invalid", seniority)
+        return _Checked("invalid", seniority, commit_block=commit_block)
 
     if not result.valid:
         # Not scored either way, and falls through to apply_miss like any
@@ -2570,13 +2850,13 @@ def _check_response(uid: int, resp, hotkey: str, committed: tuple, registration_
                 "as invalid; this validator never judged it",
                 uid, result.reason,
             )
-            return _Checked("unverifiable", seniority)
+            return _Checked("unverifiable", seniority, commit_block=commit_block)
         logger.warning("UID %d proof failed verification: %s", uid, result.reason)
-        return _Checked("invalid", seniority)
+        return _Checked("invalid", seniority, commit_block=commit_block)
 
     for w in result.warnings or ():
         logger.info("UID %d proof warning: %s", uid, w)
-    return _Checked("valid", seniority, proof, head_bytes)
+    return _Checked("valid", seniority, proof, head_bytes, commit_block)
 
 
 def _offers_proof(resp) -> bool:
@@ -3344,7 +3624,7 @@ def _v4_due_refusal(menu_node, live: bool) -> str | None:
 def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_hotkey,
                    reveal_delay: int, live: bool, blocks_per_epoch: int, v4_block: int,
                    state_path: str, reveal_bucket: str, root_hotkeys=None, status=None,
-                   wallet=None):
+                   wallet=None, v511_block: int | None = None):
     """The v4 menu node (and, on the root, its publisher), after the startup
     refusals of fugal_subnet/menu_publish.startup_refusals (_v4_refusals): a
     live validator that could not read or publish the menu in time does not
@@ -3360,6 +3640,8 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
     this node knows) for every epoch. `status` is _v4_status's, computed for
     the READY line; without it the refusals are computed here."""
     from fugal_subnet import menu_publish as mp
+    from fugal_subnet import menu_rules as mr
+    from fugal_subnet import menu_state as ms
     from fugal_subnet import reveal_sync
     from fugal_subnet.benchmarks.slicer import epoch_index_for_block
     from fugal_subnet.menu_state import MENU_LAG as ms_lag
@@ -3402,7 +3684,10 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
             subtensor, netuid, hotkeys, e, e * blocks_per_epoch),
         fetch_menu=(lambda h: reveal_sync.fetch_menu_bytes(h, bucket=bucket, netuid=netuid))
         if sources else None,
-        step_params=step_params,
+        step_params=(mr.menu_params_v51(step_params, v511_block)
+                     if step_params is not None else None),
+        # v0.11.1: the gated menu rules (request updates, host tiers) from v5.1.1.
+        reader_params=mr.menu_params_v51(ms.READER_PARAMS, v511_block),
         read_join=lambda e: mp.read_join_pointer(subtensor, netuid, hotkeys, e,
                                                  e * blocks_per_epoch),
         fetch_join=(lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid))
@@ -3461,10 +3746,15 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
                 my_hotkey, ())
         except Exception:  # noqa: BLE001 - seeded at the first reveal commitment instead
             have = ()
+        from fugal_subnet.protocol_schedule import POINTER_PREFIX
+        # The schedule pointer, when the root writes one, is the last field
+        # (join_step.RootFields); it is never seeded as the join pointer.
+        rest = [f for f in have[1:] if f]
         node.root_fields = join_step.RootFields(
             lambda fields: cp.set_commitment_fields(subtensor, wallet, netuid, fields),
             reveal=have[0] if len(have) >= 1 and have[0] else None,
-            join=have[1] if len(have) >= 2 and have[1] else None)
+            join=next((f for f in rest if not f.startswith(POINTER_PREFIX)), None),
+            sched=next((f for f in rest if f.startswith(POINTER_PREFIX)), None))
     node.v4_refusals = list(refusals) if live else []
     logger.info("Protocol v4 menu: %s, reading the commitments of %s", "ROOT (publishes it)"
                 if root else "follower (audits it)", root_hk)
@@ -3473,11 +3763,14 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
 
 def _v4_published_setup(*, subtensor, netuid: int, pool, first_epoch: int, blocks_per_epoch: int,
                         role, my_hotkey: str, root_hotkey, root_hotkeys, reference_dir,
-                        reveal_bucket: str, cfg, state_path: str, menu_node=None):
+                        reveal_bucket: str, cfg, state_path: str, menu_node=None,
+                        other_pool_ids=()):
     """Protocol v4's published set on this validator (memo_sync.ChainSet,
     kept beside the state file) and, on the root, the publisher of its
     snapshots (memo_sync.SnapshotPublisher, the store the menus go to):
-    (set, publisher or None).
+    (set, publisher or None). `other_pool_ids` are the v5 pool's question
+    ids when v5 is scheduled (`_v5_pool_ids`): v5 reveals publish votes on
+    them, so the kept set and the root's snapshots name them.
 
     The set advances by the root's reveal commitments read pinned at each
     boundary block, on the root as on every other validator. A reveal the
@@ -3530,7 +3823,8 @@ def _v4_published_setup(*, subtensor, netuid: int, pool, first_epoch: int, block
             check=lambda b: hashlib.sha256(b).hexdigest() == digest)
 
     chain_set = memo_sync.ChainSet(pool=pool, read_at=read_at, reveal_bytes=reveal_bytes,
-                                   snapshot=snapshot, path=state_path + memo_sync.STATE_SUFFIX)
+                                   snapshot=snapshot, path=state_path + memo_sync.STATE_SUFFIX,
+                                   other_pool_ids=other_pool_ids)
     publisher = (memo_sync.SnapshotPublisher(netuid=netuid, store=mp.GcsStore(reveal_bucket),
                                              held=lambda: chain_set.held)
                  if root and reveal_bucket else None)
@@ -3538,6 +3832,13 @@ def _v4_published_setup(*, subtensor, netuid: int, pool, first_epoch: int, block
                 "v4 boundary)" if chain_set.at is None else
                 f"read through boundary {chain_set.at}")
     return chain_set, publisher
+
+
+def _v5_pool_ids(v5_inputs) -> frozenset:
+    """The v5 pool's question ids (none when v5 is not scheduled or its
+    inputs are not loaded): what the published set may name besides the v3
+    pool's, since a v5 reveal's `votes_v5` publishes outcomes on them."""
+    return frozenset(v5_inputs.gold) if v5_inputs is not None else frozenset()
 
 
 def _v4_epoch_view(chain_set, epoch_index: int):
@@ -3783,6 +4084,563 @@ def _v4_head_publication(netuid: int):
     return publication
 
 
+def _v5_setup(*, subtensor, netuid: int, role, cfg, on_finney: bool, blocks_per_epoch: int,
+              reveal_bucket: str, state_path: str):
+    """This validator's v5_node.V5Node: its state beside the validator's
+    (`<state>.v5`), and on a follower the reader of the root's published exam
+    specs (the root's reveal of E - SPEC_LAG, as the TD reads it)."""
+    from fugal_subnet import reveal_sync, v5_node
+
+    root = role is not None and role.root
+    read = None
+    if not root:
+        hotkeys = cfg.root_hotkeys_v4(on_finney)
+        bucket = (reveal_bucket or getattr(cfg, "REFERENCE_BUCKET", "")
+                  or (reveal_sync.FINNEY_REFERENCE_BUCKET if on_finney else "")) or None
+
+        def fetch(epoch_id, sha):
+            return reveal_sync.fetch_reveal_bytes(epoch_id, sha, bucket=bucket, netuid=netuid)
+        read = v5_node.published_spec_reader(subtensor, netuid=netuid, root_hotkey=hotkeys,
+                                             blocks_per_epoch=blocks_per_epoch, fetch_reveal=fetch)
+    return v5_node.V5Node(state_path + ".v5", root=root, read_published=read)
+
+
+def _schedule_setup(*, subtensor, netuid: int, genesis, role, cfg, on_finney: bool,
+                    blocks_per_epoch: int, reveal_bucket: str, state_path: str):
+    """The protocol schedule's tracker on this validator
+    (docs/decisions/SIGNED_SCHEDULE.md), or None while no start block applies
+    (finney compiles none yet). Kept beside the state (`<state>.schedule.json`,
+    the documents it fetched in `<state>.schedule.d`); the root's own
+    candidates are the release's signed schedules and that directory's."""
+    from fugal_subnet import protocol_schedule as ps
+    from fugal_subnet import reveal_sync
+
+    from_block = cfg.schedule_from_block(genesis)
+    if from_block is None:
+        return None
+    root = role is not None and role.root
+    bucket = ((reveal_bucket if root else "") or getattr(cfg, "REFERENCE_BUCKET", "")
+              or (reveal_sync.FINNEY_REFERENCE_BUCKET if on_finney else "")) or None
+    tracker = ps.node_tracker(
+        subtensor=subtensor, netuid=netuid, genesis=genesis,
+        root_hotkeys=cfg.root_hotkeys_v4(on_finney), blocks_per_epoch=blocks_per_epoch,
+        from_block=from_block, state_path=state_path + ".schedule.json",
+        cache_dir=state_path + ".schedule.d", bucket=bucket)
+    logger.info("Protocol schedule: folded from epoch %d (block %d), lead %d epochs",
+                tracker.params["start_epoch"], from_block, tracker.lead_epochs)
+    return tracker
+
+
+def _schedule_epoch(tracker, epoch_index: int, *, root_fields=None, netuid: int,
+                    reveal_bucket: str | None) -> None:
+    """At each boundary: fold the schedule through this epoch (logged; no
+    switch reads it yet), and on the root set the pointer its next commitment
+    writes (protocol_schedule.root_pointer: a newer signed schedule once the
+    public store serves it back, else the one in force)."""
+    from fugal_subnet import protocol_schedule as ps
+
+    if tracker is None:
+        return
+    ps.advance_quietly(tracker, epoch_index)
+    if root_fields is None:
+        return
+    try:
+        documents = dict(ps.shipped_documents())
+        cache = getattr(tracker.document, "cache_dir", None)
+        if cache:
+            documents.update(ps.shipped_documents(cache))
+        fetch = ps.store_fetch(bucket=reveal_bucket or None, netuid=netuid, mirrors=())
+        pointer = ps.root_pointer(tracker, epoch=epoch_index, documents=documents,
+                                  confirm=lambda digest: fetch(digest) is not None)
+    except Exception as e:  # noqa: BLE001 - the pointer stays as it was; never the epoch
+        logger.error("Protocol schedule: the root could not choose its pointer (%s)",
+                     type(e).__name__)
+        return
+    field = pointer.field() if pointer is not None else None
+    if field != root_fields.sched:
+        logger.info("Protocol schedule: the root's commitment names %s from its next write",
+                    field or "no schedule")
+        root_fields.sched = field
+
+
+def _v5_resync(node, *, epoch_index: int, first_epoch: int, reference_dir: str | None,
+               v51_block: int | None = None) -> bool:
+    """Rebuild `node` (v5_node.V5Node.resync) when it is stale before epoch E,
+    from the root's reveals: a follower's synced reference directory first,
+    then this validator's own epoch files (the root's own). Never the epoch's
+    failure: a node that cannot rebuild scores on what it holds, logged.
+
+    v0.11.0 (a release with the v5.1 block set, `v51_block`): a follower whose
+    state after E - 1 differs from the one the root published for E - 1
+    (V5Node.diverged) also rebuilds, so a follower whose exam went void cannot
+    keep a different seat (the 2026-11-30 split)."""
+    from fugal_subnet import v5_node
+    from fugal_subnet.benchmarks.slicer import epoch_id_for_block
+    from fugal_subnet.commit_reveal import EPOCH_DIR
+
+    dirs = [d for d in (reference_dir, EPOCH_DIR) if d]
+
+    def read(e: int):
+        for d in dirs:
+            try:
+                with open(os.path.join(d, epoch_id_for_block(e), "reveal.json"), "rb") as f:
+                    return f.read()
+            except OSError:
+                continue
+        return None
+    if not node.stale(epoch_index, first_epoch):
+        if v51_block is None or node.root:
+            return False
+        raw = read(epoch_index - 1) if reference_dir else None
+        try:
+            prev = json.loads(raw) if raw else None
+        except (ValueError, RecursionError):
+            prev = None
+        if not node.diverged(epoch_index, prev if isinstance(prev, dict) else None):
+            return False
+        logger.warning("v5 state after epoch %d differs from the root's published state: "
+                       "rebuilding it from the root's reveals", epoch_index - 1)
+    try:
+        done = node.resync(v5_node.reference_reveals(read, epoch_index), epoch_index)
+    except Exception as e:  # noqa: BLE001 - scored on what it holds; logged
+        logger.error("v5 state is stale before epoch %d and could not be rebuilt from the "
+                     "root's reveals (%s: %s)", epoch_index, type(e).__name__, e)
+        return False
+    if not done:
+        logger.warning("v5 state is stale before epoch %d and the root's reveal of epoch %d is "
+                       "not held: scoring on the state as it is", epoch_index, epoch_index - 1)
+    return done
+
+
+def _v5_expected(state, *, epoch_index: int, nonce: bytes, pool: list, hotkey: str, spec, plan,
+                 v511_block: int | None = None):
+    """What one hotkey's v5 proof must hold this epoch (tee/verify.expected_v5):
+    its coverage cells and the exam cells the published spec assigns it; from
+    the v5.1.1 block its head is read under the v2 rules (head_v2.active)."""
+    from fugal_subnet.tee import verify as _verify
+
+    return _verify.expected_v5(state, epoch=epoch_index, nonce=nonce, pool=pool, hotkey=hotkey,
+                               spec=spec, index=getattr(plan, "pool_index", None),
+                               v511_block=v511_block)
+
+
+def _v5_uid_checks(checks, expected, slice_gold: dict, gold_answers: dict):
+    """One hotkey's checks in a v5 epoch: its V5Expected, its coverage as the
+    exploration, the gold for its cells, and the questions hash and set of ITS
+    exam cells (tee/verify.questions_hash_v5; [] on a coverage-only epoch).
+    A v5 TD answers no v4 slice, so the epoch's slice hash and ids never apply."""
+    from fugal_subnet.tee.verify import questions_hash_v5
+
+    return checks._replace(
+        explore_map=expected.v4.exploration, v5=expected,
+        slice_gold=_v5_gold(slice_gold, gold_answers, expected),
+        questions_hash=questions_hash_v5(expected),
+        question_ids={str(q) for q, _e in expected.exam_cells})
+
+
+def _v5_gold(slice_gold: dict, gold_answers: dict, expected) -> dict:
+    """The gold a v5 proof is graded against: the slice's, its coverage
+    questions' and its exam cells' questions'."""
+    extra = (set(expected.v4.exploration) | {q for q, _e in expected.exam_cells}
+             | {q for q, _e in (expected.dense_cells or ())})
+    return {**slice_gold, **{q: gold_answers[q] for q in sorted(extra) if q in gold_answers}}
+
+
+class _V5Scored(NamedTuple):
+    """A v5 epoch's result in the shape the loop's later steps read: the
+    reveal fields, the pooled coverage pairs the menu step reads, the heads
+    whose picks count for an entry's use (holder and history)."""
+    decision: object
+    reveal: dict
+    pooled: tuple
+    counted_heads: list
+    baseline: str
+    # v0.12.0 (v5_epoch.spec_menu_epoch, from the v5.1.1 block): the next spec
+    # is built on the next epoch's menu, read at its boundary; this finishes it
+    # (`finish_spec(menu state or None)`) before the reveal is written and the
+    # epoch committed. None: the spec is already in `reveal`.
+    finish_spec: object = None
+
+
+class _V5Inputs(NamedTuple):
+    """Protocol v5's pool inputs: the pool (the v5.1 pool, v0.11.0: verified
+    against pool_manifest_v5_1 and its v5 view against pool_manifest_v5), its
+    items by question id (every era's ids: the categories and the published
+    set read these), its routing embeddings (route_text rows), the exam part by
+    RouterArena dataset (arena_sets.partition) and the mix. `eras` serves each
+    epoch the pool of its era (arena_sets.EraPools; _v5_era): an epoch before
+    the v5.1 block draws, grades and reserves on v5's pool."""
+    pool: list
+    gold: dict
+    embeddings: object
+    exam_by_dataset: dict
+    weights_ppm: dict
+    eras: object = None
+
+
+class _V5Era(NamedTuple):
+    """One era's pool, its items by question id and its exam part."""
+    pool: list
+    gold: dict
+    exam_by_dataset: dict
+
+
+def _v5_era(v5_inputs: _V5Inputs, epoch: int) -> _V5Era:
+    """The pool epoch `epoch`'s calls are drawn, graded and reserved on
+    (arena_sets.era_of): the v5 view before the v5.1 block, the v5.1 pool from
+    it. Without eras (a test's inputs), the inputs' own pool."""
+    eras = v5_inputs.eras
+    if eras is None:
+        return _V5Era(v5_inputs.pool, v5_inputs.gold, v5_inputs.exam_by_dataset)
+    return _V5Era(*eras.view(int(epoch)))
+
+
+def _v5_cover(v5_inputs: _V5Inputs, epoch: int) -> dict:
+    """The coverage part of epoch `epoch`'s era pool by dataset
+    (arena_sets.partition): what v5.1's dense coverage draws from."""
+    from fugal_subnet.benchmarks import arena_sets
+
+    return arena_sets.partition(_v5_era(v5_inputs, epoch).pool)[1]
+
+
+def _v5_category_of(v5_inputs: _V5Inputs | None) -> dict:
+    """{question id: category} for protocol v5: every v5 pool question's
+    RouterArena dataset (arena_sets.dataset_key). One source for the seat's
+    strata (_v5_score) and the menu step's categories (summarize_epoch,
+    step_inputs): a v5 proof's exam cells and coverage pairs are v5 pool
+    questions, which the v4 gold never names. The menu step's mix stays the
+    v4 one (MenuParams.mix): categories outside it carry no weight, and with
+    none in it the plain mean is used (menu_state.weighted_token_means,
+    menu_inputs.weighted_bounds), the same on every validator."""
+    from fugal_subnet.benchmarks import arena_sets
+
+    if v5_inputs is None:
+        raise RuntimeError("protocol v5 but the v5 pool was not loaded at startup")
+    return {q: arena_sets.dataset_key(g) for q, g in v5_inputs.gold.items()}
+
+
+# v5's one menu-step category, defined in v5_epoch (MENU_CATEGORY) so the v5
+# consensus section reads it without importing this script.
+from fugal_subnet.v5_epoch import MENU_CATEGORY as V5_MENU_CATEGORY  # noqa: E402
+
+
+def _v5_menu_category_of(v5_inputs: _V5Inputs | None) -> dict:
+    """{question id: category} for the menu step in protocol v5: every v5 pool
+    question in ONE category. v5 prices a pick per entry (exam_v5.exam_picks),
+    so the menu's pick stats need no split, and RouterArena's ~25 datasets
+    would exceed menu_state.PICK_MAX_CATEGORIES. The seat's strata stay the
+    datasets (_v5_category_of)."""
+    return {q: V5_MENU_CATEGORY for q in _v5_category_of(v5_inputs)}
+
+
+def _v5_load_inputs(cfg, *, live: bool, v51_block: int | None = None) -> _V5Inputs:
+    """Load the v5 pool (the v5.1 pool and its v5 view, arena_sets.EraPools) and
+    its pinned routing embeddings (fetched from their URL when missing or
+    wrong): the v5 file (EMBEDDINGS_V5_SHA256), whose rows are the v5 view's
+    questions. An exam of an epoch at or after the v5.1 block is picked on
+    embeddings computed for it and agreed with the root (epoch_embeddings, the
+    exam remix), so no pinned file holds the v5.1 era's rows. A pin must exist:
+    "TBD" means this release cannot run protocol v5 and is refused."""
+    from fugal_subnet import validator_setup
+    from fugal_subnet.benchmarks import arena_sets
+    from fugal_subnet.benchmarks.loader import load_pool
+
+    pin_name, url_name = "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL"
+    path = os.getenv("FUGAL_EMBEDDINGS_V5_FILE", "data/embeddings/pool_v5.npz")
+    pin = getattr(cfg, pin_name, "TBD")
+    if not pin or pin == "TBD":
+        raise ValueError(f"config.{pin_name} is not pinned (TBD): this build cannot run "
+                         "protocol v5")
+    pool = load_pool(5, strict=live)
+    eras = arena_sets.EraPools(pool, v51_block)
+    logger.info(validator_setup.ensure_embeddings(path, pin, getattr(cfg, url_name, None)))
+    emb = Embeddings.load(path, pin)
+    needed = eras.pools[arena_sets.ERA_V5]
+    missing = emb.covers([q["question_id"] for q in needed])
+    if missing:
+        raise ValueError(f"the v5 embeddings file has no row for {len(missing)} pool "
+                         f"question(s), e.g. {missing[0]}")
+    exam_part, _cover = arena_sets.partition(pool)
+    logger.info("Protocol v5 inputs: pool %d questions (exam part %d; the v5 view %d), "
+                "embeddings for %d", len(pool), sum(len(v) for v in exam_part.values()),
+                len(eras.pools[arena_sets.ERA_V5]), len(emb.row))
+    return _V5Inputs(pool=pool, gold={q["question_id"]: q for q in pool}, embeddings=emb,
+                     exam_by_dataset=exam_part, weights_ppm=arena_sets.weights_ppm(), eras=eras)
+
+
+def _v5_commit_blocks(boundary_block: int, fix_block: int | None, *, seniority: dict,
+                      raw: dict) -> tuple[dict, bool]:
+    """(the commit block of each uid v5 scores the epoch at `boundary_block`
+    on, whether those are raw blocks). From the v0.8.1 fix block
+    (config.v5_commit_fix_block) a commitment's raw block (`raw`,
+    _Checked.commit_block); before it v0.8.0's v1 seniority keys
+    (`seniority`, _Checked.seniority), so those epochs replay as published."""
+    raw_blocks = fix_block is not None and int(boundary_block) >= int(fix_block)
+    return (raw if raw_blocks else seniority), raw_blocks
+
+
+def _v51_epoch(protocol_version: int, epoch_index: int, v51_block: int | None) -> bool:
+    """Whether this epoch is protocol v5.1 (v5_rules.active on a v5 epoch)."""
+    from fugal_subnet import v5_rules
+
+    return int(protocol_version) >= 5 and v5_rules.active(epoch_index, v51_block)
+
+
+class V5HeadsMissing(RuntimeError):
+    """v5.1: a seat head's bytes are not held and cannot be fetched, so this
+    node cannot build the exam spec the root builds: the epoch is not scored
+    here (the loop retries; a node that stays behind resyncs from the root)."""
+
+
+class V5EmbeddingsMissing(V5HeadsMissing):
+    """v5.1's exam remix: the exam's embeddings could not be agreed with the
+    root's (epoch_embeddings.EpochEmbeddingsUnavailable): as V5HeadsMissing, the
+    epoch is not scored here rather than on a spec the root's would not match."""
+
+
+def _v5_epoch_embedder(*, netuid: int, role, cfg, on_finney: bool, reveal_bucket: str):
+    """This validator's epoch_embeddings.EpochEmbedder (v5.1's exam remix): the
+    root publishes to its own bucket and reads back; a follower reads the root's
+    (the reference bucket, as the schedule tracker); a validator with neither
+    (a chain where it runs alone) uses its own rows."""
+    from fugal_subnet import epoch_embeddings as ee
+    from fugal_subnet import menu_publish as mp
+    from fugal_subnet import reveal_sync
+
+    root = role is not None and role.root
+    bucket = ((reveal_bucket if root else "") or getattr(cfg, "REFERENCE_BUCKET", "")
+              or (reveal_sync.FINNEY_REFERENCE_BUCKET if on_finney else "")) or None
+    if role is None or bucket is None:
+        logger.info("v5.1 exam embeddings: computed here and used as they are (no root or "
+                    "reference bucket to agree with)")
+        return ee.EpochEmbedder(netuid=netuid, root=True, solo=True)
+
+    def fetch(key):
+        return reveal_sync.fetch_object(key, bucket=bucket, limit=ee.MAX_ARTIFACT_BYTES,
+                                        check=lambda b: True)
+    publish = mp.GcsStore(bucket).put if root else None
+    logger.info("v5.1 exam embeddings: %s gs://%s", "published to" if root else "agreed with",
+                bucket)
+    return ee.EpochEmbedder(netuid=netuid, root=root, fetch=fetch, publish=publish)
+
+
+def _v5_boundary_hash_reader(subtensor, blocks_per_epoch: int, known: dict[int, str]):
+    """epoch index -> the block hash of its boundary (subtensor.get_block_hash),
+    cached in `known` ({epoch index: hash}). Raises when the chain gives none."""
+    def read(epoch: int) -> str:
+        e = int(epoch)
+        if e not in known:
+            h = subtensor.get_block_hash(e * int(blocks_per_epoch))
+            if not h:
+                raise LookupError(f"no block hash for the boundary of epoch {e}")
+            known[e] = str(h)
+        return known[e]
+    return read
+
+
+def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_proofs: dict,
+              verified_heads: dict, head_hashes: dict, coldkey_of: dict, commit_blocks: dict,
+              raw_commit_blocks: bool = True, v51_block: int | None = None,
+              v511_block: int | None = None, boundary_hash_of=None, head_fetch=None, epoch_embedder=None,
+              v5_inputs: _V5Inputs | None, burn_uid: int, pooled, published):
+    """Protocol v5's scoring of one epoch (v5_epoch): the votes of the
+    verified proofs, the seat and weights, and the spec of epoch + SPEC_LAG.
+    `published` is the epoch's published set (memo_v4.Published, the view
+    its plan drew on): the memorisation rule reads it (v5_epoch).
+    Returns (result, uids, weights, commit): `commit` advances `node` (called
+    at the loop's commit point, after the reveal and the weights).
+
+    v5.1 (from `v51_block`): `boundary_hash_of(epoch index)` gives an epoch
+    boundary's block hash (the heads' tie keys, v5_epoch.tie_key), and
+    `head_fetch(sha256)` the root's published bytes of a seat head this node
+    does not hold; when the holder's or fallback's bytes cannot be had the
+    epoch is not scored here (V5HeadsMissing) rather than scored on a spec
+    the root's would not match."""
+    from fugal_subnet import head_v2, v5_epoch, v5_rules
+    from fugal_subnet import menu_state as ms
+    from fugal_subnet.head_eval import head_format, load_head_v4
+
+    if v5_inputs is None:
+        raise RuntimeError(f"epoch {epoch_index} is protocol v5 but the v5 pool and embeddings "
+                           "were not loaded at startup")
+
+    spec, costs, void = exam
+    # v5.1 (v5_rules, keyed on this epoch, the votes' epoch): a vote's cost is
+    # the menu price of its attested tokens, and the plausibility test has a
+    # noise floor.
+    v51 = v5_rules.active(epoch_index, v51_block)
+    prices = v5_epoch.menu_prices(state) if v51 else None
+    # v5.1: a failed call is priced at what it could have produced while it ran
+    # (honest_cost), not at its unmetered 0.
+    ran = v5_epoch.menu_ran(state) if v51 else None
+    votes, cover = [], []
+    served = []
+    # v0.12.0 (from the v5.1.1 block): heads are read under the v2 rules
+    # (format 2 accepted, every head's rows capped).
+    head_rules = head_v2.active(epoch_index, v511_block)
+    for uid in sorted(verified_proofs):
+        proof, ck = verified_proofs[uid], coldkey_of.get(uid, "")
+        ex, co = v5_epoch.votes_from_proof(epoch_index, proof, ck, prices=prices, ran=ran)
+        votes += ex
+        cover += co
+        h = head_hashes.get(uid)
+        if h:
+            # v0.12.0: a format-2 head is verified only from the v5.1.1 block
+            # (head_v2.active), so before it this is always False.
+            fmt2 = False
+            if head_rules and uid in verified_heads:
+                try:
+                    fmt2 = head_format(verified_heads[uid]) == 2
+                except ValueError:
+                    fmt2 = False
+            served.append(v5_epoch.Served(h, uid, str(proof.hotkey), ck,
+                                          int(commit_blocks.get(uid, 0)), v2=fmt2))
+            if uid in verified_heads:
+                try:
+                    node.keep_head(h, verified_heads[uid])
+                except (ValueError, OSError) as e:
+                    logger.warning("UID %d: its head's bytes could not be kept (%s: %s)", uid,
+                                   type(e).__name__, e)
+    counts = spec is not None and void is None
+    record = v5_epoch.EpochRecord(
+        epoch=epoch_index, spec=spec if counts else None, costs_nd=dict(costs) if counts else {},
+        votes=tuple(votes), coverage=tuple(cover),
+        flagged=frozenset(v5_epoch.implausible(
+            votes, var_factor=v5_epoch.IMPLAUSIBLE_VAR_FACTOR_V5_1 if v51 else 1)),
+        void=None if counts or spec is None else void)
+    # The stratum of a question is its RouterArena dataset (arena_sets.dataset_key).
+    bench = _v5_category_of(v5_inputs)
+    full = [e.id for e in state.entries if ms.is_full(e)]
+    first_published = v5_epoch.published_reader(published)
+    tie_of = None
+    if v51:
+        if boundary_hash_of is None:
+            raise RuntimeError(f"epoch {epoch_index} is protocol v5.1 but no reader of "
+                               "boundary block hashes was given")
+
+        def tie_of(head, hotkey, block):
+            return v5_epoch.tie_key(boundary_hash_of(v5_epoch.tie_epoch(block)), head, hotkey)
+    # v5.1's reading of the window (None while no v5.1 block is set: v5's).
+    window_rules = None if v51_block is None else v5_epoch.WindowRules(
+        deciding_epoch=epoch_index, v51_block=v51_block,
+        old_gold=_v5_old_gold(v5_inputs), v511_block=v511_block)
+    result = v5_epoch.score_epoch(
+        epoch=epoch_index, state=node.seat, heads=node.heads, record=record,
+        window=node.records, served=served, full_entries=full,
+        stratum_of=lambda q: bench.get(q, ""), burn_uid=burn_uid,
+        first_published=first_published, raw_commit_blocks=raw_commit_blocks,
+        v51_block=v51_block, nonce=nonce, tie_of=tie_of, window_rules=window_rules,
+        v511_block=v511_block)
+    if v51:
+        # The seat follows the file: the holder's and fallback's picks are
+        # needed whether or not their miners served this epoch.
+        d0 = result.decision
+        missing = node.ensure_heads([h for h in (d0.holder, d0.fallback) if h], head_fetch)
+        if missing:
+            raise V5HeadsMissing(f"epoch {epoch_index}: the bytes of seat head(s) "
+                                 f"{[h[:16] for h in missing]} are not held here and could not "
+                                 "be fetched from the head publication; not scored here")
+    # The next exam, from the heads verified by now.
+    loaded = {}
+    for h, data in node.head_bytes.items():
+        try:
+            loaded[h] = load_head_v4(data, v2_rules=head_rules)
+        except ValueError:
+            continue
+    # The exam draws only the pool's exam part (coverage never touches it), on
+    # RouterArena's dataset shares. v5.1's exam remix (the exam's epoch at or
+    # after the block): the picks are made on embeddings agreed with the root.
+    exam_era = _v5_era(v5_inputs, epoch_index + v5_epoch.SPEC_LAG)
+    remix_on = (epoch_embedder is not None
+                and v5_rules.active(epoch_index + v5_epoch.SPEC_LAG, v51_block))
+    spec_epoch = epoch_index + v5_epoch.SPEC_LAG
+    draft = None
+    try:
+        draft = v5_epoch.spec_draft(
+            epoch=epoch_index, nonce=nonce, decision=result.decision, heads=result.heads,
+            served=served, loaded=loaded,
+            hidden_of=lambda qids: v5_inputs.embeddings.aligned(list(qids)),
+            # the exam of epoch + SPEC_LAG is called and graded on that epoch's
+            # era's pool (v0.11.0: the v5.1 pool from the v5.1 block)
+            by_dataset=_v5_era(v5_inputs, spec_epoch).exam_by_dataset,
+            weights_ppm=dict(v5_inputs.weights_ppm),
+            baseline=result.baseline,
+            first_published=first_published,
+            used=v5_epoch.spec_questions([*(s for s, _c in node.specs.values()),
+                                          *(r.spec for r in node.records), spec]),
+            v51_block=v51_block,
+            items_of=exam_era.gold.__getitem__ if remix_on else None,
+            embed_of=epoch_embedder.embed if remix_on else None,
+            # v0.11.1: the dense coverage (from the v5.1.1 block) is drawn from that
+            # era's coverage part
+            cover_by_dataset=_v5_cover(v5_inputs, spec_epoch),
+            v511_block=v511_block)
+        # v0.12.0 (v5_epoch.spec_menu_epoch): before the v5.1.1 block the spec
+        # is built here on this epoch's menu; from it, on the next epoch's
+        # menu with its joins, read at its boundary (`finish_spec`, below).
+        later = v5_epoch.spec_menu_epoch(spec_epoch, v511_block) != epoch_index
+        next_spec, next_costs = ((None, {}) if later else v5_epoch.spec_on_menu(draft, state))
+    except Exception as e:  # noqa: BLE001 - no exam then; never the epoch
+        from fugal_subnet.epoch_embeddings import EpochEmbeddingsUnavailable
+        if isinstance(e, EpochEmbeddingsUnavailable):
+            raise V5EmbeddingsMissing(f"epoch {epoch_index}: {e}; not scored here") from e
+        logger.error("Epoch %d: the exam spec of epoch %d could not be built (%s: %s); that "
+                     "epoch is coverage only", epoch_index, spec_epoch,
+                     type(e).__name__, e)
+        draft, later, next_spec, next_costs = None, False, None, {}
+    reveal = dict(result.reveal)
+    if next_spec is not None:
+        reveal.update(v5_epoch.spec_reveal(next_spec, next_costs))
+    built = {"spec": next_spec, "costs": next_costs}
+
+    def finish_spec(menu_next) -> None:
+        """The spec of epoch + SPEC_LAG on `menu_next`, MenuState(epoch + 1)
+        as the chain holds it at its boundary (None: it could not be read:
+        no spec, and that epoch is coverage only)."""
+        got, costs = None, {}
+        if menu_next is not None and int(menu_next.epoch) == epoch_index + 1:
+            try:
+                got, costs = v5_epoch.spec_on_menu(draft, menu_next)
+            except Exception as e:  # noqa: BLE001 - no exam then; never the epoch
+                logger.error("Epoch %d: the exam spec of epoch %d could not be built on the menu "
+                             "of epoch %d (%s: %s)", epoch_index, spec_epoch, epoch_index + 1,
+                             type(e).__name__, e)
+        if got is None:
+            logger.error("Epoch %d: no exam spec for epoch %d (the menu of epoch %d was not "
+                         "read); that epoch is coverage only here", epoch_index, spec_epoch,
+                         epoch_index + 1)
+            return
+        built["spec"], built["costs"] = got, costs
+        reveal.update(v5_epoch.spec_reveal(got, costs))
+        logger.info("Epoch %d: the exam spec of epoch %d is built on the menu of epoch %d "
+                    "(%d entries, %d candidate questions)", epoch_index, spec_epoch,
+                    epoch_index + 1, len(menu_next.entries), len(got.questions))
+
+    d = result.decision
+    scored = _V5Scored(decision=d, reveal=reveal, pooled=tuple(pooled),
+                       counted_heads=sorted({h for h in (d.holder, *d.history) if h}),
+                       baseline=result.baseline,
+                       finish_spec=finish_spec if (draft is not None and later) else None)
+
+    def commit():
+        node.commit(epoch_index, result, record, built["spec"], built["costs"])
+    return scored, result.uids, result.weights, commit
+
+
+# v5.1 corrects these subsets' gold; defined in v5_epoch (REGRADED_SUBSETS_V5_1),
+# as MENU_CATEGORY is, so consensus_v5 registers it without importing this script.
+from fugal_subnet.v5_epoch import REGRADED_SUBSETS_V5_1 as V51_REGRADED_SUBSETS  # noqa: E402
+
+
+def _v5_old_gold(v5_inputs) -> frozenset:
+    """The pool's question ids whose gold v5.1 corrects (by the pool item's
+    metadata ra_name, V51_REGRADED_SUBSETS)."""
+    gold = getattr(v5_inputs, "gold", None) or {}
+    return frozenset(q for q, item in gold.items()
+                     if str(((item or {}).get("metadata") or {}).get("ra_name", ""))
+                     in V51_REGRADED_SUBSETS)
+
+
 def _v4_gold(slice_gold: dict, gold_answers: dict, expected) -> dict:
     """The gold a v4 proof is graded against: the slice's, the hotkey's
     exploration questions' and the epoch's challenge list's."""
@@ -3838,19 +4696,28 @@ def _v4_odds_input(*, base, state, shares, expected: dict, verified_proofs: dict
 
 
 def _v4_pool(state, *, verified_proofs: dict, expected: dict, coldkey_of: dict, nonce: bytes,
-             flagged, shares=None) -> list:
+             flagged, shares=None, dense: bool = False) -> list:
     """The epoch's pooled exploration pairs under v4 (explore_pool.pool_pairs
     with both weight tables of the menu's shares and the v4 operator cap). A
     pair is private when its question is in that hotkey's private set
-    (V4Expected.private_ids)."""
+    (V4Expected.private_ids).
+
+    `dense` (v5.1, the epoch's spec carries dense coverage): a non-private
+    pair is a dense cell, drawn for EVERY full entry, so it weighs
+    WEIGHT_SCALE (its entry's inclusion probability is one on the dense
+    questions), not the cost shares' weight; dense cells are not private, so
+    no operator cap cuts them. The provisional entries' scattered cells keep
+    the private table."""
     from fugal_subnet import epoch_plan, explore_pool
+    from fugal_subnet.explore_weights import WEIGHT_SCALE
 
     if shares is None:
         shares = epoch_plan.explore_shares_v4(state)
     answers = _v4_answers(verified_proofs, expected, coldkey_of)
+    weights = ({e: WEIGHT_SCALE for e in state.ids()} if dense else shares.shared_weights())
     return explore_pool.pool_pairs(
         answers, nonce=nonce, coldkey_cap=explore_pool.coldkey_cap(4), flagged=flagged,
-        weights=shares.shared_weights(), private_weights=shares.private_weights())
+        weights=weights, private_weights=shares.private_weights())
 
 
 def _v4_counted_heads(seat, senior_bars) -> list[str]:
@@ -3868,7 +4735,7 @@ def _v4_menu_epoch(menu_node, menu_publisher, v4_menu, *, epoch_index: int, nonc
                    verified_proofs: dict, coldkey_of: dict, pooled, category_of: dict,
                    counted_heads, window_epochs: int, root: bool, uploader, reveal_delay: int,
                    netuid: int, commit, root_summaries=None, snapshot=None, served=(),
-                   join_audit=None) -> tuple[dict, bool, object]:
+                   join_audit=None, ran_cost: bool = False) -> tuple[dict, bool, object]:
     """Protocol v4's menu work after scoring epoch k, before reveal k is
     written: (the reveal's menu fields, whether the due reveals were already
     published this epoch, and for the root a function that makes its menu
@@ -3913,7 +4780,7 @@ def _v4_menu_epoch(menu_node, menu_publisher, v4_menu, *, epoch_index: int, nonc
                       for uid in sorted(verified_proofs)]
             summary = menu_inputs.summarize_epoch(
                 epoch_index, state_k, proofs, pooled=pooled, category_of=category_of,
-                counted_heads=counted_heads)
+                counted_heads=counted_heads, ran_cost=ran_cost)
             summary_doc = menu_inputs.summary_to_dict(summary)
             menu_node.book.keep_summary(epoch_index, summary_doc)
             if root_summaries is not None:
@@ -4007,6 +4874,36 @@ class _RootJoins:
         if int(epoch) not in self._got:
             return None
         return cp.JoinPointer(int(epoch), self._got[int(epoch)])
+
+
+def _v5_spec_menu(menu_node, subtensor, *, epoch: int, blocks_per_epoch: int,
+                  attempts: int = 10, retry_s: float = 30.0):
+    """v0.12.0: MenuState(epoch) as every node reads it at its boundary
+    (menu_publish.MenuNode.at_boundary: the root's menu commitment and its
+    join delta for `epoch`), for the exam spec of epoch + 1
+    (v5_epoch.spec_menu_epoch). Waits for the boundary block; None when the
+    menu cannot be read (the spec is then not built here). Never raises.
+    Retries for about 4.5 minutes (10 tries, 30 s apart): a node with no spec for
+    k+2 draws different candidates for k+3 and skips scoring one epoch before it
+    resyncs (rehearsal_v012, 2026-12-01), so a transient RPC error must not cost it."""
+    if menu_node is None:
+        return None
+    try:
+        wait_for_block(subtensor, int(epoch) * int(blocks_per_epoch))
+    except Exception as e:  # noqa: BLE001 - no menu, no spec; never the epoch
+        logger.error("Could not wait for the boundary of epoch %d (%s)", epoch, type(e).__name__)
+        return None
+    for i in range(int(attempts)):
+        try:
+            got = menu_node.at_boundary(int(epoch))
+            return got.state if got.state is not None else None
+        except Exception as e:  # noqa: BLE001 - a chain read that failed is retried
+            logger.warning("The menu of epoch %d could not be read at its boundary (%s: %s)%s",
+                           epoch, type(e).__name__, e,
+                           "; retrying" if i + 1 < attempts else "")
+            if i + 1 < attempts:
+                time.sleep(retry_s)
+    return None
 
 
 def _v4_served(reveal_path: str, sha256: str | None = None) -> tuple[str, ...] | None:
@@ -4141,6 +5038,7 @@ def _v4_join_step(*, subtensor, netuid: int, dendrite, menu_node, store, root_fi
         out = join_step.run_join_step(
             epoch=j, base=base.state, read=read, allowlist=allowlist, documents=docs,
             listings=listings, publish=publish, commit=root_fields.commit_join,
+            params=menu_node.reader_params,
             time_left=lambda: subtensor.get_current_block() < deadline)
         root_joins.record(j, out.pointer)
     except Exception as e:  # noqa: BLE001 - no joins this epoch, never a failed epoch
@@ -4172,7 +5070,8 @@ def _v4_join_audit(subtensor, netuid: int, *, menu_node, v4_menu, blocks_per_epo
         allowlist = (menu_node.lists.get(mr.KIND_MENU_ALLOWLIST, base.labs)
                      if base.labs.serial else None)
         return join_step.audit_join(base=base, read=read, root_delta_raw=raw,
-                                    root_pointer=pointer, allowlist=allowlist)
+                                    root_pointer=pointer, allowlist=allowlist,
+                                    params=menu_node.reader_params)
     except Exception as e:  # noqa: BLE001 - an audit that cannot run decides nothing
         logger.warning("The join audit of epoch %d could not run (%s)", v4_menu.epoch,
                        type(e).__name__)
@@ -4722,6 +5621,179 @@ def _burn_epoch_weights(subtensor, wallet, netuid, my_uid, boundary_block, metag
     except Exception as e:  # noqa: BLE001 - an epoch with no proofs must still end cleanly
         logger.error("No valid proofs: could not set the burn vector: %s", e)
     return prev_uids, prev_weights
+
+
+def _resume_pending(cfg, v51_block, boundary_block) -> bool:
+    """Whether this epoch still burns the whole miner weight under the pause:
+    SUBNET_PAUSED is set and the epoch's boundary is before protocol v5.1's
+    block (or no block is set; that case never reaches the epoch loop)."""
+    if not getattr(cfg, "SUBNET_PAUSED", False):
+        return False
+    return v51_block is None or int(boundary_block) < int(v51_block)
+
+
+def _run_paused(subtensor, wallet, netuid: int, metagraph, live: bool, blocks_per_epoch: int,
+                *, once: bool = False, sleep=time.sleep) -> None:
+    """The subnet is paused (config.SUBNET_PAUSED): nothing is collected or
+    scored, and once an epoch this validator sets 100% of mechanism 0 to the
+    burn UID. Never raises; returns only with `once`.
+
+    Mechanism 1 is not stepped: it pays nobody while the subnet runs one
+    mechanism (the owner sets the count, and keeps it at 1 while paused), and
+    only main's four call sites may step it (check_safety_invariants).
+    The burn UID is read at the current block, not the boundary: a pruning
+    node may no longer serve the boundary (finney's default keeps ~256 blocks).
+    The UID is looked up by hotkey every epoch, as a trim can renumber it.
+    """
+    from fugal_subnet.benchmarks.slicer import epoch_index_for_block
+
+    logger.warning("SUBNET PAUSED by this release: no scoring; every epoch the whole weight "
+                   "of mechanism 0 goes to the burn UID")
+    hotkey = wallet.hotkey.ss58_address
+    done = None
+    while True:
+        try:
+            block = int(subtensor.get_current_block())
+            epoch_index = epoch_index_for_block(block, blocks_per_epoch)
+            if done != epoch_index:
+                metagraph = subtensor.metagraph(netuid)
+                if hotkey not in metagraph.hotkeys:
+                    logger.error("Paused: hotkey %s is not registered on netuid %d", hotkey, netuid)
+                else:
+                    my_uid = metagraph.hotkeys.index(hotkey)
+                    burn_uid = resolve_burn_uid(subtensor, netuid, block, metagraph, live)
+                    ok, msg = set_weights_with_retry(
+                        subtensor, wallet, netuid, my_uid, [burn_uid], [1.0],
+                        deadline_block=_weights_deadline(epoch_index, blocks_per_epoch))
+                    if ok:
+                        done = epoch_index
+                        logger.info("Paused: epoch %d, all weight to burn UID %d",
+                                    epoch_index, burn_uid)
+                    else:
+                        logger.error("Paused: the burn failed: %s", msg)
+        except Exception:  # noqa: BLE001 - a paused validator keeps trying
+            logger.error("Paused: this pass failed; trying again", exc_info=True)
+        if once:
+            return
+        sleep(60)
+
+
+def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_failed) -> bool:
+    """Whether mechanism 1 is stepped after this pass of the loop, outside
+    the router's epoch: only when the router's epoch failed, only once its
+    boundary block and metagraph were read (`inference_epoch` is then
+    (epoch index, boundary block)), and once per epoch index on this path."""
+    return bool(epoch_failed and inference_epoch is not None
+                and inference_epoch[0] != stepped_failed)
+
+
+def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                    blocks_per_epoch, schedule=None) -> tuple[float, tuple | None]:
+    """Mechanism 1 (inference), once the router's epoch has ended; returns the
+    seconds it took and, when the answer was "not yet", what the loop's wait
+    needs to ask again: (epoch index, boundary block, metagraph, the
+    monotonic time from which to ask), else None.
+
+    Nothing while the subnet runs one mechanism. With two or more it submits
+    this validator's mechanism-1 weights for the epoch (fugal_subnet/inference:
+    everything to the burn UID until inference scoring exists), to the burn
+    UID the router resolves for this epoch and by the router's own deadline,
+    and skips an epoch whose mechanism-1 weights are already on chain. It
+    reads and writes nothing of mechanism 0's. Called after save_state on the
+    two paths where the router's epoch completes, so its weights, reveal and
+    state are final before this starts, in the wait before the retry when it
+    failed, and from the wait for the next epoch while an answer was "not
+    yet". The step returns inside its own time budget and does not start
+    where that budget could reach the next epoch; this never raises (I6;
+    docs/INVARIANTS.md, "Mechanism 1"). Which scorer runs is the epoch's
+    block's (`activation.select`): before the activation block the step burns
+    once and is done; from it on, a "not yet" is asked again.
+
+    `schedule` is this validator's protocol schedule tracker (None while the
+    schedule is off): mechanism 1 reads its view, which the router's loop has
+    already advanced, and never advances or writes it (M5).
+    """
+    started = None
+    try:
+        started = time.monotonic()
+        from fugal_subnet import inference
+
+        outcome = inference.epoch_step(
+            subtensor, wallet, netuid, epoch_index=epoch_index, boundary_block=boundary_block,
+            deadline_block=_weights_deadline(epoch_index, blocks_per_epoch),
+            resolve_burn_uid=lambda: resolve_burn_uid(subtensor, netuid, boundary_block,
+                                                      metagraph, live),
+            schedule_view=schedule.view if schedule is not None else None,
+        )
+        ended = time.monotonic()
+        # Five blocks between asks: the ledger is published a few blocks
+        # after the boundary, and the cutoff window is thirty blocks wide.
+        retry = ((epoch_index, boundary_block, metagraph, ended + 60.0)
+                 if getattr(outcome, "retry", False) is True else None)
+        return max(0.0, ended - started), retry
+    except Exception:  # noqa: BLE001 - mechanism 1 must never cost the router's epoch
+        try:
+            logger.warning("Mechanism 1 step failed", exc_info=True)
+            return max(0.0, time.monotonic() - started), None
+        except Exception:  # noqa: BLE001 - not even its own report may
+            return 0.0, None
+
+
+def _inference_retry_due(retry) -> bool:
+    """Whether the loop's wait asks mechanism 1 again now: an epoch whose
+    last answer was "not yet" (`_inference_step`), once its time has come."""
+    try:
+        return retry is not None and time.monotonic() >= retry[3]
+    except Exception:  # noqa: BLE001 - mechanism 1 must never cost the router's wait
+        return False
+
+
+def _mechanism_1_switch_warning(enabled: bool, log_dir: str) -> str | None:
+    """The start-up warning for a validator whose mechanism-1 step is
+    switched off while the last mechanism-1 vector it submitted pays miners,
+    or None. Read from its own log of the step (`inference.jsonl` beside the
+    epoch log): no chain read, and no import of fugal_subnet.inference."""
+    if enabled:
+        return None
+    last = None
+    try:
+        with open(os.path.join(log_dir, "inference.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(record, dict) and record.get("status") == "set":
+                    last = record
+    except OSError:
+        return None
+    if last is None:
+        return None
+    uids = list(last.get("uids") or [])
+    burn = last.get("burn_uid")
+    # A line written before the burn UID was recorded comes from the
+    # burn-everything scorer, the only one that ran then: one UID.
+    if (burn is None and len(uids) <= 1) or (burn is not None and set(uids) <= {burn}):
+        return None
+    return (f"FUGAL_INFERENCE_MECH1=0, but the last mechanism-1 vector this validator submitted "
+            f"(block {last.get('block')}, UIDs {uids}) pays miners. Switched off, the step "
+            "submits nothing, and that vector stays in force on chain and keeps paying. To stop "
+            "paying, switch the step back on with FUGAL_INFERENCE_SCORER=burn, the emergency "
+            "switch (honoured on every network, finney included): it then submits the burn "
+            "vector each epoch.")
+
+
+def _warn_if_mechanism_1_off_while_paying() -> None:
+    """At start: `_mechanism_1_switch_warning`, logged. Never raises."""
+    try:
+        from fugal_subnet.config import INFERENCE_MECH1_ENABLED
+        from fugal_subnet.epoch_logger import EPOCH_LOG_DIR
+
+        text = _mechanism_1_switch_warning(INFERENCE_MECH1_ENABLED, EPOCH_LOG_DIR)
+        if text:
+            logger.warning(text)
+    except Exception:  # noqa: BLE001, S110 - a start-up warning, nothing depends on it
+        pass
 
 
 def _capped(uids, weights, prev_uids, prev_weights):

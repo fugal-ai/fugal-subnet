@@ -574,6 +574,8 @@ def load_pool(protocol_version: int, strict: bool = True) -> list[dict]:
         return load_all_v2(strict=strict)
     if protocol_version == 3:
         return load_all_v3(strict=strict)
+    if protocol_version == 5:
+        return load_all_v5(strict=strict)
     raise ValueError(f"unknown protocol version {protocol_version!r}")
 
 
@@ -746,4 +748,87 @@ def load_all_v3(strict: bool = True) -> list[dict]:
     _verify_pool_is_large_enough_to_be_unmemorisable(pool, strict)
     if cache:
         _write_pool_cache_v2(pool, cache, protocol=3)
+    return pool
+
+
+# --- Protocol v5 pool --------------------------------------------------------
+# RouterArena's source datasets in RouterArena's proportions, RouterArena's own questions
+# excluded (benchmarks/arena_sets.py). Verified against pool_manifest_v5.json, whose content
+# hash covers every field the arena grader, the prompt and the router (route_text) read.
+
+DEFAULT_POOL_FILE_V5 = os.path.join("data", "benchmarks", "pool_v5.json.gz")
+
+
+def _verify_against_manifest_v5(pool: list[dict]) -> None:
+    """The v5.1 pool (v0.11.0) against pool_manifest_v5_1.json, and its v5 view
+    (arena_sets.view_v5: CAP_TOTAL's caps, v5's Ethics_justice gold) against
+    pool_manifest_v5.json: the pool an epoch before the v5.1 block reads must be
+    v5's to the byte."""
+    from fugal_subnet.benchmarks import arena_sets
+    for name, want, view in (
+            ("v5.1", arena_sets.manifest_v5_1(), pool),
+            ("v5 view of the v5.1", arena_sets.manifest(), arena_sets.view_v5(pool))):
+        got = arena_sets.content_hash(view)
+        if len(view) != int(want["n_questions"]) or got != want["content_hash"]:
+            raise ValueError(f"the {name} pool ({len(view)} questions, content hash "
+                             f"{got[:16]}) is not the pinned one ({want['n_questions']}, "
+                             f"{want['content_hash'][:16]})")
+
+
+def load_all_v5(strict: bool = True) -> list[dict]:
+    """The v5.1 pool (v0.11.0; an epoch reads its era's pool, arena_sets.EraPools): from
+    FUGAL_BENCHMARK_POOL_V5 or data/benchmarks/pool_v5.json.gz, else the verified cache
+    (FUGAL_POOL_CACHE_V5), else built from the pinned revisions (arena_sets.build_pool, the
+    code questions from the v3 pool). Always verified against pool_manifest_v5_1.json and
+    its v5 view against pool_manifest_v5.json: a pool that differs in any graded, prompted
+    or routed byte is refused, `strict` or not (there is no unpinned v5 pool). A v5 pool
+    file from before v0.11.0 (63,411 questions) is refused when named explicitly; at the
+    default path it is moved aside (`.pre-v51`) and the v5.1 pool built (v0.12.1)."""
+    path = os.getenv("FUGAL_BENCHMARK_POOL_V5", "").strip()
+    explicit = bool(path or os.getenv("FUGAL_POOL_FILE_V5", "").strip())
+    if not path and os.path.isfile(os.getenv("FUGAL_POOL_FILE_V5", DEFAULT_POOL_FILE_V5)):
+        path = os.getenv("FUGAL_POOL_FILE_V5", DEFAULT_POOL_FILE_V5)
+    cache = "" if path else os.getenv("FUGAL_POOL_CACHE_V5", "").strip()
+    if cache and os.path.isfile(cache):
+        try:
+            cached = _read_pool_file(cache)
+            _verify_against_manifest_v5(cached)
+            logger.info("v5 pool read from the verified cache %s (%d questions)", cache, len(cached))
+            return cached
+        except Exception as e:  # noqa: BLE001 - an unverifiable cache is rebuilt, never trusted
+            logger.warning("v5 pool cache %s failed verification (%s); rebuilding", cache, str(e)[:200])
+            try:
+                os.remove(cache)
+            except OSError:
+                pass
+    if path:
+        pool = _read_pool_file(path)
+    else:
+        from fugal_subnet.benchmarks import arena_sets
+        pool, _excluded, _weights = arena_sets.build_pool(
+            arena_sets.Fetcher(os.getenv("FUGAL_ARENA_CACHE_DIR") or None), load_all_v3(strict))
+    try:
+        _verify_against_manifest_v5(pool)
+    except ValueError as e:
+        from fugal_subnet.benchmarks import arena_sets
+        if path and len(pool) == int(arena_sets.manifest()["n_questions"]):
+            if not explicit:
+                # v0.12.1: the pre-v5.1 pool at the DEFAULT path (placed for v5, or copied
+                # forward by an in-place upgrade or the auto-updater): move it aside and
+                # build the v5.1 pool, instead of refusing to start.
+                aside = path[:-len(".json.gz")] + ".pre-v51.json.gz" \
+                    if path.endswith(".json.gz") else path + ".pre-v51"
+                os.replace(path, aside)
+                logger.warning("%s held the v5 pool from before v0.11.0 (%d questions): moved "
+                               "to %s; building the v5.1 pool", path, len(pool), aside)
+                return load_all_v5(strict)
+            # An operator who named the v5 pool file before v0.11.0: say what to do.
+            raise ValueError(
+                f"{path} holds the v5 pool from before v0.11.0 ({len(pool)} questions); "
+                "v0.11.0 reads the v5.1 pool: remove the file (and unset "
+                "FUGAL_BENCHMARK_POOL_V5 / FUGAL_POOL_FILE_V5) to build it from the pinned "
+                "sources, or put the v5.1 pool file there") from e
+        raise
+    if cache:
+        _write_pool_cache_v2(pool, cache, protocol=5)
     return pool

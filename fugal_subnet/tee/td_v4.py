@@ -267,7 +267,8 @@ def list_naming(state: ms.MenuState, *lists: menu_rules.MenuAllowlist | None
 
 
 def with_joins(state: ms.MenuState, join_pointer, join_published: bytes | None,
-               allowlist: menu_rules.MenuAllowlist | None) -> ms.MenuState:
+               allowlist: menu_rules.MenuAllowlist | None,
+               params: ms.MenuParams | None = None) -> ms.MenuState:
     """MenuState(E) from base(E) and the root's join pointer for E
     (chain_proposals.JoinPointer, or None when the root's second field names
     nothing for E): the base itself without a delta; with one, the delta's
@@ -287,7 +288,7 @@ def with_joins(state: ms.MenuState, join_pointer, join_published: bytes | None,
                                  f"{join_pointer.delta_hash[:16]} and no bytes with that hash "
                                  "were offered")
     try:
-        entries = cp.check_delta(state, bytes(join_published), allowlist)
+        entries = cp.check_delta(state, bytes(join_published), allowlist, params=params)
     except cp.DeltaStale as e:
         logger.warning("The join delta for epoch %d is stale (%s); no entry joins", state.epoch, e)
         return state
@@ -295,7 +296,7 @@ def with_joins(state: ms.MenuState, join_pointer, join_published: bytes | None,
         logger.error("ALARM: the join delta for epoch %d is refused (%s); no entry joins, as on "
                      "every node", state.epoch, e)
         return state
-    return ms.apply_joins(state, entries)
+    return ms.apply_joins(state, entries, params)
 
 
 def epoch_menu(epoch: int, *, previous: ms.MenuState | None, committed_hash: str | None,
@@ -303,8 +304,11 @@ def epoch_menu(epoch: int, *, previous: ms.MenuState | None, committed_hash: str
                allowlist: menu_rules.MenuAllowlist | None,
                device_list: menu_rules.DeviceList | None = None,
                held_allowlist: menu_rules.MenuAllowlist | None = None,
-               join_pointer=None, join_published: bytes | None = None) -> ms.MenuState:
-    """The menu the TD runs epoch `epoch` on.
+               join_pointer=None, join_published: bytes | None = None,
+               params: ms.MenuParams | None = None) -> ms.MenuState:
+    """The menu the TD runs epoch `epoch` on. `params` (v5.1:
+    menu_rules.menu_params_v51) opens the gated menu rules: request updates in
+    the epoch's joins, a signed list naming host tiers.
 
     `previous` is MenuState(epoch - 1) as this TD holds it, or None for the
     first v4 epoch, whose menu is the pinned seed. Otherwise the menu is
@@ -330,7 +334,7 @@ def epoch_menu(epoch: int, *, previous: ms.MenuState | None, committed_hash: str
     else:
         try:
             state = ms.menu_for_epoch(previous, committed_hash, published, allowlist=allowlist,
-                                      device_list=device_list)
+                                      device_list=device_list, params=params)
         except ms.MenuRefused as e:
             logger.error("ALARM: the menu committed for epoch %d is refused (%s); this epoch "
                          "runs on the carried menu, as on every node", epoch, e)
@@ -345,7 +349,7 @@ def epoch_menu(epoch: int, *, previous: ms.MenuState | None, committed_hash: str
         raise MenuRejected(f"the menu read is for epoch {state.epoch}, not {epoch}")
     try:
         state = with_joins(state, join_pointer, join_published,
-                           list_naming(state, allowlist, held_allowlist))
+                           list_naming(state, allowlist, held_allowlist), params)
     except ms.MenuUnavailable:
         raise
     except ValueError as e:
@@ -577,7 +581,8 @@ class V4Session:
                  read_anchor: Callable[[int], tuple | None] | None = None,
                  challenge: Callable[[int], ChallengeSpec | None] | None = None,
                  published=None, read_join: Callable[[int], object] | None = None,
-                 join_bytes: Callable[[str], bytes | None] | None = None):
+                 join_bytes: Callable[[str], bytes | None] | None = None,
+                 menu_params: ms.MenuParams | None = None):
         import os
 
         self.first_epoch = int(first_epoch)
@@ -615,6 +620,8 @@ class V4Session:
         # The last menu this TD accepted: the one kept on disk, if any; and
         # the few before it, in memory, so an epoch run twice (a restart in
         # the same epoch, a retry) finds the menu it follows.
+        # v5.1: the reader's params (menu_rules.menu_params_v51), or None.
+        self.menu_params = menu_params
         self.previous: ms.MenuState | None = self._load_menu()
         self._recent: dict[int, ms.MenuState] = (
             {} if self.previous is None else {self.previous.epoch: self.previous})
@@ -856,7 +863,7 @@ class V4Session:
         if previous is None:
             return dict(previous=None, committed_hash=None, published=None, allowlist=None,
                         device_list=None, held_allowlist=None, join_pointer=None,
-                        join_published=None)
+                        join_published=None, params=self.menu_params)
         committed = self._commitment(epoch)
         published = self.menu_bytes(committed) if committed is not None else None
         # Bytes from an untrusted source are looked at only when they carry
@@ -878,7 +885,8 @@ class V4Session:
                     allowlist=self._named_list(previous, published),
                     device_list=self._named_device_list(previous, published),
                     held_allowlist=self.allowlist(previous.labs),
-                    join_pointer=join, join_published=join_published)
+                    join_pointer=join, join_published=join_published,
+                    params=self.menu_params)
 
     def plan_for(self, epoch: int) -> V4Plan:
         """Epoch E's plan: `epoch_plan.plan_v4` on the pool with the
@@ -950,6 +958,8 @@ class V4EpochInputs:
     # The root's join pointer for the epoch and the delta's bytes, if any.
     join_pointer: object = None
     join_published: bytes | None = None
+    # v5.1: the reader's params (menu_rules.menu_params_v51).
+    params: ms.MenuParams | None = None
 
     def menu(self) -> ms.MenuState:
         """The epoch's menu, `epoch_menu` on these inputs: what the harness
@@ -957,7 +967,8 @@ class V4EpochInputs:
         return epoch_menu(self.epoch, previous=self.previous, committed_hash=self.committed_hash,
                           published=self.published, allowlist=self.allowlist,
                           device_list=self.device_list, held_allowlist=self.held_allowlist,
-                          join_pointer=self.join_pointer, join_published=self.join_published)
+                          join_pointer=self.join_pointer, join_published=self.join_published,
+                          params=self.params)
 
     def lab_list(self, state: ms.MenuState) -> menu_rules.MenuAllowlist | None:
         """The verified lab and host list `state` (the epoch's menu) names."""

@@ -1521,6 +1521,89 @@ FALLBACK_ENDPOINTS = [
 # outer loop so a transient websocket drop costs seconds, not the epoch.
 WEIGHTS_SET_RETRIES = int(os.getenv("FUGAL_WEIGHTS_SET_RETRIES", "3"))
 
+# --- Mechanism 1, inference (operational) ---
+# When the subnet runs two or more mechanisms, the validator also sets its
+# mechanism-1 weights each epoch (fugal_subnet/inference; everything to the
+# burn UID until inference scoring exists). It does nothing while the subnet
+# runs one mechanism. "0" switches the step off without a downgrade, should it
+# ever get in the router's way; a validator that leaves mechanism 1 unset
+# stops burning its share of that mechanism's miner emission, so off is for
+# emergencies. Operational: nothing mechanism 0 scores, reveals or digests
+# reads it (docs/INVARIANTS.md, "Mechanism 1").
+INFERENCE_MECH1_ENABLED = os.getenv("FUGAL_INFERENCE_MECH1", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+
+# --- Mechanism 1: the ledger scorer and when it is on ---
+# Which scorer decides an epoch's mechanism-1 weights is a pure function of
+# the epoch's boundary block and of values the release ships
+# (fugal_subnet/inference/activation.py; docs/INVARIANTS.md, "M5"): burn-only
+# before the activation block, the gateway's signed per-epoch ledger of
+# dollars served (inference/ledger_scorer.py) from it, burn-only again from
+# the deactivation block. On finney the blocks, the store URL and the keys are
+# the compiled values below, and a signed protocol schedule may set a block a
+# release leaves None (activation.SCHEDULE_ON, SCHEDULE_OFF). No variable can
+# turn the ledger scorer on there, move it, or point it at another key or URL.
+#
+# The one local setting finney honours is the safety valve: "burn" forces
+# burn-only on this validator whatever the release says (it can only reduce
+# payouts). Unset (the default) follows the release. "ledger" is for another
+# chain: with no FUGAL_INFERENCE_LEDGER_ON_BLOCK it turns the ledger scorer on
+# from block 0 (a rehearsal); on finney it is ignored. Any other value is
+# unset.
+INFERENCE_SCORER = os.getenv("FUGAL_INFERENCE_SCORER", "").strip().lower()
+# Finney's activation and deactivation blocks (epoch boundaries; None: not
+# scheduled by this release). Mechanism 1 only: no mechanism-0 digest covers
+# them. Set them only in a release, with the URL and a key whose window covers
+# the first ledger paid (check_safety_invariants.check_mechanism_1_activation).
+#
+# Release 0.10.0 schedules payment at 9,628,200 (epoch 26745, about
+# 2026-12-01 16:27 UTC as read at 2026-11-29 22:52 UTC), the owner's choice:
+# as early on 2026-12-01 as a 20-epoch notice allows. It is a multiple of
+# 1800, an epoch boundary both at finney's 360 blocks and at the 300 blocks
+# of the default FUGAL_EPOCH_INTERVAL that scripts/check_safety_invariants.py
+# and the tests run with. The validator tag must be pushed before block
+# 9,621,360 (epoch 26726) for 20 epochs' notice (`scripts/release.py
+# check-block 9628200`). If the subnet still runs one mechanism at the block,
+# the mechanism-1 step stops at the count, as before: nobody is paid until it
+# runs two. The ledger key's first_epoch below is the epoch before (26744).
+FINNEY_INFERENCE_LEDGER_ON_BLOCK: int | None = 9628200
+FINNEY_INFERENCE_LEDGER_OFF_BLOCK: int | None = None
+# Finney's ledger store: an https base URL; the epoch's files are read from
+# <url>/inference/v1/<epoch id>/. The store is not trusted (a ledger is
+# believed for its signature, never for where it came from); it is compiled so
+# that every validator reads the same store and a slow or withholding mirror
+# cannot make one validator burn while the others pay. None: no store.
+# Release 0.10.0: a directory on the gateway's host served by the site's
+# reverse proxy (validators read https://fugalai.com/ledger/inference/v1/<epoch id>/).
+FINNEY_INFERENCE_LEDGER_URL: str | None = "https://fugalai.com/ledger"
+# Another chain's store, and its blocks (digits; refused by name otherwise).
+# Ignored on finney, and when the chain's genesis hash cannot be read.
+INFERENCE_LEDGER_URL = os.getenv("FUGAL_INFERENCE_LEDGER_URL", "").strip()
+INFERENCE_LEDGER_ON_BLOCK_ENV = os.getenv("FUGAL_INFERENCE_LEDGER_ON_BLOCK", "").strip()
+INFERENCE_LEDGER_OFF_BLOCK_ENV = os.getenv("FUGAL_INFERENCE_LEDGER_OFF_BLOCK", "").strip()
+# The ed25519 public keys a ledger's manifest may be signed with, each with
+# the ledger epochs it signs for: {"<key_id>": {"public_key": "<64 hex>",
+# "first_epoch": <int>, "last_epoch": <int or None>}}. A ledger signed by a
+# key outside its window is refused, so the gateway's key is rotated at an
+# epoch by shipping the next key with a later first_epoch and closing the old
+# one. A trust root, compiled into the release, on every chain.
+#
+# Release 0.10.0 pins the gateway's production key: the id and public key
+# printed on the gateway's host on 2026-11-29 by the gateway's ledger-key
+# command (run by the owner).
+# first_epoch is the epoch before the activation epoch:
+# FINNEY_INFERENCE_LEDGER_ON_BLOCK // 360 - 1.
+INFERENCE_LEDGER_KEYS: dict[str, dict] = {
+    "a45aa4d1e8aeb43d": {
+        "public_key": "35820dc6c639db27b0e0825fc99ce7e0d20940f040cbfd2d73ef0a7cfa847cb5",
+        "first_epoch": 26744,
+    },
+}
+# Off finney only (a local chain's rehearsal signs its own ledger):
+# "key_id=<64 hex>[:<first epoch>[:<last epoch>]][,...]". On finney, and when
+# the chain's genesis hash cannot be read, it is ignored.
+INFERENCE_LEDGER_KEYS_ENV = os.getenv("FUGAL_INFERENCE_LEDGER_KEYS", "").strip()
+
 # --- Chain identity ---
 # Genesis block hash of Bittensor mainnet (finney). Not configurable: it is the
 # one fact about the chain a --network URL cannot disguise, and it is what
@@ -1722,3 +1805,382 @@ OPERATIONAL_ENV_VARS = (
     "FUGAL_SCORE_DIVERGENCE",
     "FUGAL_WEIGHT_DIVERGENCE",
 )
+
+# Protocol v5's environment variables, kept in their own lists: CONSENSUS_ENV_INPUTS
+# and OPERATIONAL_ENV_VARS are registered constants of the v4 consensus section
+# (consensus_v4.REGISTERED), so a name added to them would move the v4 digest
+# that v0.7.0 validators publish before the v5 block. These lists are hashed by
+# the v5 section only (consensus_v5) and classified like the two above
+# (check_safety_invariants' env classification reads all four).
+CONSENSUS_ENV_INPUTS_V5 = (
+    # Off finney only, as v4's: finney compiles FINNEY_V5_ACTIVATION_BLOCK.
+    "FUGAL_V5_ACTIVATION_BLOCK",
+    # Off finney only: the v5.1 block (finney compiles FINNEY_V5_1_BLOCK).
+    "FUGAL_V5_1_BLOCK",
+    # Off finney only: the v5.1.1 block (finney compiles FINNEY_V5_1_1_BLOCK).
+    "FUGAL_V5_1_1_BLOCK",
+    # Off finney only: where the schedule fold starts (finney compiles
+    # FINNEY_SCHEDULE_FROM_BLOCK; docs/decisions/SIGNED_SCHEDULE.md).
+    "FUGAL_SCHEDULE_FROM_BLOCK",
+)
+OPERATIONAL_ENV_VARS_V5 = (
+    # The pool is verified against pool_manifest_v5's content hash and the
+    # embeddings against EMBEDDINGS_V5_SHA256 whatever file or cache they came
+    # from; FUGAL_ARENA_CACHE_DIR is only where a build downloads its sources.
+    "FUGAL_BENCHMARK_POOL_V5",
+    "FUGAL_POOL_FILE_V5",
+    "FUGAL_POOL_CACHE_V5",
+    "FUGAL_ARENA_CACHE_DIR",
+    "FUGAL_EMBEDDINGS_V5_FILE",
+    # v0.12.0, read by neurons/miner.py: whether the miner proposes the newest
+    # admissible model each epoch (fugal_subnet/auto_propose.py). A proposal is
+    # judged by the root under every rule, as one an operator typed.
+    "FUGAL_AUTO_PROPOSE",
+)
+
+# Mechanism 1's consensus inputs, in a list of their own: CONSENSUS_ENV_INPUTS
+# is hashed by the v4 section and CONSENSUS_ENV_INPUTS_V5 by the v5 section,
+# and mechanism 1 is in neither, so adding a name here moves no digest a
+# mechanism-0 epoch publishes. Classified like the lists above
+# (check_safety_invariants' env classification reads this one too).
+CONSENSUS_ENV_INPUTS_MECH1 = (
+    # The inference relay's approved entries (fugal_subnet/inference/approved.py):
+    # the published list, as FUGAL_TEE_MEASUREMENTS is the router miner's, and
+    # never mixed with it (docs/APPROVED_ENTRY_ROTATION.md, "Relay image list").
+    "FUGAL_INFERENCE_TEE_MEASUREMENTS",
+    # Off finney only: another chain's ledger-scorer activation and
+    # deactivation blocks (finney compiles FINNEY_INFERENCE_LEDGER_ON_BLOCK
+    # and _OFF_BLOCK, and ignores these; inference/activation.py).
+    "FUGAL_INFERENCE_LEDGER_ON_BLOCK",
+    "FUGAL_INFERENCE_LEDGER_OFF_BLOCK",
+)
+
+# Mechanism 1's operational variables, in a list of their own for the same
+# reason: OPERATIONAL_ENV_VARS is hashed by the v4 section and
+# OPERATIONAL_ENV_VARS_V5 by the v5 section, and mechanism 1 is in neither.
+# No digest a mechanism-0 epoch publishes covers this list, so adding a
+# mechanism-1 name never moves one (tests/test_inference_mech1.py holds that).
+# Classified like the lists above: check_safety_invariants' env classification
+# reads all six.
+OPERATIONAL_ENV_VARS_MECH1 = (
+    # Whether the validator sets mechanism-1 weights at all (above).
+    "FUGAL_INFERENCE_MECH1",
+    # The ledger scorer: the operator's burn-only valve (and, off finney, the
+    # rehearsal switch), and (off finney only) where the ledger is read from
+    # and a rehearsal's signing keys.
+    "FUGAL_INFERENCE_SCORER",
+    "FUGAL_INFERENCE_LEDGER_URL",
+    "FUGAL_INFERENCE_LEDGER_KEYS",
+)
+
+
+# --- v5 ---
+# Protocol v5 (~/fugal-v2-handoff/v5/DESIGN.md; docs/INVARIANTS.md, the v5
+# entries): a head is scored on the value of its real picks the way
+# RouterArena scores a router, S = accuracy - ln(mean cost per query) /
+# k (arena_score.k_pair), paired against the holder and the best single entry on the same
+# exam questions, with labels voted by other operators (arena_score.py,
+# exam_v5.py). Nothing before the v5 block reads these.
+#
+# Activation: as v4's. Finney's block is compiled (None: no release schedules
+# v5) and the variable may only repeat it there; another chain reads
+# FUGAL_V5_ACTIVATION_BLOCK. Never before v4.
+FINNEY_V5_ACTIVATION_BLOCK: int | None = 9585720
+# v0.8.1: from this block (an epoch boundary) v5 records a head's RAW
+# commitment block (v0.8.0 passed the v1 seniority key, registration x 10^10 +
+# commit), and turns a block into its epoch with blocks_per_epoch (v0.8.0
+# divided by EPOCH_INTERVAL, which is seconds). Before it, v0.8.0's arithmetic,
+# so every earlier v5 epoch replays as published. Another chain applies the
+# fix from its v5 block (v5_commit_fix_block).
+FINNEY_V5_COMMIT_FIX_BLOCK: int | None = 9587520
+# v0.11.0, protocol v5.1 (docs/decisions/OWNER_DECISIONS.md, 2026-11-29): from
+# this block (an epoch boundary) the v5.1 rules apply (fugal_subnet/v5_rules.py):
+# the seat follows the router file, a holder's update takes the seat when first
+# verified, cost is the menu price of attested tokens, and the rest listed
+# there. Before it every v5 epoch replays as published. None until a release
+# compiles it; another chain reads FUGAL_V5_1_BLOCK (as the v5 block).
+FINNEY_V5_1_BLOCK: int | None = 9642240
+_v5_1 = os.getenv("FUGAL_V5_1_BLOCK", "").strip()
+V5_1_BLOCK_ENV: int | None = None
+V5_1_BLOCK_MALFORMED: str | None = None
+if _v5_1:
+    _v5_1_digits = _v5_1[1:] if _v5_1.startswith("-") else _v5_1
+    if _v5_1_digits.isascii() and _v5_1_digits.isdigit():
+        V5_1_BLOCK_ENV = int(_v5_1)
+    else:
+        V5_1_BLOCK_MALFORMED = _v5_1
+# v0.11.1, protocol v5.1.1 (docs/decisions/OWNER_DECISIONS.md, 2026-12-01): from
+# this block (an epoch boundary strictly after FINNEY_V5_1_BLOCK) dense coverage
+# (dense_coverage.active), re-pinning an entry's hosts by a request update
+# (menu_rules.repin_first_epoch) and signed host service tiers
+# (menu_rules.tier_first_epoch) apply. Before it a v5.1 epoch is v0.11.0's byte for
+# byte. None until a release compiles it; another chain reads FUGAL_V5_1_1_BLOCK.
+FINNEY_V5_1_1_BLOCK: int | None = 9642240
+_v5_1_1 = os.getenv("FUGAL_V5_1_1_BLOCK", "").strip()
+V5_1_1_BLOCK_ENV: int | None = None
+V5_1_1_BLOCK_MALFORMED: str | None = None
+if _v5_1_1:
+    _v5_1_1_digits = _v5_1_1[1:] if _v5_1_1.startswith("-") else _v5_1_1
+    if _v5_1_1_digits.isascii() and _v5_1_1_digits.isdigit():
+        V5_1_1_BLOCK_ENV = int(_v5_1_1)
+    else:
+        V5_1_1_BLOCK_MALFORMED = _v5_1_1
+# --- v5.1 seat constants (seat_v5) ---
+# v5.1 (owner, 2026-11-29; docs/decisions/OWNER_DECISIONS.md): every seat
+# comparison (a take, a holder's update, its fallback, the bound over B*) is
+# decided on at least this many paired questions (v5: N_MIN_V5 = 2000), so a
+# clearly better router wins about twice as soon. N0 is unchanged.
+N_MIN_V5_1 = 1000
+# How many heads the seat remembers having reverted from (most recent first):
+# a reverted head cannot come back by the holder's update path.
+SEAT_REVERTED_MAX_V5_1 = 8
+# --- v5.1 exam, vote and cost constants (exam_v5, v5_epoch) ---
+# The plausibility test's variance multiplier from v5.1 (v5_epoch.implausible):
+# on the published v5 votes (e26600-e26706, 537 coldkey-epochs with >= 8
+# shared cells) the statistic's sd is ~1.23 and its largest |z| 5.97, so at
+# z = 4 four honest-looking coldkey-epochs were flagged; x 5/2 (z_eff ~6.3)
+# flags none of them. An exact fraction (canonical text).
+IMPLAUSIBLE_VAR_FACTOR_V5_1 = "5/2"
+# --- v5.1 pool constants (benchmarks.arena_sets) ---
+_v5_activation = os.getenv("FUGAL_V5_ACTIVATION_BLOCK", "").strip()
+V5_ACTIVATION_BLOCK_ENV: int | None = None
+V5_ACTIVATION_BLOCK_MALFORMED: str | None = None
+_v5_digits = _v5_activation[1:] if _v5_activation.startswith("-") else _v5_activation
+if _v5_digits.isascii() and _v5_digits.isdigit():
+    V5_ACTIVATION_BLOCK_ENV = int(_v5_activation)
+elif _v5_activation:
+    V5_ACTIVATION_BLOCK_MALFORMED = _v5_activation
+# RouterArena's exchange rate between accuracy and cost, per compared pair
+# (arena_score.k_pair): Arena(a, c) = 100 (1 + b) a C / (b a + C), b = 0.1,
+# C = log2(200 / c) / log2(200 / 0.0044) with c the cost per 1K queries
+# clamped to [$0.0044, $200]; its local trade-off between accuracy and
+# ln(cost) is k = C^2 ln2 log2(200 / 0.0044) / (b a^2). C is evaluated at the
+# pair's logarithmic-mean pick cost (label-free), a at this reference
+# accuracy (RouterArena's routers run at 0.79-0.86). Re-derived each release.
+ARENA_A_REF_V5 = "82/100"
+# One epoch's exam: at most this many questions, the first
+# EXAM_BASELINE_QUESTIONS_V5 of them also labelled for the best single entry.
+# Every exam question carries B*'s cell: the seat's bound over B* needs
+# N_MIN_V5 paired questions, and at 100 a question an epoch no seat could fill
+# for ~21 epochs after the first exam (about a day); at the full exam it fills
+# in a few epochs, for about $0.2 more a hotkey-epoch.
+EXAM_QUESTIONS_V5 = 500
+EXAM_BASELINE_QUESTIONS_V5 = 500
+# Distinct coldkeys that vote on each exam cell (one hotkey each).
+EXAM_VOTES_V5 = 3
+# Exam calls one verified hotkey makes per epoch (the budget that sizes the
+# exam: cells x votes <= this x hotkeys), and its coverage calls.
+EXAM_CALLS_PER_HOTKEY_V5 = 320
+COVERAGE_CALLS_V5 = 48
+# The seat's evidence window, minimum paired questions and the bound's n0.
+WINDOW_EPOCHS_V5 = 48
+N_MIN_V5 = 2000
+N0_V5 = 2000
+# Margins in S-points (exact Fractions): a challenger must beat the holder
+# by TAKE_MARGIN_V5; a same-coldkey successor replaces its own holder unless
+# it is SHOWN worse: the holder's bound over it passes -UPGRADE_MARGIN_V5
+# (+1/4; never before N_MIN_V5 paired questions). The successor must also be
+# payable (its bound over the best single entry passes 0).
+TAKE_MARGIN_V5 = "1/4"
+UPGRADE_MARGIN_V5 = "-1/4"
+# The share of the miner emission v5 pays out (owner decision 2026-11-24):
+# the seat vector (85/10/5 to the holder and history) is scaled by this, and
+# the rest goes to the burn uid every epoch. 1/2 = miners keep half of their
+# 41%; the other half burns.
+MINER_PAID_FRACTION_V5 = "1/2"
+# The subnet pause (owner decision 2026-11-30). While True and no protocol
+# v5.1 block is set, a validator on this release scores nothing: every epoch it
+# sets 100% of mechanism 0 to the burn uid (neurons/validator._run_paused).
+# v0.11.0 (owner decision 2026-12-01): the pause ends at the v5.1 block. With
+# FINNEY_V5_1_BLOCK set, the validator runs its epochs in full before the block
+# (specs, seat evidence, reveals) and burns the whole miner weight
+# (neurons/validator._resume_pending); from the block it pays under v5.1. Not an
+# env variable: a release sets it.
+SUBNET_PAUSED = True
+# Contenders scored per epoch (the newest standing head per coldkey).
+CONTENDERS_MAX_V5 = 24
+# The spec of epoch E's exam is published in the root's reveal of E - this.
+SPEC_LAG_V5 = 2
+# A v5 head's own lam (the price a pick weighs cost at): in (0, this].
+HEAD_LAM_MAX_V5 = 10000
+# v0.12.0, head format 2 (fugal_subnet/head_v2.py; from protocol v5.1.1's block,
+# config.v5_1_1_block): every head row's L2 norm is capped, checked exactly at load
+# (a head over a cap is refused). A linear head: each row of W. A hidden-layer head:
+# each row of W1 (a hidden unit) and of W2 (an entry's output row). Exact rationals
+# as strings (Fraction). Set 2026-12-01 from the RouterArena projection (771 unseen
+# questions): capped linear 79.10; capped 64-wide hidden layer 79.04 at cap 3,
+# 78.10 at cap 5; on the pool a memoriser's edge at cap 3 is +1.5 points.
+HEAD_ROW_NORM_CAP_LINEAR = "10"
+HEAD_ROW_NORM_CAP_HIDDEN = "3"
+# A hidden-layer (format 2) head is examined and its results published from the
+# v5.1.1 block, and cannot hold or take the seat until this many epochs after the
+# block's first epoch (seat_v5.SeatRules.v2_trial). 0 (owner, 2026-12-02): no trial.
+# Format 2 was verified across x86/aarch64, against fugal-core and in both
+# rehearsals, and every current head is refused at the switch anyway (row-norm
+# caps), so a trial would only tilt the restart toward linear heads. The mechanism
+# stays, tested, should a later format need one.
+HEAD_V2_TRIAL_EPOCHS = 0
+# Labels are integers 0..Y_SCALE_V5 (RouterArena metrics may be fractional).
+Y_SCALE_V5 = 10000
+# A TD's exam/coverage calls: none starts later than EXAM_BUDGET_S_V5 seconds
+# after the epoch's first call and none waits longer than
+# EXAM_CALL_DEADLINE_S_V5, so the proof is ready before the validators'
+# collection (boundary + half of a 360-block epoch, ~36 minutes). Operational
+# for the TD; a call past either is recorded not_started or failed.
+EXAM_BUDGET_S_V5 = 1200
+EXAM_CALL_DEADLINE_S_V5 = 600
+# B* (the best single full entry, by RouterArena's score on the window's
+# coverage votes) is chosen only among entries with at least this many votes.
+BASELINE_MIN_PAIRS_V5 = 100
+# The exam draws only the pool's unpublished reserve (no exam question's
+# labels are public when it is drawn: the memorisation rule, v5_epoch), and
+# ceil(R / FRESH_RESERVE_EPOCHS_V5) of it an epoch (at most EXAM_QUESTIONS_V5),
+# so the reserve shrinks by about 1/240 an epoch: a 60,000-question reserve
+# gives 250 an epoch at first and keeps 37% of itself after 12 days. A release
+# that adds questions raises it at once.
+FRESH_RESERVE_EPOCHS_V5 = 240
+# The v5 pool (benchmarks/arena_sets.py, pinned by pool_manifest_v5.json) is
+# split once, by a keyed hash of each question id (arena_sets.in_coverage),
+# into the exam part and the coverage part (this share of it). Exams draw only
+# the exam part's unpublished reserve; coverage (the training labels every
+# miner buys) draws only the coverage part and reuses it freely. Coverage
+# labels therefore never shrink the exam's reserve and the memorisation rule
+# needs nothing from them.
+COVERAGE_PARTITION_V5 = "1/5"
+# The v5 pool's routing embeddings: one row per question of route_text (the
+# question without RouterArena's instruction template, arena_sets.route_text),
+# built like the v3 file (one prompt per row, batch 1, one thread). 63,411
+# rows x 1024; built 2026-11-24 on two CPU types, a 24-row sample recomputed
+# bit for bit on a third. Published at the URL below; the hash is what is trusted.
+EMBEDDINGS_V5_SHA256: str = "3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04"
+EMBEDDINGS_V5_URL: str | None = (
+    "https://storage.googleapis.com/fugal-reveals/embeddings/v5/embeddings-3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04.npz")
+# v0.11.0, protocol v5.1: the v5.1 pool's routing embeddings
+# (arena_sets.CAP_TOTAL_V5_1). Its rows for the v5 pool's 63,411 questions are
+# the v5 file's, copied byte for byte (so a pick before the v5.1 block is the
+# same on either file); only the new questions' rows are computed, by the same
+# method. "TBD" until the file is built and published: a node with a v5.1 block
+# refuses to start without it (validator._v5_load_inputs).
+EMBEDDINGS_V5_1_SHA256: str = "TBD"
+EMBEDDINGS_V5_1_URL: str | None = None
+
+
+def v5_1_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5.1 applies from (FINNEY_V5_1_BLOCK on finney;
+    FUGAL_V5_1_BLOCK on any other chain), or None: v5.1 is off."""
+    if V5_1_BLOCK_MALFORMED is not None:
+        raise ValueError(f"FUGAL_V5_1_BLOCK={V5_1_BLOCK_MALFORMED!r} is not a block number")
+    return _chain_block(genesis_hash, FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, "FUGAL_V5_1_BLOCK")
+
+
+def v5_1_1_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5.1.1 (v0.11.1: dense coverage, request updates, host
+    service tiers) applies from (FINNEY_V5_1_1_BLOCK on finney; FUGAL_V5_1_1_BLOCK on
+    any other chain), or None: those rules are off. Never without a v5.1 block."""
+    if V5_1_1_BLOCK_MALFORMED is not None:
+        raise ValueError(f"FUGAL_V5_1_1_BLOCK={V5_1_1_BLOCK_MALFORMED!r} is not a block number")
+    return _chain_block(genesis_hash, FINNEY_V5_1_1_BLOCK, V5_1_1_BLOCK_ENV,
+                        "FUGAL_V5_1_1_BLOCK")
+
+
+def v5_commit_fix_block(genesis_hash: str | None) -> int | None:
+    """The block v0.8.1's commit-block fix applies from (FINNEY_V5_COMMIT_FIX_BLOCK
+    on finney; any other chain's v5 block: the fix from its first v5 epoch)."""
+    if genesis_hash is not None and str(genesis_hash).lower() != FINNEY_GENESIS_HASH.lower():
+        return v5_activation_block(genesis_hash)
+    return FINNEY_V5_COMMIT_FIX_BLOCK
+
+
+def v5_activation_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5 applies from on this chain, or None. As
+    v4_activation_block: finney's is compiled and the variable may only repeat
+    it; another chain reads it; a malformed value is refused by name except on
+    finney while no release compiles a v5 block. Never before v4."""
+    malformed = V5_ACTIVATION_BLOCK_MALFORMED
+    if malformed is not None:
+        known_finney = (genesis_hash is not None
+                        and str(genesis_hash).lower() == FINNEY_GENESIS_HASH.lower())
+        if known_finney and FINNEY_V5_ACTIVATION_BLOCK is None:
+            return None
+        raise ValueError(f"FUGAL_V5_ACTIVATION_BLOCK={malformed!r} is not a block number "
+                         "(digits only). Unset it or set the block.")
+    block = _chain_block(genesis_hash, FINNEY_V5_ACTIVATION_BLOCK, V5_ACTIVATION_BLOCK_ENV,
+                         "FUGAL_V5_ACTIVATION_BLOCK")
+    if block is not None:
+        v4 = v4_activation_block(genesis_hash)
+        if v4 is None or block < v4:
+            raise ValueError(f"the v5 activation block ({block}) must not be before the v4 "
+                             f"activation block ({v4})")
+    return block
+
+
+# --- The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md) ---
+# A switch whose code ships in a release may take its block from a signed
+# schedule instead of this file: the owner signs the document, the root names
+# it in its commitment (`sched:<serial>:<sha256>`), and every node folds the
+# root's pointer from SCHEDULE_FROM_BLOCK on (protocol_schedule.fold), so a
+# date moves with no new image or compose. Off until a release compiles
+# FINNEY_SCHEDULE_FROM_BLOCK (None: nothing reads or writes the pointer on
+# finney); another chain reads FUGAL_SCHEDULE_FROM_BLOCK, as the activation
+# blocks above. A malformed value is kept aside, as v4's, and refused by name
+# where it is read (schedule_from_block).
+FINNEY_SCHEDULE_FROM_BLOCK: int | None = None
+_schedule_from = os.getenv("FUGAL_SCHEDULE_FROM_BLOCK", "").strip()
+SCHEDULE_FROM_BLOCK_ENV: int | None = None
+SCHEDULE_FROM_BLOCK_MALFORMED: str | None = None
+_schedule_digits = _schedule_from[1:] if _schedule_from.startswith("-") else _schedule_from
+if _schedule_digits.isascii() and _schedule_digits.isdigit():
+    SCHEDULE_FROM_BLOCK_ENV = int(_schedule_from)
+elif _schedule_from:
+    SCHEDULE_FROM_BLOCK_MALFORMED = _schedule_from
+# A schedule named at epoch e may set, move or remove only blocks at or after
+# the boundary of e + SCHEDULE_LEAD_EPOCHS (both the old and the new block),
+# so an activation that has passed, or is closer than this, never moves. It
+# is also how stale a node's schedule may be: a fold through epoch S decides
+# every epoch before S + SCHEDULE_LEAD_EPOCHS. Consensus; compiled only.
+SCHEDULE_LEAD_EPOCHS = 2
+# The switches whose block may come from the schedule: name -> the block this
+# release compiles for finney (None: the schedule decides). A compiled block
+# takes precedence, and a schedule that names it with another block stops the
+# node (switch_block). A release that ships a switch's code registers it here
+# with None; none does yet.
+SCHEDULE_SWITCHES: dict[str, int | None] = {}
+
+
+def schedule_from_block(genesis_hash: str | None) -> int | None:
+    """The block from which this chain's nodes fold the root's schedule
+    pointer, or None (off). Finney's is compiled and the variable may only
+    repeat it; another chain reads it; an epoch boundary (checked by the
+    caller, which knows the epoch length)."""
+    malformed = SCHEDULE_FROM_BLOCK_MALFORMED
+    if malformed is not None:
+        known_finney = (genesis_hash is not None
+                        and str(genesis_hash).lower() == FINNEY_GENESIS_HASH.lower())
+        if known_finney and FINNEY_SCHEDULE_FROM_BLOCK is None:
+            return None
+        raise ValueError(f"FUGAL_SCHEDULE_FROM_BLOCK={malformed!r} is not a block number "
+                         "(digits only). Unset it or set the block.")
+    return _chain_block(genesis_hash, FINNEY_SCHEDULE_FROM_BLOCK, SCHEDULE_FROM_BLOCK_ENV,
+                        "FUGAL_SCHEDULE_FROM_BLOCK")
+
+
+def switch_block(name: str, genesis_hash: str | None, view=None) -> int | None:
+    """The block switch `name` applies from on this chain: finney's compiled
+    block when SCHEDULE_SWITCHES has one, else the schedule's
+    (`view`: protocol_schedule.ScheduleView, or None when the schedule is
+    off). A compiled block the schedule contradicts raises
+    protocol_schedule.ScheduleConflict: two releases would disagree, so the
+    node stops rather than choose."""
+    if name not in SCHEDULE_SWITCHES:
+        raise KeyError(f"{name!r} is not a schedulable switch (config.SCHEDULE_SWITCHES)")
+    on_finney = (genesis_hash is not None
+                 and str(genesis_hash).lower() == FINNEY_GENESIS_HASH.lower())
+    compiled = SCHEDULE_SWITCHES[name] if on_finney else None
+    scheduled = view.block(name) if view is not None else None
+    if compiled is not None:
+        if scheduled is not None and scheduled != compiled:
+            from fugal_subnet.protocol_schedule import ScheduleConflict
+            raise ScheduleConflict(f"switch {name!r}: this release compiles block {compiled}, "
+                                   f"the schedule in force says {scheduled}")
+        return compiled
+    return scheduled

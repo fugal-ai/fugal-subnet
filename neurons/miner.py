@@ -43,18 +43,22 @@ METAGRAPH_REFRESH_S = 300
 def caller_allowed(metagraph, caller, *, live: bool, min_stake: float | None = None):
     """May `caller` query this axon? Returns (allowed, reason).
 
-    Live: a registered hotkey with stake at or above `min_stake` (default
-    MIN_VALIDATOR_STAKE) may query. A validator permit on its own does not:
-    subtensor grants a permit to any nonzero stake while fewer than
-    `max_allowed_validators` hotkeys are staked, so on a young subnet a
-    dust-staked hotkey holds one (review 2026-11-02). The axon answers with
-    the full head, so anyone else is a copier with a download link (diligence
-    2026-10, finding 5). The stake read is `metagraph.S`, the chain's
-    `total_stake` for the UID: alpha on this subnet plus root TAO at the
-    chain's root weight (0.18), after child/parent-key inheritance -- the
-    same quantity the chain uses for permits and weight influence. Mock: any
-    registered hotkey, for local testnets where nothing is staked. Factored
-    out of the axon closure so the rule can be tested without a chain.
+    Live: a registered hotkey that holds a validator permit AND has stake at
+    or above `min_stake` (default MIN_VALIDATOR_STAKE) may query; only
+    validators read proofs (v0.11.0). Neither alone admits: subtensor grants
+    a permit to any nonzero stake while fewer than `max_allowed_validators`
+    hotkeys are staked, so on a young subnet a dust-staked hotkey holds one
+    (review 2026-11-02), and stake alone is not a validator (the same
+    "active validator" notion scripts/axon_firewall.py and
+    fugal_subnet/axon_allowlist.py use, less the recent-weights test a new
+    validator cannot pass before its first query). The axon answers with the
+    full head (diligence 2026-10, finding 5). The stake read is
+    `metagraph.S`, the chain's `total_stake` for the UID: alpha on this
+    subnet plus root TAO at the chain's root weight (0.18), after
+    child/parent-key inheritance -- the same quantity the chain uses for
+    permits and weight influence. Mock: any registered hotkey, for local
+    testnets where nothing is staked. Factored out of the axon closure so the
+    rule can be tested without a chain.
     """
     if not caller:
         return False, "no caller hotkey"
@@ -75,8 +79,13 @@ def caller_allowed(metagraph, caller, *, live: bool, min_stake: float | None = N
         permit = bool(metagraph.validator_permit[uid])
     except (AttributeError, IndexError, TypeError):
         pass
+    if stake >= threshold and permit:
+        return True, f"ok (stake {stake:.0f} >= {threshold:.0f}, permit)"
     if stake >= threshold:
-        return True, f"ok (stake {stake:.0f} >= {threshold:.0f}{', permit' if permit else ''})"
+        return False, (
+            f"caller {caller[:8]}... has stake {stake:.0f} but no validator permit; "
+            "only validators read proofs"
+        )
     if permit:
         return False, (
             f"caller {caller[:8]}... has stake {stake:.0f} below {threshold:.0f}; "
@@ -126,6 +135,13 @@ def caller_allowed(metagraph, caller, *, live: bool, min_stake: float | None = N
                    "The miner serves its proposal document from its axon and commits the "
                    "document's sha256 on chain beside its head; the root admits it at the next "
                    "boundary when the rules pass it. Nothing is called or spent for it.")
+@click.option("--auto-propose/--no-auto-propose",
+              default=lambda: _auto_propose_default(os.getenv("FUGAL_AUTO_PROPOSE")),
+              help="v0.12.0, on by default (FUGAL_AUTO_PROPOSE=0 turns it off): each epoch "
+                   "propose the newest model on OpenRouter's public listing that the rules "
+                   "and the signed list in force would admit, when this box served a proof "
+                   "the epoch before (fugal_subnet/auto_propose.py). Reads public pages only; "
+                   "calls no model and spends nothing. An explicit --v4-proposal wins.")
 @click.option("--v4-state-dir", default=lambda: os.getenv("FUGAL_V4_STATE_DIR") or None,
               help="Protocol v4 only: where the TD keeps the last menu it accepted "
                    "(menu.json). Default results/v4 under the working directory: "
@@ -156,7 +172,8 @@ def caller_allowed(metagraph, caller, *, live: bool, min_stake: float | None = N
 def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
          await_provisioning,
          benchmark_pool, mock, log_level, check=False, v4_proposal=None,
-         v4_state_dir=None, v4_anchor=None, v4_challenge="0", v4_challenge_usd=None):
+         v4_state_dir=None, v4_anchor=None, v4_challenge="0", v4_challenge_usd=None,
+         auto_propose=True):
     logging.basicConfig(
         level=getattr(logging, log_level.upper()),
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
@@ -410,6 +427,31 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
             state_dir=_v4_state_dir(v4_state_dir), anchor=v4_anchor_state,
             challenge_size=int(v4_challenge), challenge_usd=v4_usd)
 
+    # Protocol v5 (td_v5.V5Session): from its activation the TD labels the
+    # exam cells the root's spec assigns it, plus coverage; the menu is still
+    # the v4 session's, and the v4 challenge answers nothing.
+    v5_session = None
+    v5_block = _v5_activation_block(genesis) if protocol >= 4 else None
+    if v5_block is not None:
+        v5_session = _v5_session(
+            subtensor, netuid=netuid, v4_session=v4_session,
+            first_epoch=int(v5_block) // blocks_per_epoch, blocks_per_epoch=blocks_per_epoch,
+            hotkey=my_hotkey, genesis=genesis)
+        logger.info("Protocol v5 from block %d (epoch %d): exam labelling plus %d coverage calls "
+                    "a epoch; the --v4-challenge options are not used from then on",
+                    int(v5_block), int(v5_block) // blocks_per_epoch,
+                    _td_v5_coverage_calls())
+
+    # The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): the TD folds
+    # the root's schedule pointer at every boundary, as validators do, and
+    # verifies each document against the signers inside this image. None
+    # until a release compiles its start block (finney: none yet); no switch
+    # reads it yet, so it is logged only.
+    schedule_tracker = (_schedule_tracker(subtensor, netuid=netuid, genesis=genesis,
+                                          blocks_per_epoch=blocks_per_epoch,
+                                          state_dir=_v4_state_dir(v4_state_dir))
+                        if protocol >= 4 else None)
+
     # NOTE: the on-chain commitment is deliberately NOT made here. Chains rate
     # limit transactions per hotkey, so committing immediately before
     # axon.serve() gets the serve extrinsic rejected and leaves the miner
@@ -463,11 +505,16 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
 
     # Protocol v4: the proposal document this box serves, whose sha256 it
     # commits beside its head (chain_proposals); only the root asks for it.
-    proposal_doc = _proposal_document(v4_spec, my_hotkey) if protocol >= 4 else None
+    # v0.12.0: held in `proposal` so the automatic proposer can change it
+    # between epochs (an explicit proposal never changes).
+    proposal = {"doc": _proposal_document(v4_spec, my_hotkey) if protocol >= 4 else None}
+    auto_proposer = _auto_proposer(protocol, auto_propose, v4_spec, hotkey=my_hotkey,
+                                   coldkey=_coldkey_of(metagraph, my_uid),
+                                   state_dir=_v4_state_dir(v4_state_dir))
 
     def commit_now() -> bool:
         if protocol >= 4:
-            return _ensure_fields(subtensor, wallet, netuid, weights_hash, proposal_doc)
+            return _ensure_fields(subtensor, wallet, netuid, weights_hash, proposal["doc"])
         return ensure_commitment(subtensor, wallet, netuid, weights_hash)
 
     committed = False
@@ -499,11 +546,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
     axon = bt.Axon(wallet=wallet, port=port,
                     external_ip=external_ip or None)
     axon.attach(forward_fn=forward, blacklist_fn=blacklist)
-    if proposal_doc is not None:
+    if proposal["doc"] is not None or auto_proposer is not None:
         from fugal_subnet.protocol import FugalProposalSynapse
 
         def forward_proposal(synapse: FugalProposalSynapse) -> FugalProposalSynapse:
-            return _serve_proposal(synapse, proposal_doc)
+            return _serve_proposal(synapse, proposal["doc"])
 
         def blacklist_proposal(synapse: FugalProposalSynapse) -> Tuple[bool, str]:
             caller = getattr(synapse.dendrite, "hotkey", None)
@@ -538,7 +585,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
 
     # Now that the axon is serving, commit the head hash. Retried in the loop
     # below if the chain rate-limits this one.
-    if not committed or proposal_doc is not None:
+    if not committed or proposal["doc"] is not None:
         committed = commit_now()
     if not committed:
         logger.warning("Weights hash NOT committed on-chain yet — will retry.")
@@ -591,6 +638,14 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
                     continue
 
                 last_epoch_index = epoch_index
+                _advance_schedule(schedule_tracker, epoch_index)
+                # v0.12.0: the automatic proposal for this epoch (at most one
+                # new one; served and committed before the root's read).
+                if auto_proposer is not None and _auto_propose_step(
+                        auto_proposer, proposal, epoch_index=epoch_index,
+                        session=(v5_session.v4 if v5_session is not None else v4_session),
+                        current_proof=current_proof):
+                    committed = commit_now()
                 if protocol >= 4:
                     # v4: the epoch's menu, entries and prices are the
                     # session's (V4Session.inputs_for), not a pinned table.
@@ -634,6 +689,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
                     tpm_intermediates=tpm_intermediates,
                     block_now=subtensor.get_current_block,
                     v4_session=v4_session,
+                    v5_session=v5_session,
                 )
                 consecutive_failures = 0
             except Exception:
@@ -668,6 +724,56 @@ def _serve_proposal(synapse, document: bytes | None):
     if document is not None and synapse.proposal == hashlib.sha256(document).hexdigest():
         synapse.document = document.decode("ascii")
     return synapse
+
+
+def _auto_propose_default(value) -> bool:
+    """FUGAL_AUTO_PROPOSE: on unless it says 0, false, no or off."""
+    from fugal_subnet.auto_propose import enabled_from_env
+
+    return enabled_from_env(value)
+
+
+def _auto_proposer(protocol: int, enabled: bool, spec, *, hotkey: str, coldkey=None,
+                   state_dir=None):
+    """The automatic proposer (fugal_subnet.auto_propose.AutoProposer), or None:
+    off, before protocol v4, or with an explicit proposal (which always wins)."""
+    if int(protocol) < 4:
+        return None
+    if spec is not None:
+        if enabled:
+            logger.info("Auto-propose: off, this miner proposes %s explicitly", spec.id)
+        return None
+    if not enabled:
+        logger.info("Auto-propose: off (--no-auto-propose / FUGAL_AUTO_PROPOSE=0)")
+        return None
+    from fugal_subnet.auto_propose import AutoProposer
+
+    logger.info("Auto-propose: on; each epoch the newest admissible model on the public "
+                "listing is proposed (turn off with --no-auto-propose or FUGAL_AUTO_PROPOSE=0)")
+    return AutoProposer(hotkey=hotkey, coldkey=coldkey, state_dir=state_dir)
+
+
+def _auto_propose_step(auto_proposer, proposal: dict, *, epoch_index: int, session,
+                       current_proof: dict) -> bool:
+    """Run the automatic proposer for `epoch_index` on the menu the session
+    last accepted and the signed list it names; put the document it chose in
+    `proposal`. True when the served document changed (the caller commits
+    its hash). Never raises."""
+    from fugal_subnet.benchmarks.slicer import epoch_id_for_block
+
+    try:
+        menu = getattr(session, "previous", None) if session is not None else None
+        allowlist = session.allowlist(menu.labs) if menu is not None else None
+        with current_proof["lock"]:
+            served = epoch_id_for_block(int(epoch_index) - 1) in current_proof.get("served", ())
+        doc = auto_proposer.step(epoch_index, menu, allowlist, served_last_epoch=served)
+    except Exception as e:  # noqa: BLE001 - a proposal never costs the epoch
+        logger.warning("Auto-propose failed this epoch (%s: %s)", type(e).__name__, e)
+        return False
+    if doc == proposal["doc"]:
+        return False
+    proposal["doc"] = doc
+    return True
 
 
 def _proposal_document(spec, hotkey: str) -> bytes | None:
@@ -729,6 +835,12 @@ def _serve_proof(synapse, current_proof: dict, head_b64: str, weights_hash: str)
     # The bundle rides back inline. See fugal_subnet/protocol.py for why
     # there is no external store: the validator is asking us right now, so
     # a second fetch from a third party adds a failure mode and buys nothing.
+    with current_proof["lock"]:
+        # v0.12.0: the epochs this box served a proof for (auto-propose reads it)
+        served = current_proof.setdefault("served", set())
+        served.add(proof_epoch)
+        while len(served) > 4:
+            served.discard(min(served))
     synapse.proof_json = proof_json
     synapse.head_npz_b64 = head_b64
     synapse.proof_hash = proof.content_hash()
@@ -1093,7 +1205,159 @@ def _v4_session(subtensor, *, netuid: int, pool, first_epoch: int, blocks_per_ep
         anchor=anchor, state_dir=state_dir, challenge=policy, published=published,
         read_join=lambda e: mp.read_join_pointer(subtensor, netuid, root_hk, e,
                                                  e * blocks_per_epoch),
-        join_bytes=lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid))
+        join_bytes=lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid),
+        # v0.11.1: the gated menu rules (request updates, host tiers) from the
+        # v5.1.1 block, as every validator reads them (never without v5.1).
+        menu_params=mr.menu_params_v51(
+            ms.READER_PARAMS,
+            cfg.v5_1_1_block(genesis) if cfg.v5_1_block(genesis) is not None else None))
+
+
+def _schedule_tracker(subtensor, *, netuid: int, genesis, blocks_per_epoch: int, state_dir):
+    """The TD's protocol_schedule.ScheduleTracker, or None while no start
+    block applies on this chain (config.schedule_from_block). Kept in the v4
+    state directory; documents from the image, that directory or the root's
+    public store, each verified against the signers inside the image."""
+    import os
+
+    from fugal_subnet import config as cfg
+    from fugal_subnet import protocol_schedule as ps
+    from fugal_subnet import reveal_sync
+
+    try:
+        from_block = cfg.schedule_from_block(genesis)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    if from_block is None:
+        return None
+    on_finney = (genesis is not None
+                 and str(genesis).lower() == cfg.FINNEY_GENESIS_HASH.lower())
+    bucket = (cfg.REFERENCE_BUCKET
+              or (reveal_sync.FINNEY_REFERENCE_BUCKET if on_finney else "")) or None
+    folder = os.fspath(state_dir)
+    try:
+        tracker = ps.node_tracker(
+            subtensor=subtensor, netuid=netuid, genesis=genesis,
+            root_hotkeys=cfg.root_hotkeys_v4(on_finney), blocks_per_epoch=blocks_per_epoch,
+            from_block=from_block, state_path=os.path.join(folder, "schedule.json"),
+            cache_dir=os.path.join(folder, "schedule.d"), bucket=bucket)
+    except ValueError as e:
+        raise click.ClickException(f"protocol schedule: {e}") from e
+    logger.info("Protocol schedule: folded from epoch %d (block %d)",
+                tracker.params["start_epoch"], from_block)
+    return tracker
+
+
+def _advance_schedule(tracker, epoch_index: int):
+    """Fold the TD's schedule through this epoch; logged, never the epoch's
+    failure (no switch reads it yet)."""
+    from fugal_subnet import protocol_schedule as ps
+    return ps.advance_quietly(tracker, epoch_index)
+
+
+def _v5_activation_block(genesis):
+    """The block protocol v5 applies from on this chain, or None
+    (config.v5_activation_block)."""
+    from fugal_subnet import config as cfg
+    return cfg.v5_activation_block(genesis)
+
+
+def _td_v5_coverage_calls() -> int:
+    from fugal_subnet.tee import td_v5
+    return td_v5.COVERAGE_CALLS
+
+
+def _v5_spec_reader(subtensor, *, netuid: int, root_hk, blocks_per_epoch: int, fetch_reveal):
+    """read_spec for td_v5.ExamPolicy: (k, the exam spec) from the newest
+    root reveal, of epoch k, the one the root's on-chain commitment read
+    pinned at `epoch`'s boundary names, its bytes checked against the
+    committed sha256 (td_v5.exam_spec_from_reveal). None when there is no
+    commitment; raises when the chain or the reveal cannot be read."""
+    from fugal_subnet import menu_publish as mp
+    from fugal_subnet import reveal_sync
+    from fugal_subnet.commitments import get_commitments_with_blocks
+    from fugal_subnet.memo_v4 import epoch_index
+    from fugal_subnet.tee import td_v5
+
+    def read(epoch: int):
+        hotkey = mp.hotkey_for_epoch(root_hk, epoch)
+        data, _b = get_commitments_with_blocks(
+            subtensor, netuid, block=int(epoch) * blocks_per_epoch).get(hotkey, ("", 0))
+        got = reveal_sync.parse_commitment(data)
+        if got is None:
+            return None
+        epoch_id, sha, _menu = got
+        raw = fetch_reveal(epoch_id, sha)
+        if raw is None:
+            raise LookupError(f"the root's reveal {epoch_id} is not to be had")
+        return epoch_index(epoch_id), td_v5.exam_spec_from_reveal(raw, epoch_id, sha)
+    return read
+
+
+def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_per_epoch: int,
+                hotkey: str, genesis, fetch_reveal=None, read_spec=None, pool=None):
+    """The miner's td_v5.V5Session: `v4_session` for the menu (its challenge
+    gated off from `first_epoch`, td_v5.gate_challenge), an exam policy that
+    reads each epoch's spec from the root's reveals as the v4 holder reader
+    does (`_v5_spec_reader`, or `read_spec`), and the v5 pool every v5 call
+    is on (`pool`, else loader.load_pool(5): verified against its manifest)."""
+    from fugal_subnet import config as cfg
+    from fugal_subnet import reveal_sync
+    from fugal_subnet.tee import td_v5
+
+    if v4_session is None:
+        raise click.ClickException("protocol v5 reads its menu through the v4 session: this "
+                                   "image serves protocol v4 first")
+    v4_session.challenge = td_v5.gate_challenge(v4_session.challenge, first_epoch)
+    if read_spec is None:
+        on_finney = (genesis is not None
+                     and str(genesis).lower() == cfg.FINNEY_GENESIS_HASH.lower())
+        root_hk = cfg.root_hotkeys_v4(on_finney)
+        bucket = (cfg.REFERENCE_BUCKET
+                  or (reveal_sync.FINNEY_REFERENCE_BUCKET if on_finney else "")) or None
+        if fetch_reveal is None:
+            def fetch_reveal(epoch_id, sha):
+                return reveal_sync.fetch_reveal_bytes(epoch_id, sha, bucket=bucket,
+                                                      netuid=netuid)
+        read_spec = _v5_spec_reader(subtensor, netuid=netuid, root_hk=root_hk,
+                                    blocks_per_epoch=blocks_per_epoch,
+                                    fetch_reveal=_kept_reveals(fetch_reveal))
+    policy = td_v5.ExamPolicy(first_epoch=first_epoch, hotkey=hotkey, read_spec=read_spec)
+    if pool is None:
+        from fugal_subnet.benchmarks.loader import load_pool
+        pool = load_pool(5)
+        logger.info("Protocol v5 pool: %d questions (pool_manifest_v5_1 and the v5 view's "
+                    "pool_manifest_v5 content hashes verified)", len(pool))
+    # v0.11.0: each epoch's calls read the pool of its era (the v5 view
+    # before the v5.1 block, td_v5.V5Session.pool_for).
+    return td_v5.V5Session(v4_session=v4_session, exam=policy, first_epoch=first_epoch,
+                           protocol_of=_protocol_of_boundary(genesis),
+                           blocks_per_epoch=blocks_per_epoch, pool=pool,
+                           v51_block=cfg.v5_1_block(genesis),
+                           # v0.12.0: the head rules (format 2, row caps) from v5.1.1's block
+                           v511_block=(cfg.v5_1_1_block(genesis)
+                                       if cfg.v5_1_block(genesis) is not None else None))
+
+
+def _protocol_of_boundary(genesis):
+    """boundary block -> protocol version, by the one source
+    (slicer.protocol_version_for_boundary) on this chain's activation blocks."""
+    from fugal_subnet import config as cfg
+    from fugal_subnet.benchmarks.slicer import protocol_version_for_boundary
+
+    on_finney = (genesis is not None
+                 and str(genesis).lower() == cfg.FINNEY_GENESIS_HASH.lower())
+    v2 = cfg.V2_ACTIVATION_BLOCK
+    if v2 is None and on_finney:
+        v2 = cfg.FINNEY_V2_ACTIVATION_BLOCK
+    v3 = cfg.v3_activation_block(genesis)
+    v4 = cfg.v4_activation_block(genesis)
+    v5 = cfg.v5_activation_block(genesis)
+
+    def protocol_of(boundary_block: int) -> int:
+        return protocol_version_for_boundary(int(boundary_block), v2, v3,
+                                             v4_activation_block=v4, v5_activation_block=v5)
+    return protocol_of
 
 
 def _kept_reveals(fetch_reveal, keep: int = 4):
@@ -1427,6 +1691,7 @@ def _run_epoch(
     menu=None,
     tpm_intermediates=(),
     v4_session=None,
+    v5_session=None,
 ):
     """Run a single benchmark epoch; `block_now` (the chain's current block)
     lets it report whether the proof was ready by the collection block.
@@ -1434,7 +1699,11 @@ def _run_epoch(
     Protocol v4 (`protocol_version` 4, which no release activates yet) takes
     `v4_session` (fugal_subnet.tee.td_v4.V4Session): the epoch's menu inputs
     come from it, the harness checks them before any call, and a menu the TD
-    cannot read or the rules refuse ends the epoch with no proof."""
+    cannot read or the rules refuse ends the epoch with no proof.
+
+    Protocol v5: with `v5_session` (td_v5.V5Session), an epoch at or after
+    its first epoch runs the v5 path (the exam cells the root's spec assigns
+    this hotkey, plus coverage); the menu is still the v4 session's."""
     from fugal_subnet.benchmarks.slicer import derive_nonce, epoch_id_for_block
     from fugal_subnet.tee.harness import run_benchmark
 
@@ -1459,7 +1728,12 @@ def _run_epoch(
     )
 
     v4_inputs = None
-    if protocol_version >= 4:
+    v5_inputs = None
+    if v5_session is not None and v5_session.is_v5(epoch_index):
+        # Before the proxy starts, as under v4: no readable menu, no proof.
+        protocol_version = max(int(protocol_version), 5)
+        v5_inputs = v5_session.inputs_for(epoch_index)
+    elif protocol_version >= 4:
         if v4_session is None:
             raise ValueError("a protocol v4 epoch needs the miner's v4 session")
         # Before the proxy starts: a menu this TD cannot read means no proof,
@@ -1485,9 +1759,12 @@ def _run_epoch(
             protocol_version=protocol_version,
             menu=menu,
             **({"v4": v4_inputs} if v4_inputs is not None else {}),
+            **({"v5": v5_inputs} if v5_inputs is not None else {}),
         )
         if v4_inputs is not None:
             v4_session.ran(v4_inputs, proof)
+        if v5_inputs is not None:
+            v5_session.ran(v5_inputs, proof)
 
         # Before the content hash, which binds them (v2 proofs only: a v1
         # proof stays byte-identical for a validator not yet upgraded).
@@ -1505,7 +1782,15 @@ def _run_epoch(
             )
             current_proof["epoch_id"] = epoch_id
 
-        if proof.scored is False:
+        if v5_inputs is not None:
+            n_exam = sum(1 for r in proof.results if r.exam)
+            n_cut = sum(1 for r in proof.results if r.not_started)
+            logger.info("Epoch %s complete (v5): %d exam cells (spec %s), %d coverage calls, "
+                        "%d failed, %d not started, cost=$%.4f", epoch_id, n_exam,
+                        (proof.spec_hash or "none: coverage only")[:16],
+                        len(proof.results) - n_exam, sum(1 for r in proof.results if r.failed),
+                        n_cut, proof.total_cost_usd)
+        elif proof.scored is False:
             # Protocol v4 with no challenge this epoch (--v4-challenge).
             logger.info("Epoch %s complete: exploration only (%d calls, no challenge), "
                         "cost=$%.4f", epoch_id, len(proof.results),
@@ -1864,6 +2149,9 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
       ignored; a row for some entry on the menu).
     - v3 and v4 heads are also held to the parameter bound validators refuse
       a proof for (head_odds.check_head_bounds).
+    - v5 (v0.12.0): a format-2 head (head_v2) and the row-norm caps are read as
+      validators read them from protocol v5.1.1's block; a format-2 head is
+      accepted here with a warning, since its proofs verify only from that block.
     """
     from fugal_subnet.head_odds import check_head_bounds
 
@@ -1871,10 +2159,28 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
         from fugal_subnet import menu_state
         from fugal_subnet.head_eval import load_head_v4, v4_head_verdict
 
-        why = v4_head_verdict(head_data, menu_state.load_seed())
+        rules = protocol >= 5 and _head_v2_format(head_data)
+        why = v4_head_verdict(head_data, menu_state.load_seed(), v2_rules=rules)
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
-        _head = load_head_v4(head_data)
+        _head = load_head_v4(head_data, v2_rules=rules)
+        if protocol >= 5 and _head.mlp is None:
+            # v0.12.0: from the v5.1.1 block validators refuse a linear row over the cap.
+            # Before the block the head still verifies, so warn instead of refusing.
+            from fugal_subnet import head_v2
+            over = head_v2.row_over_cap(_head.W, head_v2.ROW_NORM_CAP_LINEAR)
+            if over is not None:
+                from fugal_subnet import config as _cfg
+                block = getattr(_cfg, "FINNEY_V5_1_1_BLOCK", None)   # finney's; another chain sets its own
+                click.echo(f"WARNING: row {over} of this head has an L2 norm above the cap "
+                           f"{head_v2.ROW_NORM_CAP_LINEAR}. Validators refuse it from the "
+                           f"v5.1.1 block (finney: {block if block is not None else 'not set yet'}), and "
+                           "this miner then serves no proof. Retrain within the cap before "
+                           "then: scripts/train_head.py --v5.", err=True)
+        if _head.mlp is not None:
+            click.echo("Note: a format-2 (hidden-layer) head verifies only from the v5.1.1 "
+                       "block.")
+            return
     else:
         from fugal_subnet.head_eval import load_head_from_npz
         from fugal_subnet.routing_protocol import MENU_A, MENU_B, benchmark_costs_for
@@ -1889,6 +2195,15 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
             raise click.ClickException(f"this head would be refused by validators: {e}") from e
 
 
+def _head_v2_format(data: bytes) -> bool:
+    """Whether a head file is format 2 (head_v2: it carries `head_format`)."""
+    from fugal_subnet.vendor import success_contract as contract
+    try:
+        return "head_format" in contract.read_archive(data)
+    except (ValueError, OSError, KeyError):
+        return False
+
+
 def _load_head_file(path, protocol: int = 1):
     """Load and validate the head .npz file, in the format of the protocol
     this image serves: head_eval.load_head_v4 from v4 (token means optional),
@@ -1898,7 +2213,10 @@ def _load_head_file(path, protocol: int = 1):
     with open(path, "rb") as f:
         data = f.read()
     try:
-        (load_head_v4 if int(protocol) >= 4 else load_head_from_npz)(data)
+        if int(protocol) >= 5 and _head_v2_format(data):
+            load_head_v4(data, v2_rules=True)
+        else:
+            (load_head_v4 if int(protocol) >= 4 else load_head_from_npz)(data)
     except ValueError as e:
         raise click.ClickException(f"Head failed validation: {e}")
     return data

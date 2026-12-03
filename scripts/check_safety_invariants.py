@@ -62,6 +62,45 @@ POOL_V3_DATA_SHA256 = {
     "exclusions_v3.json": "ee346f7f486372351336a6cfb23143e927a29222d47c1d41562b9de5dc1cf26e",
     "code_keep_v3.json": "a02c71940b7765b45fcb315153f0686aeaa78d56e6180afa76aafa604a20f4bc",
 }
+# Protocol v5 (RouterArena) grading contract: fugal_subnet/graders_arena.py, RouterArena's
+# metrics ported (parity: scripts/parity_graders_arena.py). Pinned like graders_code.py.
+#   (first version) 2026-11-24, lane P.
+ARENA_GRADER_SHA256 = "e74f46a4938015395badacfb484a86f114cb6745d6fa945ddcf2d649f773c03d"
+# The v5 pool's pinned data (scripts/build_pool_v5.py writes the manifest and the exclusions;
+# arena_prompts.json is RouterArena's prompt templates, verbatim). Rebuild and re-pin together.
+POOL_V5_DATA_SHA256 = {
+    "arena_prompts.json": "00ce256570d4dc7db804ee36f511331084c850c1ad39c16040f3143189a1a65f",
+    "exclusions_routerarena.json": "73fcf11244b1df0a6f2fd8498de6be6b0b44b38da2b4e7c8fccd647d11349ea6",
+    # Re-pinned 2026-11-24 (lane W4): items gain route_text (what routers embed, without
+    # RouterArena's instruction template), so the content hash moved; prompts, golds, ids
+    # and exclusions are byte-identical.
+    "pool_manifest_v5.json": "5daf2b1aa555fe371d52aea6326b994cc680b56eb8074297813b8c3264474320",
+    # v0.11.0 (lane L3, 2026-11-30): the v5.1 pool, CAP_TOTAL_V5_1 = 150,000 and the source
+    # Ethics_justice gold: 95,464 questions; its v5 view is pool_manifest_v5.json's pool to the
+    # byte (1b2c853e..., 63,411). Exclusions unchanged. v0.11.0 (exam remix, 2026-12-01): the
+    # 51,729 multiple-choice items carry their row (metadata.mc, in the content hash, dropped
+    # by view_v5): content hash 6fc97afa... (was d99abf08...).
+    "pool_manifest_v5_1.json": "db15dcd725741a15130e5bfe74a279f535fdc3fc72eba2b33d699efaaea164a0",
+}
+# The owner's decisions register (docs/decisions/OWNER_DECISIONS.md): what the
+# subnet owner has decided, in plain English, and the constants those
+# decisions fix (its `locked-constants` block, held by check_owner_decisions).
+# Pinned so a decided rule cannot be changed, or dropped from the register,
+# without a diff the owner reviews: changing it means the register, this pin
+# and the owner's approval in one pull request. History:
+#   92fb40c1...  2026-11-30, first version (the owner asked for the register on
+#                2026-11-29, with the v5.1 plan)
+#   0a1d1d96...  2026-12-01, the pause (11-30) and the owner's v0.11.0 decisions
+#                (remix, live embeddings, task profiles, honest cost, dense
+#                coverage, re-hosting, service tiers, pause ends at the v5.1 block)
+#   8a0da92c...  2026-12-01, the owner's v0.12.0 decisions (one release/one switch,
+#                head format 2 + row-norm caps, per-question tokens and the paid
+#                challenge rejected, new models in ~2 epochs, auto-propose,
+#                pay unchanged, no private reserve)
+#   82587805...  2026-12-02, no format-2 trial (HEAD_V2_TRIAL_EPOCHS 40 -> 0)
+OWNER_DECISIONS_SHA256 = "82587805cbf5e2534e36ad953a3ab89142807a42fd2e075fd210637de9c67406"
+OWNER_DECISIONS_PATH = ROOT / "docs" / "decisions" / "OWNER_DECISIONS.md"
+
 # The price table is the consensus cost denominator: every validator prices
 # every proof against it, so an unreviewed edit silently re-scores the whole
 # subnet. Pinned for the same reason graders.py is. Changing prices is a
@@ -513,6 +552,108 @@ def check_pool_v3_data_pinned(errors: list[str]) -> None:
         if actual != pin:
             errors.append(f"fugal_subnet/benchmarks/{name}: hash {actual[:16]}... does not match "
                           f"the pin {pin[:16]}... (it decides which questions are in the v3 pool)")
+
+
+def check_pinned_arena_grader(errors: list[str]) -> None:
+    path = ROOT / "fugal_subnet" / "graders_arena.py"
+    actual = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    if actual != ARENA_GRADER_SHA256:
+        errors.append(
+            f"fugal_subnet/graders_arena.py: v5 grader hash {actual[:16]}... does not match "
+            f"the pin {ARENA_GRADER_SHA256[:16]}... — a v5 grader change is a consensus break")
+
+
+def check_pool_v5_data_pinned(errors: list[str]) -> None:
+    for name, pin in POOL_V5_DATA_SHA256.items():
+        path = ROOT / "fugal_subnet" / "benchmarks" / name
+        if not path.exists():
+            errors.append(f"fugal_subnet/benchmarks/{name} is missing")
+            continue
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != pin:
+            errors.append(f"fugal_subnet/benchmarks/{name}: hash {actual[:16]}... does not match "
+                          f"the pin {pin[:16]}... (it decides the v5 exam pool or its prompts)")
+
+
+def _owner_decision_lines(text: str) -> list[tuple[int, str]] | None:
+    """(line number, line) of every non-blank, non-comment line in the
+    register's `locked-constants` block, or None when it has no such block."""
+    lines = text.splitlines()
+    try:
+        start = next(i for i, ln in enumerate(lines) if ln.strip() == "```locked-constants")
+    except StopIteration:
+        return None
+    out = []
+    for i in range(start + 1, len(lines)):
+        ln = lines[i].strip()
+        if ln.startswith("```"):
+            return out
+        if ln and not ln.startswith("#"):
+            out.append((i + 1, ln))
+    return None
+
+
+def check_owner_decisions(errors: list[str], path: Path | None = None,
+                          pin: str | None = None) -> None:
+    """The owner's decisions register (docs/decisions/OWNER_DECISIONS.md).
+
+    1. The file hashes to OWNER_DECISIONS_SHA256 (CRLF read as LF), so a
+       decision cannot be edited or dropped without the pin moving with it.
+    2. Every line of its `locked-constants` block is `module.NAME = <Python
+       literal>` and the constant has exactly that value and type now. A line
+       starting `PENDING ` is a constant a release in progress adds: checked
+       for form only.
+    """
+    import ast
+    import importlib
+
+    path = OWNER_DECISIONS_PATH if path is None else Path(path)
+    pin = OWNER_DECISIONS_SHA256 if pin is None else pin
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        errors.append(f"{path.name} is missing: the owner's decisions register must exist")
+        return
+    actual = hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+    if actual != pin:
+        errors.append(
+            f"{path.name}: hash {actual[:16]}... does not match the pin {pin[:16]}... "
+            "(OWNER_DECISIONS_SHA256). A locked owner decision changed: that needs the "
+            "owner's approval, and the pin updated in the same pull request with a dated "
+            "history line")
+    lines = _owner_decision_lines(raw.decode("utf-8"))
+    if lines is None:
+        errors.append(f"{path.name}: no closed ```locked-constants block")
+        return
+    for lineno, line in lines:
+        pending = line.startswith("PENDING ")
+        body = line[len("PENDING "):] if pending else line
+        name, sep, value = body.partition("=")
+        name, value = name.strip(), value.strip()
+        module, _, attr = name.rpartition(".")
+        if not sep or not module or not attr.isidentifier() or not value:
+            errors.append(f"{path.name}:{lineno}: not `module.NAME = value`: {line!r}")
+            continue
+        try:
+            want = ast.literal_eval(value)
+        except (ValueError, SyntaxError):
+            errors.append(f"{path.name}:{lineno}: {value!r} is not a Python literal")
+            continue
+        if pending:
+            continue
+        try:
+            have = getattr(importlib.import_module(module), attr)
+        except ImportError:
+            errors.append(f"{path.name}:{lineno}: module {module} does not import")
+            continue
+        except AttributeError:
+            errors.append(f"{path.name}:{lineno}: {name} does not exist, but a locked owner "
+                          "decision names it")
+            continue
+        if type(have) is not type(want) or have != want:
+            errors.append(f"{path.name}:{lineno}: {name} is {have!r}, but a locked owner "
+                          f"decision fixes it at {want!r}. Changing it needs the owner's "
+                          "approval and the register updated in the same pull request")
 
 
 def check_epoch_id_single_source(errors: list[str]) -> None:
@@ -1646,6 +1787,10 @@ MINER_COMPOSE_BLOCKS = (
     ("FUGAL_V2_ACTIVATION_BLOCK", "FINNEY_V2_ACTIVATION_BLOCK"),
     ("FUGAL_V3_ACTIVATION_BLOCK", "FINNEY_V3_ACTIVATION_BLOCK"),
     ("FUGAL_V4_ACTIVATION_BLOCK", "FINNEY_V4_ACTIVATION_BLOCK"),
+    ("FUGAL_V5_ACTIVATION_BLOCK", "FINNEY_V5_ACTIVATION_BLOCK"),
+    # v0.11.0: the TD keys v5.1's pool, coverage and grading on this block.
+    ("FUGAL_V5_1_BLOCK", "FINNEY_V5_1_BLOCK"),
+    ("FUGAL_V5_1_1_BLOCK", "FINNEY_V5_1_1_BLOCK"),
 )
 
 
@@ -1676,6 +1821,78 @@ def check_finney_compose_carries_compiled_blocks(errors: list[str], root: Path |
                     f"{live.relative_to(root)}: {var}={have or '(unset)'}, but the release "
                     f"compiles {compiled_name} = {compiled}. The miner reads this block only "
                     f"from its compose; set {var}={compiled} and re-freeze.")
+
+
+def check_protocol_schedule(errors: list[str], root: Path | None = None, cfg=None, *,
+                            signers: bytes | None = None) -> None:
+    """The signed protocol schedule (docs/decisions/SIGNED_SCHEDULE.md).
+
+    1. Every file in fugal_subnet/signed_schedule/ is a `<digest>.json` with
+       its `<digest>.json.sig`, the pair hashing to the name
+       (protocol_schedule.bundle_digest), and verifies against the pinned
+       signers, for finney, at serial 1 or more. A release ships nothing a
+       node would refuse.
+    2. No compose carries FUGAL_SCHEDULE_FROM_BLOCK: the schedule's start is
+       compiled, and a block in a compose is what couples a date to a freeze.
+    3. A block this release compiles for a schedulable switch
+       (config.SCHEDULE_SWITCHES) equals the one the newest shipped schedule
+       gives it, when that schedule names it: otherwise nodes on this release
+       stop on ScheduleConflict.
+    """
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import protocol_schedule as ps
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    root = ROOT if root is None else Path(root)
+    folder = root / "fugal_subnet" / "signed_schedule"
+    newest = None
+    if folder.is_dir():
+        names = sorted(p.name for p in folder.iterdir())
+        for name in names:
+            stem = name[:-len(".json.sig")] if name.endswith(".json.sig") else (
+                name[:-len(".json")] if name.endswith(".json") else None)
+            if stem is None or not re.fullmatch(r"[0-9a-f]{64}", stem):
+                errors.append(f"fugal_subnet/signed_schedule/{name}: not <digest>.json or "
+                              "<digest>.json.sig")
+                continue
+            if f"{stem}.json" not in names or f"{stem}.json.sig" not in names:
+                errors.append(f"fugal_subnet/signed_schedule/{name}: the document and its "
+                              "signature ship together")
+        for name in names:
+            if not name.endswith(".json") or f"{name}.sig" not in names:
+                continue
+            payload = (folder / name).read_bytes()
+            sig = (folder / f"{name}.sig").read_bytes()
+            rel = f"fugal_subnet/signed_schedule/{name}"
+            if ps.bundle_digest(payload, sig) != name[:-len(".json")]:
+                errors.append(f"{rel}: the document and signature do not hash to the name "
+                              "(protocol_schedule.bundle_digest)")
+                continue
+            try:
+                doc = ps.verify(payload, sig, signers=signers)
+            except ps.ScheduleRefused as e:
+                errors.append(f"{rel}: refused ({e.code}: {e.detail})")
+                continue
+            if doc.chain != str(cfg.FINNEY_GENESIS_HASH).lower():
+                errors.append(f"{rel}: a schedule shipped in the release is for finney")
+                continue
+            if newest is None or doc.serial > newest.serial:
+                newest = doc
+    for live in sorted((root / "deploy" / "dstack").glob("docker-compose*.yaml")):
+        if "FUGAL_SCHEDULE_FROM_BLOCK" in _compose_environment(live.read_text(encoding="utf-8")):
+            errors.append(f"{live.relative_to(root)}: sets FUGAL_SCHEDULE_FROM_BLOCK; the "
+                          "schedule's start is compiled and a compose carries no block for it")
+    if newest is not None:
+        for name, compiled in sorted(getattr(cfg, "SCHEDULE_SWITCHES", {}).items()):
+            scheduled = newest.get(name)
+            if compiled is not None and scheduled is not None and scheduled != compiled:
+                errors.append(f"fugal_subnet/config.py: SCHEDULE_SWITCHES[{name!r}] compiles "
+                              f"{compiled}, the newest shipped schedule (serial {newest.serial}) "
+                              f"says {scheduled}: nodes on this release would stop "
+                              "(ScheduleConflict)")
 
 
 def check_live_requires_app_identity(errors: list[str]) -> None:
@@ -1770,8 +1987,16 @@ def check_every_env_constant_classified(errors: list[str]) -> None:
             read.add(a or b)
     lists = {
         "CONSENSUS_ENV_VARS": set(config.CONSENSUS_ENV_VARS),
-        "CONSENSUS_ENV_INPUTS": set(config.CONSENSUS_ENV_INPUTS),
-        "OPERATIONAL_ENV_VARS": set(config.OPERATIONAL_ENV_VARS),
+        # v5's names live in their own lists (kept out of the v4 digest); a
+        # name is classified by the union, so it is in exactly one class.
+        "CONSENSUS_ENV_INPUTS": set(config.CONSENSUS_ENV_INPUTS)
+        | set(getattr(config, "CONSENSUS_ENV_INPUTS_V5", ()))
+        # Mechanism 1's are in a list of their own, in no digest of mechanism 0's.
+        | set(getattr(config, "CONSENSUS_ENV_INPUTS_MECH1", ())),
+        "OPERATIONAL_ENV_VARS": set(config.OPERATIONAL_ENV_VARS)
+        | set(getattr(config, "OPERATIONAL_ENV_VARS_V5", ()))
+        # and so are its operational ones.
+        | set(getattr(config, "OPERATIONAL_ENV_VARS_MECH1", ())),
     }
     for name in sorted(read):
         where = [k for k, v in lists.items() if name in v]
@@ -1816,6 +2041,377 @@ def check_every_env_constant_classified(errors: list[str]) -> None:
                 f"fugal_subnet/config.py: {attr_name} ({env_name}) is a consensus "
                 "constant but is not in fingerprint.environment_fingerprint (I1)"
             )
+
+
+MECH1_PACKAGE = "fugal_subnet.inference"
+# What the mechanism-1 package may import of the rest of the repository: its
+# own modules, its switch, and where the epoch log is written; and, for the
+# ledger scorer, the pinned chain reads and the one source of an epoch id
+# (neither is a score, a proof or a reveal of the router's).
+MECH1_MAY_IMPORT = frozenset({
+    "fugal_subnet.inference.mech1", "fugal_subnet.inference.scoring",
+    "fugal_subnet.config", "fugal_subnet.epoch_logger",
+    # inference/approved.py parses relay entries with the router's parse_approved
+    # (one entry format, one parser); it reads the module and changes nothing in it.
+    "fugal_subnet.tee.verify",
+    "fugal_subnet.inference.artifact", "fugal_subnet.inference.pool",
+    "fugal_subnet.inference.ledger_scorer", "fugal_subnet.inference",
+    "fugal_subnet.inference.activation",
+    "fugal_subnet.chain_reads", "fugal_subnet.benchmarks", "fugal_subnet.benchmarks.slicer",
+})
+# The relay (fugal_subnet/inference/relay) is a separate program: what a
+# mechanism-1 miner runs in its own TDX VM. It never runs inside a validator
+# or a router miner, so it has a list of its own rather than a wider one
+# above: its own modules, the sealed channel's primitives, the guest agent
+# socket, and (mock mode only) the synthetic quote, which reads config. It
+# imports none of the validator's side of the package, and that side imports
+# none of it. tests/test_inference_relay_image.py holds what it loads at run
+# time (its MAY_IMPORT) to the entries here outside the package.
+MECH1_RELAY_PACKAGE = "fugal_subnet.inference.relay"
+MECH1_RELAY_MAY_IMPORT = frozenset({
+    "fugal_subnet", "fugal_subnet.config", "fugal_subnet.tee",
+    "fugal_subnet.tee.dstack_client", "fugal_subnet.tee.provision", "fugal_subnet.tee.runtime",
+})
+# The lists a mechanism-1 environment variable is classified in, and the only
+# ones: no digest of mechanism 0's covers either.
+MECH1_ENV_LISTS = ("CONSENSUS_ENV_INPUTS_MECH1", "OPERATIONAL_ENV_VARS_MECH1")
+# The lists a mechanism-0 digest covers (the v4 and v5 sections, and the
+# consensus variables themselves).
+_MECH0_ENV_LISTS = ("CONSENSUS_ENV_VARS", "CONSENSUS_ENV_INPUTS", "OPERATIONAL_ENV_VARS",
+                    "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5")
+# The router's own end-of-epoch calls: none may follow the mechanism-1 step.
+_ROUTER_EPOCH_CALLS = ("set_weights_with_retry", "_burn_epoch_weights", "save_state",
+                       "write_epoch_log", "reveal_epoch", "publish_due_reveals")
+
+
+def _mech1_imports(tree: ast.AST) -> list[int]:
+    """Line numbers where a module names the mechanism-1 package to import
+    it: an import statement, or a literal handed to an import function."""
+    def named(name) -> bool:
+        return isinstance(name, str) and (name == MECH1_PACKAGE
+                                          or name.startswith(MECH1_PACKAGE + "."))
+
+    lines = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(named(a.name) for a in node.names):
+            lines.append(node.lineno)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and (
+                named(node.module) or (node.module == "fugal_subnet"
+                                       and any(a.name == "inference" for a in node.names))):
+            lines.append(node.lineno)
+        elif isinstance(node, ast.Call) and (
+                getattr(node.func, "attr", getattr(node.func, "id", "")) in
+                ("import_module", "__import__")) and any(
+                    isinstance(a, ast.Constant) and named(a.value) for a in node.args):
+            lines.append(node.lineno)
+    return lines
+
+
+def _calls_name(node: ast.AST, name: str) -> bool:
+    return any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == name
+               for n in ast.walk(node))
+
+
+def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> None:
+    """Mechanism 1 (fugal_subnet/inference) is outside mechanism 0, in the
+    code's shape (docs/INVARIANTS.md, "Mechanism 1"; the behaviour is held by
+    tests/test_inference_mech1.py).
+
+    1. Nothing under fugal_subnet/ or neurons/ imports the package, except
+       neurons/validator.py inside `_inference_step`: no router module can
+       come to depend on it, and importing the validator does not import it.
+    2. The package imports nothing of the repository beyond MECH1_MAY_IMPORT,
+       and never calls `set_weights` or `blocks_since_last_update` on
+       anything (mechanism 0's entry point and mechanism 0's `LastUpdate`).
+       The relay under it (MECH1_RELAY_PACKAGE, a separate program) is held
+       to its own list instead, MECH1_RELAY_MAY_IMPORT plus its own modules:
+       the validator's side of the package and the relay import nothing of
+       each other.
+    3. `main` calls `_inference_step` at exactly four places: after
+       `save_state` and the router's weights on the two paths where the
+       router's epoch completes, with nothing of the router's after it; once
+       outside the epoch's `try`, under `_inference_due_after_failure`; and
+       once in the loop's wait for the next epoch (the `if epoch_index is
+       None` branch, before anything of the router's), under
+       `_inference_retry_due`, with that wait's sleep shortened by what the
+       step took. Every one of the four hands the step the validator's
+       protocol schedule the same way (`schedule=schedule_tracker`), so the
+       scorer a step selects (activation.select) never depends on which path
+       asked.
+    4. No mechanism-1 name is in a digest of mechanism 0's: its variables are
+       in the two lists of MECH1_ENV_LISTS only (consensus inputs in one,
+       operational in the other, no name in both, and no third list), and
+       neither registry (consensus_v4, consensus_v5) registers a constant of
+       the package, either list, or a mechanism-1 name of config.
+    """
+    root = ROOT if root is None else Path(root)
+    package_dir = root / "fugal_subnet" / "inference"
+    validator = root / "neurons" / "validator.py"
+    if not package_dir.is_dir():
+        errors.append("fugal_subnet/inference is missing: mechanism 1 has no code to check")
+        return
+
+    # 1. who imports the package
+    sources = sorted(list((root / "fugal_subnet").rglob("*.py")) + list((root / "neurons").glob("*.py")))
+    for path in sources:
+        if package_dir in path.parents:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        lines = _mech1_imports(tree)
+        if not lines:
+            continue
+        rel = path.relative_to(root).as_posix()
+        if path != validator:
+            errors.append(f"{rel}:{lines[0]} imports {MECH1_PACKAGE}: mechanism 0 must not "
+                          "depend on mechanism 1 (only neurons/validator.py's _inference_step may)")
+            continue
+        inside = {n for f in ast.walk(tree)
+                  if isinstance(f, ast.FunctionDef) and f.name == "_inference_step"
+                  for n in _mech1_imports(f)}
+        for line in sorted(set(lines) - inside):
+            errors.append(f"{rel}:{line} imports {MECH1_PACKAGE} outside _inference_step: the "
+                          "router's epoch must not load mechanism 1")
+
+    # 2. what the package imports and calls
+    relay_dir = package_dir / "relay"
+    for path in sorted(package_dir.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        in_relay = relay_dir in path.parents
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+            modules = []
+            if isinstance(node, ast.ImportFrom):
+                if node.level:
+                    errors.append(f"{rel}:{node.lineno} uses a relative import; name the module "
+                                  "so this check can read it")
+                elif node.module == "fugal_subnet":
+                    modules = [f"fugal_subnet.{a.name}" for a in node.names]
+                else:
+                    modules = [node.module or ""]
+            elif isinstance(node, ast.Import):
+                modules = [a.name for a in node.names]
+            for module in modules:
+                top = module.split(".")[0]
+                if top not in ("fugal_subnet", "neurons"):
+                    continue
+                if in_relay:
+                    own = (module == MECH1_RELAY_PACKAGE
+                           or module.startswith(MECH1_RELAY_PACKAGE + "."))
+                    if not own and module not in MECH1_RELAY_MAY_IMPORT:
+                        errors.append(f"{rel}:{node.lineno} imports {module}: the relay reads "
+                                      "only its own modules and the sealed channel's "
+                                      "(MECH1_RELAY_MAY_IMPORT)")
+                elif module not in MECH1_MAY_IMPORT:
+                    errors.append(f"{rel}:{node.lineno} imports {module}: mechanism 1 reads "
+                                  "nothing of the router's (MECH1_MAY_IMPORT)")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and node.func.attr in ("set_weights", "blocks_since_last_update"):
+                errors.append(f"{rel}:{node.lineno} calls .{node.func.attr}(): that is mechanism "
+                              "0's (the SDK reads mechanism 0's LastUpdate there)")
+
+    # 3. where the validator calls the step
+    tree = ast.parse(validator.read_text(encoding="utf-8"), filename=str(validator))
+    mains = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"]
+    committed = failed = waiting = 0
+    guards = ("_inference_due_after_failure", "_inference_retry_due")
+
+    def waits_for_the_next_epoch(node) -> bool:
+        """`if epoch_index is None:` -- the loop's wait for the next epoch."""
+        test = getattr(node, "test", None)
+        return (isinstance(node, ast.If) and isinstance(test, ast.Compare)
+                and isinstance(test.left, ast.Name) and test.left.id == "epoch_index"
+                and len(test.ops) == 1 and isinstance(test.ops[0], ast.Is)
+                and isinstance(test.comparators[0], ast.Constant)
+                and test.comparators[0].value is None)
+
+    for main in mains:
+        for child in ast.walk(main):
+            for field in ("body", "orelse", "finalbody"):
+                stmts = getattr(child, field, None)
+                if not (isinstance(stmts, list) and stmts and isinstance(stmts[0], ast.stmt)):
+                    continue
+                for i, stmt in enumerate(stmts):
+                    direct = isinstance(stmt, (ast.Expr, ast.Assign)) and _calls_name(
+                        stmt, "_inference_step")
+                    guarded = (isinstance(stmt, ast.If) and _calls_name(
+                        stmt.test, "_inference_due_after_failure")
+                        and any(_calls_name(s, "_inference_step") for s in stmt.body))
+                    in_wait = (isinstance(stmt, ast.If) and _calls_name(
+                        stmt.test, "_inference_retry_due")
+                        and any(_calls_name(s, "_inference_step") for s in stmt.body))
+                    if direct and isinstance(child, ast.If) and any(
+                            _calls_name(child.test, g) for g in guards):
+                        continue                      # counted with its guard, below
+                    if in_wait:
+                        waiting += 1
+                        rest = stmts[i + 1:]
+                        sleeps = [s for s in rest for n in ast.walk(s)
+                                  if isinstance(n, ast.Call) and "sleep" in (
+                                      getattr(n.func, "attr", ""), getattr(n.func, "id", ""))]
+                        if not (waits_for_the_next_epoch(child) and field == "body"
+                                and isinstance(stmts[-1], ast.Continue)
+                                and not any(_calls_name(s, name) for s in stmts
+                                            for name in _ROUTER_EPOCH_CALLS)
+                                and sleeps and "waited" in ast.unparse(sleeps[0])):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step asked again must sit inside the loop's wait for "
+                                          "the next epoch (`if epoch_index is None:`), before its "
+                                          "`continue`, with nothing of the router's beside it "
+                                          "and the wait's sleep shortened by what it took")
+                        continue
+                    if guarded:
+                        failed += 1
+                        if not (isinstance(child, ast.While) and any(
+                                isinstance(s, ast.Try) for s in stmts[:i])):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step for a failed router epoch must follow the "
+                                          "epoch's try, in the loop body, not sit inside it")
+                    elif direct:
+                        committed += 1
+                        before, after = stmts[:i], stmts[i + 1:]
+                        if not any(_calls_name(s, "save_state") for s in before):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step runs before the router's epoch is saved")
+                        if not any(_calls_name(s, "set_weights_with_retry")
+                                   or _calls_name(s, "_burn_epoch_weights") for s in before):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step runs before the router's weights are submitted")
+                        for s in after:
+                            for name in _ROUTER_EPOCH_CALLS:
+                                if _calls_name(s, name):
+                                    errors.append(f"neurons/validator.py:{s.lineno} {name} runs "
+                                                  "after the mechanism-1 step in the same epoch")
+    if (committed, failed, waiting) != (2, 1, 1):
+        errors.append(f"neurons/validator.py: main calls _inference_step at {committed} committed "
+                      f"end(s) of the epoch, {failed} failed one(s) and {waiting} wait(s); it "
+                      "must be 2, 1 and 1 (the scored end, the no-proof end, after a failed "
+                      "epoch, and asked again from the wait for the next epoch)")
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", "") == "_inference_step"]
+    total = len(calls)
+    if total != committed + failed + waiting:
+        errors.append(f"neurons/validator.py: _inference_step is called {total} times, "
+                      f"{total - committed - failed - waiting} of them outside main's four places")
+    for call in calls:
+        passed = [k.value for k in call.keywords if k.arg == "schedule"]
+        if not (len(passed) == 1 and isinstance(passed[0], ast.Name)
+                and passed[0].id == "schedule_tracker"):
+            errors.append(f"neurons/validator.py:{call.lineno} calls _inference_step without "
+                          "`schedule=schedule_tracker`: every call site hands mechanism 1 the "
+                          "same schedule view, or the scorer it selects depends on the path")
+
+    # 4. no mechanism-1 name in a digest of mechanism 0's
+    if root != ROOT:
+        return
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import config, consensus_v4, consensus_v5
+
+    both = " or ".join(MECH1_ENV_LISTS)
+    mech1_lists = {label: set(getattr(config, label, ())) for label in MECH1_ENV_LISTS}
+    mech1_env = set().union(*mech1_lists.values())
+    for name in sorted(set.intersection(*mech1_lists.values())):
+        errors.append(f"fugal_subnet/config.py: {name} is in both {' and '.join(MECH1_ENV_LISTS)}; "
+                      "a variable is a consensus input or operational, not both")
+    for label in sorted(n for n in vars(config) if n.endswith("_MECH1") and "_ENV_" in n
+                        and n not in MECH1_ENV_LISTS):
+        errors.append(f"fugal_subnet/config.py: {label} is a mechanism-1 environment list nothing "
+                      f"reads; a mechanism-1 variable belongs in {both}")
+    for label in _MECH0_ENV_LISTS:
+        for name in sorted(mech1_env & set(getattr(config, label, ()))):
+            errors.append(f"fugal_subnet/config.py: {name} is in a mechanism-1 list and "
+                          f"in {label}, which a mechanism-0 digest covers")
+        for name in sorted(n for n in getattr(config, label, ())
+                           if "MECH1" in n or n.startswith("FUGAL_INFERENCE_")):
+            errors.append(f"fugal_subnet/config.py: {label} lists {name}; a mechanism-1 variable "
+                          f"belongs in {both}, which no digest covers")
+    mech1_config = set(consensus_v4._MECH1_NAMES.get("fugal_subnet.config", ())) | set(MECH1_ENV_LISTS)
+    for name in sorted(set(MECH1_ENV_LISTS) - set(consensus_v4.NOT_V4.get("fugal_subnet.config", {}))):
+        errors.append(f"consensus_v4.NOT_V4 does not classify fugal_subnet.config:{name}")
+    for registry, label in ((consensus_v4.REGISTERED, "consensus_v4"),
+                            (consensus_v5.REGISTERED, "consensus_v5")):
+        for module, names in sorted(registry.items()):
+            if module == MECH1_PACKAGE or module.startswith(MECH1_PACKAGE + "."):
+                errors.append(f"{label}.REGISTERED registers {module}: a mechanism-1 constant "
+                              "would move a digest mechanism 0 publishes")
+            for name in sorted(mech1_config & set(names)):
+                errors.append(f"{label}.REGISTERED registers fugal_subnet.config:{name}, a "
+                              "mechanism-1 name")
+
+
+def check_mechanism_1_activation(errors: list[str], cfg=None, signers: bytes | None = None,
+                                 shipped_dir: Path | None = None) -> None:
+    """Mechanism 1's activation data as this release compiles it for finney
+    (fugal_subnet/inference/activation.py; docs/INVARIANTS.md, M5).
+
+    1. The ledger keys are exactly the documented form: distinct ids, 64 hex
+       characters, an integer window that does not close before it opens.
+    2. Each compiled block (FINNEY_INFERENCE_LEDGER_ON_BLOCK, _OFF_BLOCK) is
+       None or an epoch boundary under slicer.blocks_per_epoch, and a
+       deactivation block is after the activation block.
+    3. A compiled activation block comes with an https store URL and a key
+       whose window covers the first ledger it pays (the epoch before the
+       activation epoch): otherwise every validator would burn from it.
+    4. The newest signed schedule this release ships does not give either
+       block another value than the one compiled (the epoch would burn on
+       every node: activation.SCHEDULE_CONFLICT).
+
+    That the shipped state is OFF (no block compiled) is a test, not a check
+    here: a release that schedules the scorer passes this check.
+    """
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import protocol_schedule as ps
+    from fugal_subnet.benchmarks import slicer
+    from fugal_subnet.inference import activation
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    where = "fugal_subnet/config.py"
+    try:
+        keys = activation.compiled_keys(cfg.INFERENCE_LEDGER_KEYS)
+    except ValueError as e:
+        errors.append(f"{where}: INFERENCE_LEDGER_KEYS: {e}")
+        keys = ()
+    bpe = slicer.blocks_per_epoch(cfg.EPOCH_INTERVAL)
+    blocks = {}
+    for name in ("FINNEY_INFERENCE_LEDGER_ON_BLOCK", "FINNEY_INFERENCE_LEDGER_OFF_BLOCK"):
+        value = getattr(cfg, name, None)
+        if value is not None and (type(value) is not int or value < 0 or value % bpe):
+            errors.append(f"{where}: {name}={value!r} is not an epoch boundary ({bpe} blocks an "
+                          "epoch)")
+            value = None
+        blocks[name] = value
+    on, off = blocks["FINNEY_INFERENCE_LEDGER_ON_BLOCK"], blocks["FINNEY_INFERENCE_LEDGER_OFF_BLOCK"]
+    if on is not None and off is not None and off <= on:
+        errors.append(f"{where}: FINNEY_INFERENCE_LEDGER_OFF_BLOCK ({off}) is not after the "
+                      f"activation block ({on}): the scorer would never be on")
+    if on is not None:
+        url = str(cfg.FINNEY_INFERENCE_LEDGER_URL or "")
+        if not url.startswith("https://"):
+            errors.append(f"{where}: FINNEY_INFERENCE_LEDGER_ON_BLOCK is set and "
+                          "FINNEY_INFERENCE_LEDGER_URL is not an https URL")
+        first_paid = on // bpe - 1
+        if not any(k.accepts(first_paid) for k in keys):
+            errors.append(f"{where}: no INFERENCE_LEDGER_KEYS window covers ledger epoch "
+                          f"{first_paid}, the first one the activation block ({on}) pays")
+    newest = None
+    for _digest, (payload, sig) in sorted(ps.shipped_documents(shipped_dir).items()):
+        try:
+            doc = ps.verify(payload, sig, signers=signers)
+        except ps.ScheduleRefused:
+            continue                         # check_protocol_schedule reports it
+        if doc.chain == str(cfg.FINNEY_GENESIS_HASH).lower() and (
+                newest is None or doc.serial > newest.serial):
+            newest = doc
+    if newest is not None:
+        for name, compiled in ((activation.SCHEDULE_ON, on), (activation.SCHEDULE_OFF, off)):
+            scheduled = newest.get(name)
+            if compiled is not None and scheduled is not None and scheduled != compiled:
+                errors.append(f"{where}: mechanism 1's {name} is compiled at {compiled}, the "
+                              f"newest shipped schedule (serial {newest.serial}) says "
+                              f"{scheduled}: every validator on this release would burn")
 
 
 def check_v4_constants_in_digest(errors: list[str]) -> None:
@@ -1950,6 +2546,7 @@ try:
     fingerprint.assert_consensus_overrides_allowed(g)
     out["protocol"] = config.protocol_for_chain(g)
     out["v4_block"] = config.v4_activation_block(g)
+    out["v5_block"] = config.v5_activation_block(g)
     out["epoch_interval"] = config.EPOCH_INTERVAL
     out["root_hotkeys"] = [list(r) for r in config.root_hotkeys_v4(True)]
 except Exception as e:  # noqa: BLE001 - reported
@@ -2240,8 +2837,10 @@ def v4_release_blockers(root: Path | None = None, cfg=None, *, signers: bytes | 
                 (package / "config.py").read_text(encoding="utf-8"))}
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
-            if finney_name != "FINNEY_V4_ACTIVATION_BLOCK" and earlier is not None \
-                    and int(block) <= int(earlier):
+            # Only earlier protocols' blocks must precede v4's (v5's, its commit fix and
+            # v5.1/v5.1.1's come after).
+            if not finney_name.startswith(("FINNEY_V4_ACTIVATION_BLOCK", "FINNEY_V5_")) \
+                    and earlier is not None and int(block) <= int(earlier):
                 out.append(f"block: FINNEY_V4_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
 
@@ -2435,6 +3034,113 @@ def check_v4_release(errors: list[str]) -> None:
     errors.extend(f"v4 release gate: {why}" for why in v4_release_blockers())
 
 
+def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
+                        v4_blockers=None) -> list[str]:
+    """Why a release that schedules protocol v5 on finney cannot be cut, or []:
+
+    1. v4: every v4 release condition still holds (`v4_release_blockers`):
+       v5 runs inside the v4 image's loop, so a release that breaks v4
+       breaks v5;
+    2. block: FINNEY_V5_ACTIVATION_BLOCK is set, an integer epoch boundary at
+       finney's tempo, and after every earlier compiled finney block (v4's
+       included);
+    3. pinned: consensus_v5.problems() is empty: every registered v5 constant
+       exists and every required pinned file (the arena grader, the v5 pool
+       manifest, the RouterArena exclusions, the exam pool's embeddings pin)
+       ships;
+    4. compose: the newest frozen finney app-compose sets
+       FUGAL_V5_ACTIVATION_BLOCK to the compiled block, and the miner's own
+       startup under that environment reads the same v5 block;
+    5. image: no v5 pinned file is excluded from the image by .dockerignore.
+
+    `root`, `cfg`, `probe` and `v4_blockers` exist for the tests."""
+    import fnmatch
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import consensus_v5
+    from fugal_subnet.benchmarks.slicer import blocks_per_epoch, validate_activation_block
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    root = ROOT if root is None else Path(root)
+    probe = probe or _miner_selection
+    package = root / "fugal_subnet"
+    out: list[str] = []
+
+    # 1. v4 still releasable
+    v4 = v4_release_blockers(root, cfg) if v4_blockers is None else list(v4_blockers)
+    out.extend(f"v4: {why}" for why in v4)
+
+    # 2. the block
+    block = getattr(cfg, "FINNEY_V5_ACTIVATION_BLOCK", None)
+    if block is None:
+        out.append("block: FINNEY_V5_ACTIVATION_BLOCK is not set (config.py); choose an epoch "
+                   "boundary after the v4 block (scripts/set_v5_activation_block.py)")
+    elif type(block) is not int:
+        out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block!r} is not an integer block number")
+        block = None
+    else:
+        try:
+            validate_activation_block(block, blocks_per_epoch(FINNEY_EPOCH_INTERVAL_S))
+        except (TypeError, ValueError) as e:
+            out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not an epoch boundary ({e})")
+        for finney_name in sorted({f for f, _v in _chain_block_variables(
+                (package / "config.py").read_text(encoding="utf-8"))}
+                | {"FINNEY_V2_ACTIVATION_BLOCK"}):
+            earlier = getattr(cfg, finney_name, None)
+            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0) come after v5's.
+            if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
+                                   "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK") \
+                    and earlier is not None and block <= int(earlier):
+                out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
+                           f"{finney_name}={earlier}")
+
+    # 3. pinned
+    out.extend(f"pinned: {why}" for why in consensus_v5.problems(package, cfg))
+
+    # 4. the frozen compose
+    frozen = sorted((root / "deploy" / "dstack").glob("app-compose.frozen-*-finney.json"))
+    compose_env: dict[str, str] = {}
+    if frozen:
+        try:
+            compose_env = _compose_environment(
+                json.loads(frozen[-1].read_text(encoding="utf-8")).get("docker_compose_file", ""))
+        except ValueError:
+            compose_env = {}
+    if not compose_env:
+        out.append("compose: no readable deploy/dstack/app-compose.frozen-*-finney.json")
+    elif block is not None:
+        rel = frozen[-1].relative_to(root)
+        have = compose_env.get("FUGAL_V5_ACTIVATION_BLOCK")
+        if have != str(block):
+            out.append(f"compose: {rel} sets FUGAL_V5_ACTIVATION_BLOCK={have or '(unset)'}, but "
+                       f"the release compiles FINNEY_V5_ACTIVATION_BLOCK={block}")
+        got = probe(root, compose_env)
+        if "error" in got:
+            out.append(f"compose: the miner refuses to start under {rel}'s environment "
+                       f"({got['error']})")
+        elif got.get("v5_block") != block:
+            out.append(f"compose: under {rel}'s environment the miner reads v5 block "
+                       f"{got.get('v5_block')}, not {block}")
+
+    # 5. the files v5 reads, in the image
+    ignore = root / ".dockerignore"
+    patterns = [ln.strip() for ln in (ignore.read_text(encoding="utf-8").splitlines()
+                                      if ignore.exists() else ())
+                if ln.strip() and not ln.strip().startswith("#")]
+    for _role, (rel, required) in sorted(consensus_v5.PINNED_FILES.items()):
+        path = f"fugal_subnet/{rel}"
+        if required and any(fnmatch.fnmatch(path, p.rstrip("/"))
+                            or path.startswith(p.rstrip("/") + "/") for p in patterns):
+            out.append(f"image: {path} is excluded by .dockerignore")
+    return out
+
+
+def check_v5_release(errors: list[str]) -> None:
+    errors.extend(f"v5 release gate: {why}" for why in v5_release_blockers())
+
+
 def main(argv: list[str] | None = None) -> None:
     """Every check is a hard failure, except the launch gate: the live composes
     must match a frozen app-compose at launch (`--release`, the MAINNET_LAUNCH
@@ -2449,13 +3155,18 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--release-v4", action="store_true",
                         help="the gate for a release that schedules protocol v4 (implies "
                              "--release); --release runs it too once the v4 block is compiled")
+    parser.add_argument("--release-v5", action="store_true",
+                        help="the gate for a release that schedules protocol v5 (implies "
+                             "--release); --release runs it too once the v5 block is compiled")
     args = parser.parse_args(argv)
     import sys
 
     sys.path.insert(0, str(ROOT))
     from fugal_subnet import config as _config
     v4_gate = args.release_v4 or (args.release and _config.FINNEY_V4_ACTIVATION_BLOCK is not None)
-    args.release = args.release or args.release_v4
+    v5_gate = args.release_v5 or (args.release and getattr(
+        _config, "FINNEY_V5_ACTIVATION_BLOCK", None) is not None)
+    args.release = args.release or args.release_v4 or args.release_v5
 
     errors: list[str] = []
     launch_gate: list[str] = []
@@ -2467,6 +3178,9 @@ def main(argv: list[str] | None = None) -> None:
     check_code_questions_are_graded(errors)
     check_pinned_system_prompt_v3(errors)
     check_pool_v3_data_pinned(errors)
+    check_pinned_arena_grader(errors)
+    check_pool_v5_data_pinned(errors)
+    check_owner_decisions(errors)
     check_routing_data_mirrors_data(errors)
     check_price_table_pinned(errors)
     check_price_table_v2_pinned(errors)
@@ -2491,12 +3205,17 @@ def main(argv: list[str] | None = None) -> None:
     check_live_composes_are_frozen(errors if args.release else launch_gate)
     check_release_composes_target_v2(errors if args.release else launch_gate)
     check_finney_compose_carries_compiled_blocks(errors)
+    check_protocol_schedule(errors)
     check_v3_release_pins(errors if args.release else launch_gate)
     check_bootstrap_frame_pinned(errors)
     check_every_env_constant_classified(errors)
     check_v4_constants_in_digest(errors)
+    check_mechanism_1_isolated(errors)
+    check_mechanism_1_activation(errors)
     check_documented_flags(errors)
-    if v4_gate:
+    if v5_gate:
+        check_v5_release(errors)            # every v4 condition is one of v5's
+    elif v4_gate:
         check_v4_release(errors)
     if errors:
         raise SystemExit("Safety invariant check failed:\n- " + "\n- ".join(errors))
@@ -2506,6 +3225,10 @@ def main(argv: list[str] | None = None) -> None:
         left = v4_release_blockers()
         print(f"Protocol v4 release gate: {len(left)} condition(s) open "
               "(not a failure; `--release-v4` lists them).")
+    if not v5_gate:
+        left = v5_release_blockers(v4_blockers=())
+        print(f"Protocol v5 release gate: {len(left)} condition(s) open "
+              "(not a failure; `--release-v5` lists them).")
     print("Safety invariants passed.")
 
 

@@ -1,6 +1,7 @@
-"""The miner axon gate after D2 (2026-11-03): stake is required of every
-caller, a permit alone is not enough, the floor defaults to 50 in the chain's
-total_stake units, and a validator below the floor is told so at startup."""
+"""The miner axon gate: since D2 (2026-11-03) stake is required of every
+caller and a permit alone is not enough; since v0.11.0 a permit is required
+too (only validators read proofs). The floor defaults to 50 in the chain's
+total_stake units, and a validator missing either is told so at startup."""
 
 import os
 import subprocess
@@ -32,11 +33,18 @@ def test_permit_without_stake_is_refused_and_told_why():
     assert "permit alone" in reason
 
 
-def test_stake_at_the_floor_passes_without_a_permit():
+def test_stake_without_a_permit_is_refused_and_told_why():
     ok, reason = caller_allowed(MG(), "5exact", live=True, min_stake=50)
-    assert ok and "stake 50" in reason
+    assert not ok and "no validator permit" in reason
     ok, _ = caller_allowed(MG(), "5below", live=True, min_stake=50)
     assert not ok
+
+
+def test_permit_and_stake_at_the_floor_passes():
+    class Floor(MG):
+        validator_permit = [True, True, True, False, False]
+    ok, reason = caller_allowed(Floor(), "5exact", live=True, min_stake=50)
+    assert ok and "stake 50" in reason and "permit" in reason
 
 
 def test_large_root_validator_passes():
@@ -50,8 +58,10 @@ def test_mock_still_admits_any_registered_hotkey():
 
 
 def test_validator_startup_notice_names_the_floor_and_the_permit_trap():
-    assert axon_gate_notice(50.0, False, 50.0) is None
+    assert axon_gate_notice(50.0, True, 50.0) is None
     assert axon_gate_notice(11_900.0, True, 50.0) is None
+    msg = axon_gate_notice(50.0, False, 50.0)
+    assert msg and "no validator permit" in msg
     msg = axon_gate_notice(0.0042, True, 50.0)
     assert msg and "50" in msg and "permit does not substitute" in msg
     msg = axon_gate_notice(0.0, False, 50.0)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fugal-subnet"
-version = "0.7.0"
+version = "0.12.1"
 description = "Bittensor subnet for continuous LLM router optimization"
 readme = "README.md"
 license = "MIT"
@@ -42,6 +42,9 @@ Changelog = "https://github.com/fugal-ai/fugal-subnet/blob/main/CHANGELOG.md"
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
+    # CI runs the suite with -n auto and shards it across jobs
+    # (scripts/ci_test_shards.py); see .github/workflows/ci.yml.
+    "pytest-xdist>=3.6.0",
     "ruff>=0.11.0",
     "pip-audit>=2.7.0",
     "hypothesis>=6.100.0",
@@ -77,6 +80,19 @@ tee = [
     "cryptography==50.0.1",
 ]
 
+# The inference relay (fugal_subnet/inference/relay): what a mechanism-1 miner
+# runs in its own TDX VM, and the operator scripts beside it. An extra, not a
+# dependency: no validator and no router miner runs the relay. Both libraries
+# are already in the lock file at these versions (aiohttp through the chain
+# SDK, cryptography through `dev` and `tee`), so declaring them resolves
+# nothing new; the relay image installs them from deploy/relay/requirements.txt,
+# which deploy/relay/lock_requirements.py writes from the same lock.
+relay = [
+    "aiohttp==3.14.5",
+    # The same pin as `dev` and `tee` (check_safety_invariants.check_tpm_dependency_pin).
+    "cryptography==50.0.1",
+]
+
 [project.scripts]
 fugal-validator = "neurons.validator:main"
 fugal-miner = "neurons.miner:main"
@@ -93,18 +109,30 @@ include = ["fugal_subnet*", "neurons*"]
 "fugal_subnet" = ["routing_data/*.json", "vendor/SOURCE.json", "vendor/conformance.json", "vendor/LICENSE", "vendor/NOTICE",
                   "signed_lists/*", "consensus_v4_pre.json"]
 "fugal_subnet.tee" = ["roots/*.der"]
+# The three ledger schemas the mechanism-1 scorer validates against.
+"fugal_subnet.inference" = ["schemas/*.json"]
+# The relay's measured upstream list and the schemas it validates against.
+"fugal_subnet.inference.relay" = ["upstreams.json", "schemas/*.json"]
 # The pinned pool manifests are read at startup (load_all for v1,
 # load_pool(2) for v2). Left out of the wheel the v1 one does not fail — it
 # goes quiet, and the validator loads an unverified pool while logging
 # nothing. tests/test_packaging.py holds both names here.
 "fugal_subnet.benchmarks" = ["pool_manifest.json", "pool_manifest_v2.json", "pool_manifest_v3.json",
-                            "exclusions_v3.json", "code_keep_v3.json"]
+                            "exclusions_v3.json", "code_keep_v3.json",
+                            "pool_manifest_v5.json", "pool_manifest_v5_1.json", "exclusions_routerarena.json",
+                            "arena_prompts.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# CI and scripts/gate.sh run everything. `-m "not slow"` skips the few
-# statistical tests that dominate the runtime, for a quick local loop only.
-markers = ["slow: statistical property tests over hundreds of epochs (minutes)"]
+# scripts/gate.sh runs everything. CI runs everything on every pull request
+# except `capacity` (see .github/workflows/ci.yml, job `capacity`), which runs
+# on release/* pull requests, on pushes to main and release/**, and nightly.
+# `-m "not slow"` skips the statistical tests that dominate the runtime, for a
+# quick local loop only.
+markers = [
+    "slow: statistical property tests over hundreds of epochs (minutes)",
+    "capacity: full-size timing and memory bounds (~12 min and up to 4 GiB each)",
+]
 
 [tool.ruff]
 # Immutable test-only core projection, checked against Git objects in CI.

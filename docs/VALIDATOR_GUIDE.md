@@ -48,13 +48,19 @@ validator:
 
 - Linux or WSL2
 - Python 3.11-3.12
-- CPU sufficient (no model inference required)
+- CPU sufficient (no model inference required). **From v0.11.0 (protocol
+  v5.1, block N)** a validator also runs the pinned 0.6B embedding model on
+  CPU, for a few minutes per epoch, to embed that epoch's exam questions.
+  Plan for about 4 GB of extra RAM while it embeds, so **8 GB on the host** (see "v0.11.0: live
+  exam embeddings" below)
+<!-- lane: exam (epoch embeddings): confirm RAM/time on the validator host -->
+
 - TAO for subnet registration
 - **At least `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet,
   as the chain reports it for your UID: alpha on this subnet plus root TAO
-  at the 0.18 root weight, after childkey inheritance.** A validator permit
-  alone does not qualify. In `--live` a miner's axon answers only hotkeys at
-  or above that floor; below it you receive no proofs and see "No valid
+  at the 0.18 root weight, after childkey inheritance, and a validator
+  permit.** Neither alone qualifies. In `--live` a miner's axon (v0.11.0 and
+  later) answers only hotkeys with a permit and at or above that floor; below it you receive no proofs and see "No valid
   proofs received" every epoch with no error on either side. The validator
   warns at startup when its own stake is below the floor
 - Reliable server with good uptime
@@ -134,6 +140,8 @@ validator that scored the whole field zero while looking healthy):
 
 ### Upgrading (every release)
 
+(Or let the opt-in auto-updater do these steps: "Auto-update (optional)" below.)
+
 ```bash
 git pull                       # or check out the release tag
 uv sync --locked --extra tee
@@ -169,6 +177,52 @@ committed in the release (`fugal_subnet/validator_setup.py`), the embeddings
 file is fetched and verified, and on finney the archive and fallback endpoints
 default to OpenTensor's when unset.
 
+**v0.10.0 (mechanism 1 pays) timing:** update and restart (the commands
+above) **before the activation block the release notice gives**
+(`FINNEY_INFERENCE_LEDGER_ON_BLOCK` in `fugal_subnet/config.py`). Nothing to
+set. From that block each epoch pays the gateway's signed ledger of the
+previous epoch, read from `https://fugalai.com/ledger` and checked against the
+ledger key the release pins ("Mechanism 1's scorer" below). Mechanism 0 is
+unchanged.
+
+- *How to tell it worked, before the block:* `--check` prints the same READY
+  line as v0.9.0, a follower logs `fugal v0.10.0`, and the mechanism-1 line
+  ends `burn-only (before_activation)` instead of `burn-only (not_scheduled)`.
+- *From the block:* the mechanism-1 line names the ledger's epoch and the
+  UIDs it paid, or `burn-only (...)` with the rule that refused the ledger.
+  A ledger that is late is asked for again about every minute.
+- *Something looks wrong:* set `FUGAL_INFERENCE_SCORER=burn` and restart
+  (burn-only from the next step), and tell the owner. Not
+  `FUGAL_INFERENCE_MECH1=0`.
+- *Rollback:* check out v0.9.0 again and restart. That validator then burns
+  mechanism 1 again; mechanism 0 is the same in both releases.
+
+**v0.9.0 (mechanism 1, switched off) timing:** update and restart (the
+commands above) **at least 24 hours before the block the subnet owner adds
+the second mechanism at**, as announced. Nothing to set. Mechanism 1 pays
+nobody in this release: it ships no activation block, no ledger store and no
+ledger key ("Mechanism 1's scorer" below).
+
+- *How to tell it worked, today (one mechanism):* `--check` prints the same
+  READY line as v0.8.1, and the service runs its epochs as before. A follower
+  logs `fugal v0.9.0` in its `Following root:` line. The mechanism-1 step
+  reads the mechanism count once an epoch and logs nothing above debug.
+- *From the owner's change (two mechanisms):* once an epoch, after the
+  router's weights, the journal shows `Mechanism 1 weights set: [<burn UID>]
+  -> [1.0] (commit recorded; the weights apply at the reveal; burn-only
+  (not_scheduled))`, and the same outcome is appended to `inference.jsonl`
+  beside the epoch log. `Mechanism 1 weights NOT set (...)` names what
+  failed; the step asks again about every minute and never holds up the
+  router's epoch.
+- *A validator not on v0.9.0 at the change* sets no mechanism-1 weights until
+  it upgrades. Its mechanism 0 is not affected.
+- *Rollback:* check out v0.8.1 again (`git checkout <v0.8.1 commit> && uv
+  sync --locked --extra tee`, restart), or with auto-update see "Disable"
+  below. Before the owner's change this is exactly the old behaviour. After
+  it, the validator simply stops setting mechanism-1 weights; its last
+  mechanism-1 vector (all burn) stays in force on chain. Mechanism 0 is the
+  same in both releases, so a rollback does not split it.
+
 **v0.7.0 (protocol v4) timing:** update and restart **before block
 9,572,760** (the boundary of epoch 26591), at or after the merge that adds
 the v0.7.0 frozen composes, so the v4 miner image is approved. Every
@@ -188,6 +242,35 @@ seat and window start empty at the block.
 image is approved; a validator still on v0.5.0 after the block keeps the old
 menu and diverges. Running your own finney node (`--network ws://…`) is fine:
 the release's entries and default endpoints follow the chain's genesis hash.
+
+### v0.11.0: what changes for a validator (protocol v5.1, from block N)
+<!-- lane: exam / cost / coverage: integrator fills N, file names and exact settings -->
+
+- **The subnet resumes.** v0.10.1 paused miner pay. v0.11.0 scores and pays
+  again from block N. Until N, v0.11.0 behaves exactly like the running
+  release.
+- **Live exam embeddings.** Exam questions are remixed every epoch, with
+  multiple-choice options shuffled after routers are committed, so their
+  embeddings cannot come from the pinned file. From block N:
+  - The **root** embeds the epoch's exam candidates with the pinned 0.6B
+    model and publishes the result (`70/<epoch_id>/emb.npz`) before its
+    reveal. Its hash is in the exam spec.
+  - **Every other validator** embeds the same texts itself, fetches the
+    root's file, checks the two agree within the published tolerance, and
+    then routes with the root's exact numbers.
+  - A validator that cannot fetch the root's file, or finds it out of
+    tolerance, **does not score that epoch**. It logs why, and does not
+    drift onto a different result.
+  - The model is the same pinned Qwen3-0.6B used everywhere else, with files
+    checked by hash. It runs on CPU in float32, batch 1, on up to 4 threads:
+    measured 6.4 minutes for a 212-question exam on 2 CPUs. Peak RAM while
+    embedding is about 4.1 GB, released afterwards; **an 8 GB host is
+    recommended** (the pool load also peaks at ~2 GB for ~15 s at startup).
+- **v0.11.1 (from block 9,642,240, epoch e00026784):** dense coverage
+  (every menu model answers the same few coverage questions each epoch; proof
+  checks expect that layout), re-hosting a menu entry by proposal, and host
+  service tiers (such as Gemini "flex") when the owner's signed list names them.
+  Upgrade to v0.11.1 before that block. Nothing else to set.
 
 ### Minimum mainnet environment (finney, netuid 70)
 
@@ -285,6 +368,200 @@ journalctl -u fugal-validator -f
 Edit **every** value in the environment file; the example ships pointed at the
 test network.
 
+### Auto-update (optional)
+
+An opt-in timer that does the "Upgrading" steps above for you when the project
+publishes a signed validator release. If you do not install it, nothing changes.
+
+**What it trusts.** Only an annotated git tag named `validator-vX.Y.Z` whose
+SSH signature verifies against the release signers pinned **when you install
+it** (a copy of `deploy/keys/allowed_signers` in
+`/etc/fugal/autoupdate/allowed_signers`; the signers file in fetched code is
+never read). The tag's own name must equal the ref's name, it must point at a
+commit, nothing may follow the signature, and the version must be newer than
+anything this host has run: it never downgrades or reinstalls. It makes no
+network call except `git fetch` of those tags from the configured remote (and
+the `uv sync` and `--check` it runs, as you would).
+
+**What it does**, every 10 minutes (`deploy/autoupdate/fugal_autoupdate.py`):
+stage the new release side by side in `/opt/fugal-releases/fugal-subnet-X.Y.Z`
+(clone at the signed commit, copy `data/benchmarks/*.json.gz` and
+`data/embeddings/*.npz` from the running directory, `uv sync --locked --extra
+tee`, `neurons/validator.py --check` as the service user with
+`/etc/fugal/validator.env`). Only on exit 0 (READY) does it switch, and only in
+the idle part of an epoch, read from the journal: after `Weights set
+successfully` and `Waiting for next epoch boundary`, or while `Waiting for
+collection block` has more than 10 minutes left; never during collection or
+scoring. The switch is a systemd drop-in
+(`/etc/systemd/system/fugal-validator.service.d/50-fugal-autoupdate.conf`)
+pointing `WorkingDirectory` and `ExecStart` at the new directory, then a
+restart. If the READY line does not appear in the journal (20 minutes), it
+restores the previous drop-in, restarts, and does not try that version again
+until a newer one is published. It keeps the running and the previous release
+directories and deletes older ones; your original checkout is never modified.
+Budget disk for two more locked venvs (about 6 GB each without uv's hardlinks).
+
+**Before installing:** the validator's state must live outside the code
+directory (`FUGAL_STATE_PATH`, `FUGAL_EPOCH_DIR`, `FUGAL_EPOCH_LOG_DIR` set to
+absolute paths, as in "Minimum mainnet environment"; it refuses otherwise),
+your checkout should run the current release, and `uv` must be installed for
+the service user.
+
+```bash
+cd /opt/fugal/fugal-subnet                       # the checkout the service runs
+sudo deploy/autoupdate/install.sh                # pins the signers, prints their fingerprints
+sudoedit /etc/fugal/autoupdate.conf              # only if your unit differs from the shipped one
+sudo python3 /usr/local/lib/fugal-autoupdate/fugal_autoupdate.py status
+journalctl -u fugal-autoupdate -f                # one line per action
+```
+
+Compare the printed fingerprints with `deploy/keys/README.md`. The first
+install records the version in your checkout's `pyproject.toml` as the
+baseline: only newer releases are installed (`--baseline X.Y.Z` to set it).
+Re-running `install.sh` from a newer checkout updates the updater and re-pins
+the signers; nothing else updates them.
+
+- **Disable:** `sudo systemctl disable --now fugal-autoupdate.timer`. The
+  validator keeps running the release it is on. To go back to your own
+  checkout, bring it to at least that release, then
+  `sudo rm /etc/systemd/system/fugal-validator.service.d/50-fugal-autoupdate.conf
+  && sudo systemctl daemon-reload && sudo systemctl restart fugal-validator`.
+- **A version that failed:** the log and `status` say why (the `--check` and
+  `uv sync` output are in `/var/lib/fugal-autoupdate/`). After fixing the cause,
+  `sudo python3 /usr/local/lib/fugal-autoupdate/fugal_autoupdate.py reset-failed`.
+- With the timer on, `git pull` in your checkout no longer changes what runs.
+
+**For the release signer.** After the release is merged, sign one tag on the
+merged commit (its `pyproject.toml` version must equal the tag's), check it
+with the updater's own verifier, and push it:
+
+```bash
+git -c gpg.format=ssh -c user.signingkey=$HOME/.ssh/fugal_release.pub \
+    tag -s validator-vX.Y.Z -m "validator vX.Y.Z" <commit>
+python3 deploy/autoupdate/fugal_autoupdate.py verify-tag validator-vX.Y.Z   # OK ... signed by ...
+git -c gpg.ssh.allowedSignersFile=deploy/keys/allowed_signers tag -v validator-vX.Y.Z
+git push origin validator-vX.Y.Z
+```
+
+A pushed tag reaches every auto-updating validator within about 10 minutes
+plus one idle window, so push it only when the release is ready to run now
+(for a release that must run before a block, early enough for the stragglers
+to update by hand). Never move or re-sign a pushed `validator-v*` tag: a
+validator that has it will not reinstall that version; publish the next patch
+version instead.
+
+### The protocol schedule (nothing to set)
+
+From the release that switches it on (`config.FINNEY_SCHEDULE_FROM_BLOCK`;
+none yet), the block of a schedulable switch comes from a schedule the
+release key signs rather than from a release
+(`docs/decisions/SIGNED_SCHEDULE.md`). The root names it in its commitment;
+your validator reads that pointer at every boundary, fetches the document by
+its digest from the root's bucket, verifies the signature against the signers
+in your checkout, and keeps the result beside its state
+(`<state>.schedule.json`, documents in `<state>.schedule.d/`). A move needs no
+upgrade, no restart and no environment change. Log lines start `Protocol
+schedule:`; an `ERROR ... which no source serves` means the bucket did not
+serve a named document: the schedule held still decides the next two epochs,
+and the validator catches up once the document is served.
+
+### Mechanism 1's scorer (nothing to set)
+
+Mechanism 1 (inference) burns its whole weight until the release you run
+says otherwise. When the owner turns the ledger scorer on, it is turned on by
+a block shipped in a release (and, once the protocol schedule above is on, by
+a block in a signed schedule): every validator on that release switches at
+the same epoch, with the store URL and the ledger signing keys the release
+compiles. **You install the release; nothing else.** No `FUGAL_INFERENCE_*`
+variable is needed, and on finney none can turn the scorer on early, move its
+block, or point it at another store or key: the validator ignores them there
+and logs one warning naming each.
+
+The one setting that matters is the emergency switch:
+`FUGAL_INFERENCE_SCORER=burn` forces this validator to burn mechanism 1's
+whole weight from its next step on, whatever the release says. It is honoured
+on every network, finney included, because it can only reduce payouts; use it
+when something looks wrong and tell the owner. Leave the variable unset
+otherwise: unset follows the release. (`FUGAL_INFERENCE_MECH1=0` is **not**
+the emergency switch: it stops submitting mechanism-1 weights at all, and the
+last vector this validator submitted stays in force on chain and keeps
+paying. A validator started that way while its last vector pays miners logs a
+warning naming `FUGAL_INFERENCE_SCORER=burn`.)
+
+Each epoch's choice is in the mechanism-1 log line and in `inference.jsonl`:
+`burn-only (not_scheduled)` before any activation, `burn-only
+(before_activation)` before the block, the ledger's vector from it,
+`burn-only (deactivated)` after a stop, and `burn-only (operator_override)`
+when you forced it.
+
+**What the ledger scorer does each epoch** (from the activation block on).
+In your epoch E it scores the gateway's ledger of epoch E-1. A ledger is
+accepted only if its pool block is exactly the first block of epoch E (the
+block the gateway reads the pool inputs at), so the validator reads the same
+chain values there itself and requires them to match the ledger's; any other
+block, a bad signature or a mismatched pool makes the epoch all-burn at once.
+A ledger that is not published yet is not a failure: the validator submits
+nothing and asks again about every minute (five blocks). If the ledger is
+still not usable 30 blocks before the epoch's weights deadline (which is 5
+blocks before the epoch ends), it submits all-burn once and stops asking, so
+a ledger that never arrives does not leave the last epoch's weights paying.
+Nothing here needs a setting.
+
+**Mixed releases.** A validator on a release without the activation block
+keeps burning mechanism 1 after it. Mechanism 1's weights then differ between
+validators on the old release (all to the burn UID) and on the new one (the
+ledger's vector) until everyone upgrades. Yuma consensus clips each miner to
+what a stake majority gives it, so until validators holding most of the stake
+upgrade, mechanism 1 stays close to all-burn, and a validator on the minority
+side earns less of mechanism 1's dividends meanwhile. Mechanism 0 is not
+affected either way: no
+mechanism-0 score, reveal or consensus digest reads anything of mechanism 1.
+With the opt-in auto-updater ("Auto-update" above) the gap is the time a
+signed `validator-v*` tag takes to reach every host; without it, upgrade
+before the block the release announces.
+
+### Scheduling mechanism 1 (owner)
+
+What the owner does, and nothing a validator does (`docs/INVARIANTS.md`, M5;
+`fugal_subnet/inference/activation.py`):
+
+- **Schedule an activation (by release).** In `fugal_subnet/config.py` set
+  `FINNEY_INFERENCE_LEDGER_ON_BLOCK` (an epoch boundary after the upgrade
+  deadline you announce), `FINNEY_INFERENCE_LEDGER_URL` (the gateway's
+  https store) and `INFERENCE_LEDGER_KEYS` (the gateway's public key by key
+  id, with `first_epoch` at or before the epoch before the activation epoch:
+  the first ledger paid is that epoch's). `python
+  scripts/check_safety_invariants.py` refuses a block that is not a boundary,
+  an activation without a store or a covering key, and a shipped schedule
+  that contradicts the compiled block. Cut the release and sign the
+  `validator-v*` tag early enough for every validator to upgrade.
+- **Schedule or move an activation (by signed schedule, once the protocol
+  schedule is on).** Ship the store URL and the keys in a release with
+  `FINNEY_INFERENCE_LEDGER_ON_BLOCK = None`; then draft a schedule that sets
+  `inference_ledger_on` (`scripts/release.py schedule draft --set
+  inference_ledger_on=<block>`; it warns that the name is not one of
+  `config.SCHEDULE_SWITCHES`, which is expected: those are mechanism 0's),
+  sign it and publish it as for any schedule. A
+  block may be set, moved or removed only at least two epochs ahead, and not
+  after it has passed. A block the release compiles cannot be moved by a
+  schedule: the epoch burns on every validator if one tries.
+- **Cancel or stop.** Before the block: a schedule without
+  `inference_ledger_on` (if the schedule set it), or one that sets
+  `inference_ledger_off` at or before it (which also cancels a compiled
+  activation). After the block: a schedule (or a release) that sets
+  `inference_ledger_off` / `FINNEY_INFERENCE_LEDGER_OFF_BLOCK` to a later
+  boundary; from it every validator on the release burns again. In an
+  emergency faster than two epochs, ask validators to set
+  `FUGAL_INFERENCE_SCORER=burn` (honoured on every network; each validator
+  submits the burn vector from its next step). Not `FUGAL_INFERENCE_MECH1=0`:
+  that leaves each validator's last vector in force.
+- **Rotate the ledger key.** Ship the next key in a release with a
+  `first_epoch` in the future, and close the current key's window with
+  `last_epoch` set to the epoch before it; have the gateway sign with the new
+  key from that epoch. A ledger signed by a key outside its window is refused
+  (that epoch burns), so a rotated-out key cannot pay anyone. A key whose
+  window has not opened yet cannot either.
+
 ### Host reference
 
 Measured on a validator host on 2026-11-03, so the numbers are a starting
@@ -310,7 +587,8 @@ point, not a floor.
   (`FUGAL_PCCS_URL`), Hugging Face for the benchmark datasets the pool is
   built from (not needed when a manifest-matching `pool.json.gz` is
   provided; the token manifest ships in the repo), GitHub and PyPI for the
-  build, and the reveal bucket.
+  build, the reveal bucket, and from v0.10.0 the inference ledger store
+  (`https://fugalai.com/ledger/...`, HTTPS).
 - **Reveal uploads.** `google-cloud-storage` is not in the lock, so
   `reveal_publisher` uses the `gcloud` CLI. Install it on the host and
   activate the bucket's writer service account **as the service user**
@@ -398,6 +676,11 @@ are consensus state, their values are in the digest every reveal carries, and
 | `FUGAL_ARCHIVE_ENDPOINTS` | — | Comma-separated archive-capable subtensor endpoints. **Set it on mainnet**: the validator pins reads to the boundary and collection blocks, and a non-archive node refuses blocks older than ~300 |
 | `FUGAL_FALLBACK_ENDPOINTS` | — | Comma-separated endpoints the SDK falls back to when the primary drops |
 | `FUGAL_WEIGHTS_SET_RETRIES` | `3` | In-epoch re-submits of `set_weights` after a failure, while blocks remain and the rate limit allows |
+| `FUGAL_INFERENCE_MECH1` | `1` | Whether the validator also sets its mechanism-1 (inference) weights when the subnet runs two or more mechanisms, once an epoch, after the router's epoch has ended, with the scorer the release selects ("Mechanism 1's scorer" above). Does nothing while the subnet runs one mechanism. `0` switches the step off without a downgrade, and then **the last mechanism-1 vector this validator submitted stays in force on chain and keeps paying**: off is not the emergency switch. **In an emergency, leave this on and set `FUGAL_INFERENCE_SCORER=burn`**: each epoch's vector is then the burn vector. A validator started with this at `0` while its last submitted vector pays miners logs a warning saying so. Operational: no router score, reveal or digest reads it. Outcomes other than "nothing to do" are appended to `inference.jsonl` beside the epoch log |
+| `FUGAL_INFERENCE_SCORER` | unset | **Leave it unset**: mechanism 1's scorer follows the release (burn-only until a release's activation block; "Mechanism 1's scorer" above). `burn`: **the emergency switch**, honoured on every network, finney included: this validator's mechanism-1 vector is the burn vector from the next step on, whatever the release says. `ledger`: off finney only, the ledger scorer from block 0 (a rehearsal); ignored on finney. Any other value is unset. Operational, in no consensus digest |
+| `FUGAL_INFERENCE_LEDGER_URL` | — | Off finney only: the https base URL the ledger is read from (`<url>/inference/v1/<epoch id>/`). **Ignored on finney**, where the release compiles the store |
+| `FUGAL_INFERENCE_LEDGER_KEYS` | — | Off finney only: `key_id=<64 hex>[:<first epoch>[:<last epoch>]][,…]`, ed25519 ledger signing keys for a rehearsal. **Ignored on finney** (and whenever the chain's genesis hash cannot be read), where only the keys compiled into the release count |
+| `FUGAL_INFERENCE_LEDGER_ON_BLOCK` / `FUGAL_INFERENCE_LEDGER_OFF_BLOCK` | — | Off finney only: the epoch-boundary blocks the ledger scorer is on from and off from on a test or local chain (digits only; anything else burns). **Ignored on finney**, where the release compiles them |
 | `FUGAL_COLLATERAL_MAX_TIMEOUTS` | `10` | Consecutive abandoned collateral fetches before the validator stops dialling the PCCS for the epoch |
 | `FUGAL_STATE_PATH` | `results/success-v1/validator_state.json` | Persisted scoring state. Put it on durable disk |
 | `FUGAL_EPOCH_DIR` | `results/success-v1/epochs` | Where each epoch's `reveal.json` is written |
@@ -715,6 +998,77 @@ validator does:
   root's `Joins for epoch N committed: A admitted of C considered`, and an
   `ALARM` on a delta the check refuses (every node then runs the base menu).
 
+## Protocol v5 (from block 9,585,720, epoch e00026627)
+
+**v0.8.1 (tonight, by ~03:00 ET Thu; fix from block 9,587,520):** update and
+restart (`git pull && uv sync --locked --extra tee`, `--check`, restart).
+From that block v5 records a head's raw commitment block, so the seat can
+fill (CHANGELOG 0.8.1). Nothing to set: approved entries, embeddings and the
+archive endpoint come from the release.
+
+v0.8.0 switches finney to protocol v5 at block 9,585,720; until then
+everything runs v4. Design record: `docs/decisions/ARENA_V5.md`.
+
+**Upgrade before the block**, the usual way:
+
+```bash
+git pull                       # or check out the release tag
+uv sync --locked --extra tee
+uv run python neurons/validator.py --check
+sudo systemctl restart fugal-validator
+```
+
+Every validator must run v0.8.0 before the block: an older release keeps
+scoring v4 and its weights diverge from every v5 validator's. No new
+variable. Keep an archive endpoint behind the connection
+(`FUGAL_ARCHIVE_ENDPOINTS`, default finney's public archive): a follower
+reads the root's reveal of two epochs back for the exam spec and the
+window, and that state is older than the default endpoint keeps.
+
+**What a v5 epoch does.**
+
+1. Reads each verified proof's exam votes and coverage votes; a coldkey
+   whose exam votes stray from the other coldkeys' on the same cells is
+   flagged and its votes count nowhere that epoch.
+2. Recomputes the exam spec the root published for this epoch (two epochs
+   ago) from the same inputs; if its own spec differs, that epoch's exam is
+   void here (logged) and nobody is scored on it.
+3. Picks B*, the best full menu entry by RouterArena's score on the
+   window's coverage votes.
+4. Decides the seat (`v5 seat: <event>, holder …, history …, paid …, B* …`
+   in the log) and sets the weights; a seat that does not beat B* burns.
+5. As the root, builds and publishes the spec of epoch + 2.
+
+**What to watch.** From the block each epoch line reads
+`=== Epoch eN (…, protocol v5) ===`. The first two v5 epochs are coverage
+only and burn; the first exam is the third; no seat fills before about 21
+epochs (B* is compared on 100 questions an epoch, the bound needs 2,000).
+The reveal carries `seat_v5`, `votes_v5`, `baseline_v5`, `heads_v5` and,
+on the root, `exam_spec_v5`. A follower that disagrees with the root logs
+the void exam; send that line to the operators' channel. The `READY:` line
+is unchanged in this release (its v4 part); a v5 input problem shows in the
+first v5 epoch's log.
+
+## Protocol v5.1: the exam remix (v0.11.0, from `FINNEY_V5_1_BLOCK`)
+
+From the v5.1 block exam items are remixed each epoch so routers are scored on
+unseen variants (`docs/INVARIANTS.md`, "the exam remix and its agreed
+embeddings"). What changes for a validator:
+
+- **It runs the embedding model.** Each exam's candidate questions (about 200)
+  are embedded when the spec is built, on CPU with the pinned Qwen3-0.6B
+  (downloaded once from Hugging Face at its pinned revision and checked by
+  hash). Plan for **~4 GB more RAM** while it runs (an 8 GB host) and about
+  6 minutes of 2 CPUs per epoch.
+- **The root publishes the exam's embeddings** to its reveal bucket
+  (`<netuid>/emb/<epoch>.bin`) before its reveal. A follower computes its own,
+  fetches the root's from the reference bucket, checks they agree within a
+  small tolerance and uses the root's bytes, so every validator makes the
+  same picks. A follower that cannot get them (or gets ones that do not
+  agree) logs it and does not score that epoch; it catches up as after a
+  missing seat head. Keep the reference bucket reachable.
+- No pinned v5.1 embeddings file is needed.
+
 ## Protocol v2: flip procedure
 
 Protocol v2 switches every validator from the v1 rules to the v2 rules at one
@@ -915,7 +1269,7 @@ finishes in minutes, and prints the overrides it used.
 verification. The epoch is skipped and logged. If it happens every epoch,
 check your stake first: in `--live` miners answer only hotkeys with at least
 `FUGAL_MIN_VALIDATOR_STAKE` (default 50) stake on the subnet as the chain
-reports it, a permit alone does not qualify, and a refused query looks exactly
+reports it and a validator permit (neither alone qualifies), and a refused query looks exactly
 like an absent miner from your side. The startup log says so when it applies.
 
 **Refused at startup on finney** — the message names the cause:

@@ -218,6 +218,10 @@ _V1_V3_ONLY = (
     "2.3 item 32); a v4 epoch's plausibility minimum is EXPLORE_PRIVATE_MIN_SAMPLES_V4",
     "v1's copy detection (dedup.find_duplicates), which a v4 epoch does not run",
 )
+# Protocol v5's names (~/projects/fugal-v2-handoff/v5/DESIGN.md): no v4 epoch
+# reads them (a v5 proof field is absent from every v4 proof, and the v5 TD
+# path runs only from the v5 activation); the v5 digest registers them.
+_V5_ONLY = "protocol v5 only, registered by the v5 digest (consensus_v5); no v4 epoch reads it"
 NOT_V4: dict[str, dict[str, str]] = {
     "fugal_subnet.config": {
         "V4_ACTIVATION_BLOCK_ENV": "recorded in the section's `activation` part",
@@ -361,6 +365,18 @@ NOT_V4: dict[str, dict[str, str]] = {
     "fugal_subnet.tee.proof": {
         "TPM_INTERMEDIATES_MAX": "the TPM half of attestation, v1-v3 verification",
         "TPM_INTERMEDIATE_MAX_BYTES": "the TPM half of attestation, v1-v3 verification",
+        "V5_RESULT_KEYS": _V5_ONLY,
+        "V5_PROOF_KEYS": _V5_ONLY,
+    },
+    "fugal_subnet.tee.td_v5": {
+        "SPEC_LAG": _V5_ONLY,
+        "COVERAGE_CALLS": _V5_ONLY,
+        "Y_SCALE": _V5_ONLY,
+        "EXAM_BUDGET_S": _V5_ONLY,
+        "EXAM_CALL_DEADLINE_S": _V5_ONLY,
+        "REVEAL_SPEC_KEY": _V5_ONLY,
+        "MAX_SPEC_REVEAL_BYTES": _V5_ONLY,
+        "EXAM_KINDS": _V5_ONLY,
     },
     # Read by v1-v3's seat and not by v4's (seat_v4 replaces it; the seat
     # package's deletions, SEAT_MINIMAL_V4.md 12).
@@ -557,6 +573,157 @@ for _module, _names in _CLOSURE_REGISTERED.items():
 for _module, _reasons in _CLOSURE_NOT_V4.items():
     NOT_V4.setdefault(_module, {}).update(_reasons)
 
+# Protocol v5's names: read only by a v5 epoch (from config.v5_activation_block),
+# which consensus_v5 registers; a v4 epoch reads none of them.
+_V5_ONLY = ("a protocol v5 constant: read only from the v5 activation block on and "
+            "registered by consensus_v5; a v4 epoch reads none of it")
+_V5_NAMES: dict[str, tuple[str, ...]] = {
+    "fugal_subnet.config": (
+        "FINNEY_V5_ACTIVATION_BLOCK", "V5_ACTIVATION_BLOCK_ENV", "V5_ACTIVATION_BLOCK_MALFORMED",
+        "FINNEY_V5_COMMIT_FIX_BLOCK",
+        "FINNEY_V5_1_BLOCK", "V5_1_BLOCK_ENV", "V5_1_BLOCK_MALFORMED",
+        "FINNEY_V5_1_1_BLOCK", "V5_1_1_BLOCK_ENV", "V5_1_1_BLOCK_MALFORMED",
+        "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
+        "IMPLAUSIBLE_VAR_FACTOR_V5_1",
+        "ARENA_A_REF_V5", "EXAM_QUESTIONS_V5", "EXAM_BASELINE_QUESTIONS_V5", "EXAM_VOTES_V5",
+        "EXAM_CALLS_PER_HOTKEY_V5", "COVERAGE_CALLS_V5", "WINDOW_EPOCHS_V5", "N_MIN_V5", "N0_V5",
+        "TAKE_MARGIN_V5", "UPGRADE_MARGIN_V5", "MINER_PAID_FRACTION_V5", "CONTENDERS_MAX_V5",
+        "SPEC_LAG_V5",
+        "HEAD_LAM_MAX_V5", "Y_SCALE_V5", "EXAM_BUDGET_S_V5", "EXAM_CALL_DEADLINE_S_V5",
+        "BASELINE_MIN_PAIRS_V5", "FRESH_RESERVE_EPOCHS_V5", "COVERAGE_PARTITION_V5",
+        "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL",
+        "EMBEDDINGS_V5_1_SHA256", "EMBEDDINGS_V5_1_URL",
+        # v5's own env lists: kept out of CONSENSUS_ENV_INPUTS / OPERATIONAL_ENV_VARS
+        # (registered above) so the v4 digest stays the v0.7.0 value.
+        "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"),
+    "fugal_subnet.benchmarks.loader": ("DEFAULT_POOL_FILE_V5",),
+    "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
+    "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
+    # v5.1 (gated: menu_rules.tier_first_epoch): the allowlist format naming tiers.
+    "fugal_subnet.menu_rules": ("ALLOWLIST_FORMAT_TIERS",),
+    "fugal_subnet.arena_score": (
+        "Y_SCALE", "UNITS_PER_POINT", "A_REF", "NANO", "ARENA_BETA", "ARENA_COST_MAX_PER_1K",
+        "ARENA_COST_MIN_PER_1K", "NANO_PER_QUERY_PER_USD_PER_1K", "COST_MAX_ND", "COST_MIN_ND",
+        "LOG2_BITS", "LN2", "LOG2_SPAN"),
+    "fugal_subnet.exam_v5": (
+        "EXAM_QUESTIONS", "EXAM_BASELINE_QUESTIONS", "EXAM_VOTES", "EXAM_CALLS_PER_HOTKEY",
+        "HEAD_LAM_MAX", "Y_SCALE", "FAILED_CELL_MIN_VOTERS", "_NO_PICK"),
+    # v0.11.0: v5.1's dense coverage (dense_coverage; INVARIANTS.md)
+    "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
+}
+# v0.12.0: head format 2, the row-norm caps and the trial (head_v2; from protocol
+# v5.1.1's block, so v5 only, registered by consensus_v5). A v4 epoch loads no
+# head under these rules (head_eval.load_head_v4's v2_rules stays False there).
+_V5_NAMES["fugal_subnet.config"] += ("HEAD_ROW_NORM_CAP_LINEAR", "HEAD_ROW_NORM_CAP_HIDDEN",
+                                     "HEAD_V2_TRIAL_EPOCHS")
+_V5_NAMES["fugal_subnet.head_v2"] = (
+    "HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "V2_REQUIRED_FIELDS", "V2_PARAM_FIELDS",
+    "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN", "TRIAL_EPOCHS", "_ROUNDING_CASES")
+NOT_V4.setdefault("fugal_subnet.head_v2", {}).update({
+    "_ROUNDING_OK": "a cache: the host's binary32 rounding was checked",
+})
+for _module, _names in _V5_NAMES.items():
+    NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _V5_ONLY))
+
+# The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): read only from
+# config.schedule_from_block, which no finney release sets yet, and only by a
+# schedulable switch (none is registered); its consensus constants are in the
+# v5 section (consensus_v5.REGISTERED), never in the v4 one.
+_SCHEDULE_ONLY = ("the protocol schedule: read only from its start block "
+                  "(config.FINNEY_SCHEDULE_FROM_BLOCK, None on finney) by schedulable switches, "
+                  "none of which is v4's; its constants are registered by consensus_v5")
+_SCHEDULE_NAMES: dict[str, tuple[str, ...]] = {
+    "fugal_subnet.config": (
+        "FINNEY_SCHEDULE_FROM_BLOCK", "SCHEDULE_FROM_BLOCK_ENV", "SCHEDULE_FROM_BLOCK_MALFORMED",
+        "SCHEDULE_LEAD_EPOCHS", "SCHEDULE_SWITCHES"),
+    "fugal_subnet.protocol_schedule": (
+        "KIND", "FORMAT", "DRAFT_SERIAL", "MAX_SERIAL", "MAX_BLOCK", "MAX_DOCUMENT_BYTES",
+        "MAX_SIGNATURE_BYTES", "MAX_ACTIVATIONS", "NAME_PATTERN", "POINTER_PREFIX",
+        "SHIPPED_DIR", "STATE_FORMAT", "EMPTY", "_GENESIS", "_NAME", "_POINTER", "_SHA256",
+        "_MAX_EVENTS"),
+}
+for _module, _names in _SCHEDULE_NAMES.items():
+    NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _SCHEDULE_ONLY))
+
+# Mechanism 1 (fugal_subnet/inference): the validator's weights for the
+# subnet's second mechanism. Nothing a mechanism-0 epoch scores, proves,
+# reveals or digests reads these names, at any protocol version, so they are in
+# no section of the digest (docs/INVARIANTS.md, "Mechanism 1"). They are
+# classified here, name by name, because the validator's hook puts the package
+# in the neurons' import closure: a constant added to it fails problems()
+# until someone says which side of that line it is on.
+_MECH1_ONLY = ("mechanism 1 (inference) only: read after the router's epoch has ended, to set "
+               "mechanism-1 weights; no mechanism-0 score, proof, reveal or digest reads it")
+_MECH1_NAMES: dict[str, tuple[str, ...]] = {
+    "fugal_subnet.config": (
+        "INFERENCE_MECH1_ENABLED", "OPERATIONAL_ENV_VARS_MECH1",
+        # the ledger scorer: which scorer, the store, the pinned signing keys
+        "INFERENCE_SCORER", "INFERENCE_LEDGER_URL", "INFERENCE_LEDGER_KEYS",
+        "INFERENCE_LEDGER_KEYS_ENV",
+        # when the ledger scorer is on: finney's compiled blocks and store, and
+        # another chain's blocks (inference/activation.py; INVARIANTS.md, M5)
+        "FINNEY_INFERENCE_LEDGER_ON_BLOCK", "FINNEY_INFERENCE_LEDGER_OFF_BLOCK",
+        "FINNEY_INFERENCE_LEDGER_URL", "INFERENCE_LEDGER_ON_BLOCK_ENV",
+        "INFERENCE_LEDGER_OFF_BLOCK_ENV"),
+    "fugal_subnet.inference.mech1": (
+        "INFERENCE_MECHID", "STORAGE_INDEX_STRIDE", "BLOCK_TIME_S",
+        "SET", "ALREADY_SET", "SINGLE_MECHANISM", "DISABLED", "RATE_LIMITED", "PAST_DEADLINE",
+        "NOT_REGISTERED", "FAILED",
+        # the ledger scorer's "not yet" outcomes and the integer submission
+        "PENDING", "DEFERRED", "U16_WEIGHT_TOTAL", "COMMIT_REVEAL_VERSION",
+        # the step's time budget, the guard before the deadline, the outcomes
+        # the validator asks again after
+        "STEP_BUDGET_S", "START_GUARD_BLOCKS", "ASK_AGAIN",
+        # the ignored local values already logged (telemetry)
+        "_REPORTED"),
+    # When the ledger scorer is on (INVARIANTS.md, M5): the schedule names of
+    # its two blocks, the scorer names, the reasons an epoch burns, the key and
+    # block forms. They decide mechanism 1's scorer and nothing of mechanism 0's.
+    "fugal_subnet.inference.activation": (
+        "SCHEDULE_ON", "SCHEDULE_OFF", "BURN", "LEDGER", "ACTIVE", "OVERRIDE", "NOT_SCHEDULED",
+        "BEFORE_ACTIVATION", "DEACTIVATED", "NOT_BOUNDARY", "SCHEDULE_CONFLICT",
+        "SCHEDULE_UNRESOLVED", "EPOCH_MISMATCH", "REFUSED", "_KEY_ID", "_HEX64", "_DIGITS"),
+    # The ledger scorer (docs/INVARIANTS.md, "Mechanism 1: the ledger scorer"):
+    # the artifact's file names, schema ids, size caps and field sets; the
+    # pool's units and the runtime constants it mirrors; the vector's total,
+    # the ledger's lag and the cutoff. They decide mechanism 1's weights and
+    # nothing of mechanism 0's.
+    "fugal_subnet.inference.artifact": (
+        "AGGREGATED", "SUMMARY", "MANIFEST", "SIGNATURE", "FINALIZED", "ARTIFACT_PATH",
+        "SCHEMA_ROW", "SCHEMA_SUMMARY", "SCHEMA_MANIFEST", "SCHEMA_DIR",
+        "MAX_AGGREGATED_BYTES", "MAX_SUMMARY_BYTES", "MAX_MANIFEST_BYTES",
+        "MAX_SIGNATURE_BYTES", "MAX_FINALIZED_BYTES", "MAX_ROWS", "MAX_ROW_BYTES", "MAX_AMOUNT",
+        "MAX_CARRIED_EPOCHS", "FETCH_TIMEOUT_S", "FETCH_BUDGET_S", "SS58_PREFIX",
+        "SS58_ALPHABET", "ROW_AMOUNTS", "ROW_FIELDS", "SUMMARY_AMOUNTS", "SUMMARY_FIELDS",
+        "MANIFEST_FIELDS", "MANIFEST_FILE_FIELDS", "_HEX64", "_BLOCK_HASH", "_EPOCH_ID_PATH",
+        "_TRAILING_DIGITS", "_SCHEMA_KEYWORDS", "_SCHEMA_TYPES"),
+    "fugal_subnet.inference.pool": (
+        "PPB", "U16_MAX", "NDOLLAR_DIVISOR", "EMISSION_WEIGHT_ONE", "EMISSION_WEIGHT_SLOTS",
+        "MINER_SLOT", "TAO_USD_MAX_AGE_BLOCKS", "TAO_USD_MAX_STEP_PPB",
+        "TAO_USD_UNITS_PER_MICRO", "INPUT_FIELDS",
+        # the alpha price rule: its name, its `sources` keys, the moving price's fixed point
+        "PRICE_RULE", "SOURCE_SPOT", "SOURCE_MOVING", "SOURCE_RULE",
+        "MOVING_PRICE_FRACTION_BITS"),
+    "fugal_subnet.inference.ledger_scorer": (
+        "WEIGHT_TOTAL", "LEDGER_EPOCH_LAG", "CUTOFF_BLOCKS", "WEIGHTS", "PENDING", "DEFERRED",
+        # the selective metagraph's hotkey field (the UID table)
+        "HOTKEYS_FIELD"),
+}
+for _module, _names in _MECH1_NAMES.items():
+    NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _MECH1_ONLY))
+
+# Mechanism 1's consensus inputs (the inference relay's approved list): read
+# only by fugal_subnet/inference, which nothing a mechanism-0 epoch scores,
+# proves, reveals or digests imports. In no section of mechanism 0's digest.
+NOT_V4.setdefault("fugal_subnet.config", {}).update({
+    "CONSENSUS_ENV_INPUTS_MECH1": (
+        "mechanism 1 (inference) only: the relay's approved-list variable, read by "
+        "fugal_subnet/inference/approved.py; no mechanism-0 score, proof, reveal or digest "
+        "reads it")})
+NOT_V4["fugal_subnet.config"]["SUBNET_PAUSED"] = (
+    "the subnet pause (v0.10.1): while True the validator never runs an epoch, it only "
+    "burns; no score, proof, reveal or digest is computed or read")
+
 # The names each pre-v4 module had in the v3 release. They are classified
 # by the v1-v3 mechanisms (the scoring block, the protocol identity, the
 # environment lists); v4 reads them through those. A name added since is
@@ -632,11 +799,13 @@ PRE_V4: dict[str, dict[str, str]] = {
 # A name added to or moved between those classes changes a hash, and
 # problems() fails until the line here is updated in the same commit.
 CLASS_PINS: dict[str, tuple[str, str]] = {
+    "fugal_subnet.arena_score": ("1ac5026690406c9b", "4f53cda18c2baa0c"),
     "fugal_subnet.axon_allowlist": ("250f7ed2869c7fa2", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.code_sets": ("74febd3366d2f6df", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.gpqa": ("00069def9aadd4c0", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.livecode": ("1ac5675e8cb17526", "4f53cda18c2baa0c"),
-    "fugal_subnet.benchmarks.loader": ("d5a9f08b55acc9aa", "4f53cda18c2baa0c"),
+    # v5: DEFAULT_POOL_FILE_V5 added to NOT_V4 (v5 only)
+    "fugal_subnet.benchmarks.loader": ("973c4dc0e93d75ae", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.math_": ("d9a4e097379678c2", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.mmlu": ("35614e83f6cc1105", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.v2_sets": ("688a22339353c2e5", "4f53cda18c2baa0c"),
@@ -646,24 +815,89 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.code_gate": ("2745c98ee9a82e5e", "4f53cda18c2baa0c"),
     "fugal_subnet.collect": ("bac0db6b872fcae9", "4f53cda18c2baa0c"),
     "fugal_subnet.commit_reveal": ("353e9a600cb5d95c", "4f53cda18c2baa0c"),
-    "fugal_subnet.config": ("365127c95b54f713", "2b9b61905b4c5c4f"),
+    # v5: EXAM_BUDGET_S_V5, EXAM_CALL_DEADLINE_S_V5, BASELINE_MIN_PAIRS_V5 and
+    # FRESH_RESERVE_EPOCHS_V5 added to NOT_V4 (v5 only)
+    # and (lane W4) COVERAGE_PARTITION_V5, EMBEDDINGS_V5_SHA256, EMBEDDINGS_V5_URL
+    # and CONSENSUS_ENV_INPUTS_V5, OPERATIONAL_ENV_VARS_V5 (v5's env names moved
+    # out of the two v4-registered lists, so the v4 digest stays v0.7.0's)
+    # and MINER_PAID_FRACTION_V5 (v0.8.0: half the miner emission burns)
+    # and FINNEY_V5_COMMIT_FIX_BLOCK (v0.8.1: raw commitment blocks in v5)
+    # and the protocol schedule's five names (SIGNED_SCHEDULE.md; off on finney,
+    # registered by consensus_v5)
+    # and mechanism 1's switch and its env list (INFERENCE_MECH1_ENABLED,
+    # OPERATIONAL_ENV_VARS_MECH1: operational, in no digest)
+    # and CONSENSUS_ENV_INPUTS_MECH1 (the inference relay's approved-list
+    # variable: mechanism 1 only, in no digest)
+    # and the ledger scorer's four names (INFERENCE_SCORER, INFERENCE_LEDGER_URL,
+    # INFERENCE_LEDGER_KEYS, INFERENCE_LEDGER_KEYS_ENV: mechanism 1 only, in no digest)
+    # and its activation's five (FINNEY_INFERENCE_LEDGER_ON_BLOCK, _OFF_BLOCK,
+    # FINNEY_INFERENCE_LEDGER_URL, INFERENCE_LEDGER_ON_BLOCK_ENV, _OFF_BLOCK_ENV:
+    # mechanism 1 only, in no digest)
+    # and (v0.11.0) FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, V5_1_BLOCK_MALFORMED
+    # and (v0.11.1) FINNEY_V5_1_1_BLOCK, V5_1_1_BLOCK_ENV, V5_1_1_BLOCK_MALFORMED
+    # (protocol v5.1's block: v5 only, registered by consensus_v5)
+    # and (v0.11.0, v5.1's seat) N_MIN_V5_1, SEAT_REVERTED_MAX_V5_1 (v5 only)
+    # and (v5.1) IMPLAUSIBLE_VAR_FACTOR_V5_1 (the plausibility test's noise
+    # floor: v5 only, registered by consensus_v5)
+    # and (v0.11.0, lane L3) EMBEDDINGS_V5_1_SHA256, EMBEDDINGS_V5_1_URL (the v5.1
+    # pool's embeddings: v5 only, registered by consensus_v5)
+    # and SUBNET_PAUSED (v0.10.1, the subnet pause: a paused validator runs no
+    # epoch, so nothing scored, proved or digested reads it)
+    # and (v0.12.0) HEAD_ROW_NORM_CAP_LINEAR, HEAD_ROW_NORM_CAP_HIDDEN,
+    # HEAD_V2_TRIAL_EPOCHS (head format 2's caps and trial: v5 only, from the
+    # v5.1.1 block, registered by consensus_v5)
+    "fugal_subnet.config": ("ca20373360625c11", "2b9b61905b4c5c4f"),
+    # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
+    "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
+    # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
+    # consensus_v5)
+    "fugal_subnet.honest_cost": ("717aad195aff7fd6", "4f53cda18c2baa0c"),
+    # v0.11.0: v5.1's dense coverage (v5 only, registered by consensus_v5)
+    "fugal_subnet.dense_coverage": ("a93726276a09afad", "4f53cda18c2baa0c"),
     "fugal_subnet.copy_rule": ("5191ef53fd3d75ce", "4f53cda18c2baa0c"),
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_plan": ("924655747f80455e", "4f53cda18c2baa0c"),
+    "fugal_subnet.exam_v5": ("324515b25eb537cb", "4f53cda18c2baa0c"),
     "fugal_subnet.head_archive": ("1ee99a516c64ffb9", "4f53cda18c2baa0c"),
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
+    # v0.12.0: head format 2 (v5 only, from the v5.1.1 block; registered by consensus_v5;
+    # the token table and its caches dropped 2026-12-01)
+    "fugal_subnet.head_v2": ("2650cd0dfc40e55f", "4f53cda18c2baa0c"),
     "fugal_subnet.head_publisher": ("9a42d3792535d56c", "4f53cda18c2baa0c"),
+    # Mechanism 1's activation by block (INVARIANTS.md, M5): the schedule
+    # names, the scorer names, the burn reasons, the key and block forms;
+    # mechanism 1 only (NOT_V4).
+    "fugal_subnet.inference.activation": ("22e0e6539f355cf9", "4f53cda18c2baa0c"),
+    # Mechanism 1's ledger scorer: the artifact's names, caps and field sets,
+    # the vector's total, the ledger's lag and the cutoff, the pool's units and
+    # the runtime constants it mirrors; mechanism 1 only (NOT_V4).
+    "fugal_subnet.inference.artifact": ("4d2971e02aa60354", "4f53cda18c2baa0c"),
+    # and HOTKEYS_FIELD (the UID table's one selective-metagraph field)
+    "fugal_subnet.inference.ledger_scorer": ("86c1db6a10a5b272", "4f53cda18c2baa0c"),
+    # Mechanism 1 (inference): its mechid, the storage stride, the block time
+    # and the step's outcome names; mechanism 1 only (NOT_V4).
+    # and PENDING, DEFERRED, U16_WEIGHT_TOTAL, COMMIT_REVEAL_VERSION (the ledger
+    # scorer's "not yet" outcomes and the integer submission)
+    # and STEP_BUDGET_S, START_GUARD_BLOCKS, ASK_AGAIN (the step's time budget,
+    # its guard before the deadline, the outcomes asked again after)
+    # and _REPORTED (the ignored local values already logged; telemetry)
+    "fugal_subnet.inference.mech1": ("ad0e53b382bb67e1", "4f53cda18c2baa0c"),
+    "fugal_subnet.inference.pool": ("4b7642089b77372a", "4f53cda18c2baa0c"),
     "fugal_subnet.join_step": ("2c5665a618be04e3", "4f53cda18c2baa0c"),
     "fugal_subnet.labels_v4": ("732ff1197514ee96", "4f53cda18c2baa0c"),
     "fugal_subnet.logging_setup": ("5589929081090786", "4f53cda18c2baa0c"),
     "fugal_subnet.memo_sync": ("cc229d7269dec539", "4f53cda18c2baa0c"),
     "fugal_subnet.memo_v4": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
     "fugal_subnet.menu_publish": ("32ae87c52a8e7157", "4f53cda18c2baa0c"),
-    "fugal_subnet.menu_rules": ("8ea7d2c6618ce6d0", "4f53cda18c2baa0c"),
+    # v0.11.0 (v5.1, gated): ALLOWLIST_FORMAT_TIERS, a v5-only name (consensus_v5)
+    "fugal_subnet.menu_rules": ("6c868779058c48f2", "4f53cda18c2baa0c"),
     "fugal_subnet.menu_state": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
     "fugal_subnet.odds_score": ("0152d266727f25dc", "4f53cda18c2baa0c"),
     "fugal_subnet.payout": ("4f53cda18c2baa0c", "4f53cda18c2baa0c"),
+    # 2026-11-26: the protocol schedule (SIGNED_SCHEDULE.md); NOT_V4, registered by
+    # consensus_v5.
+    "fugal_subnet.protocol_schedule": ("1c5a3faa5f5c0fb3", "4f53cda18c2baa0c"),
     "fugal_subnet.reference_frame": ("9676975d97467997", "4f53cda18c2baa0c"),
     "fugal_subnet.reveal_publisher": ("5839d7d7dcd91d30", "4f53cda18c2baa0c"),
     "fugal_subnet.reveal_sync": ("54b76052a244ca58", "9227ff058e52688c"),
@@ -674,10 +908,13 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.tee.attestation": ("1dadc7b329998b57", "4f53cda18c2baa0c"),
     "fugal_subnet.tee.dstack_client": ("a08d24a047e69d88", "4f53cda18c2baa0c"),
     "fugal_subnet.tee.harness": ("51a04a98ca3b4992", "778863ca476ad168"),
-    "fugal_subnet.tee.proof": ("0d0db7d0895af1c0", "4f53cda18c2baa0c"),
+    # 2026-11-24: V5_RESULT_KEYS and V5_PROOF_KEYS added NOT_V4 (protocol v5 only).
+    "fugal_subnet.tee.proof": ("1883d2ea8683f259", "4f53cda18c2baa0c"),
     "fugal_subnet.tee.provision": ("ae01f2857fd671ae", "6bd87895b607fada"),
     "fugal_subnet.tee.runtime": ("da960f72963c78a0", "863f9b513d6a0d0e"),
     "fugal_subnet.tee.td_v4": ("f31b734466ec3059", "4f53cda18c2baa0c"),
+    # 2026-11-24: the v5 TD module; its constants are protocol v5 only (NOT_V4).
+    "fugal_subnet.tee.td_v5": ("7c1aa8462bbc9796", "4f53cda18c2baa0c"),
     "fugal_subnet.tee.tpm": ("9bcdc262923867b7", "4f53cda18c2baa0c"),
     "fugal_subnet.tee.v4_options": ("1ee788d99f45a154", "4f53cda18c2baa0c"),
     "fugal_subnet.tee.verify": ("4f53cda18c2baa0c", "c6becece9cf88d68"),
@@ -687,6 +924,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.v4_replay": ("4acd41d1fd7315e3", "4f53cda18c2baa0c"),
     "fugal_subnet.validator_setup": ("9af859d9fe09d19f", "4f53cda18c2baa0c"),
     "neurons.miner": ("cd54bd02c0ef3108", "4f53cda18c2baa0c"),
+    # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
+    # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,
+    # registered by consensus_v5 there, so the v5 section never imports this script)
     "neurons.validator": ("fc0d1bd92ad244c9", "4f53cda18c2baa0c"),
 }
 
@@ -712,6 +952,32 @@ NOT_SCANNED: dict[str, str] = {
                                           "fixtures no validator reads",
     "fugal_subnet.attacks.memo_seat_world": "an attack suite's world (tooling): its constants are "
                                             "fixtures no validator reads",
+    "fugal_subnet.attacks.seat_v5_world": "an attack suite's world (tooling): its constants are "
+                                          "fixtures no validator reads",
+    "fugal_subnet.seat_v5": "protocol v5 only: decides nothing a v4 epoch publishes; its constants "
+                            "are in the v5 section (consensus_v5.REGISTERED)",
+    "fugal_subnet.consensus_v5": "the v5 registry",
+    "fugal_subnet.graders_arena": "protocol v5 only, and hash-pinned whole (check_safety_invariants "
+                                  "pins its sha256; consensus_v5.PINNED_FILES puts it in the v5 "
+                                  "digest): every byte of it is covered, constants included",
+    "fugal_subnet.benchmarks.arena_sets": "protocol v5 only: the v5 pool's builder and reader; the "
+                                          "pool it builds is pinned by pool_manifest_v5.json's "
+                                          "content hash and its keyed order and exam/coverage "
+                                          "split by POOL_SALT (consensus_v5.REGISTERED)",
+    "fugal_subnet.v5_epoch": "protocol v5 only: a v5 epoch's votes, window, B*, seat and next "
+                             "exam; its constants are in the v5 section (consensus_v5.REGISTERED)",
+    "fugal_subnet.v5_node": "protocol v5 only: a validator's v5 state on disk (operational: the "
+                            "kept head files' size bound and name pattern decide no score)",
+    "fugal_subnet.task_profile": "protocol v5 only: an epoch's task profile (the v5.1 exam "
+                                 "remix); its profiles are in the v5 section "
+                                 "(consensus_v5.REGISTERED)",
+    "fugal_subnet.epoch_embeddings": "protocol v5.1 only: the exam's embeddings agreed with the "
+                                     "root; its format and tolerance are in the v5 section "
+                                     "(consensus_v5.REGISTERED)",
+    "fugal_subnet.auto_propose": "a miner's own choice of the proposal it serves (v0.12.0, "
+                                 "operational): no validator imports it, and the root judges "
+                                 "the proposal under every rule (chain_proposals) as one an "
+                                 "operator typed",
 }
 
 # The pinned files a v4 epoch reads, by role: (path under fugal_subnet/,

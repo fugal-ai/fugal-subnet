@@ -25,6 +25,7 @@ Each script's docstring is its manual: `python scripts/<name>.py --help`.
 |---|---|
 | `dress_rehearsal.py` | The shipped miner and validator against a real local chain (Docker): scenarios a–e and `v2_flip`. Nightly CI |
 | `rehearsal_v2.py` | The v2 flip in process, in seconds; also the v2 probes `dress_rehearsal` uses |
+| `dress_rehearsal_inference.py` | Scenario `inference_mech1` of `dress_rehearsal` (not part of `all`; a subtensor v493 local chain): the owner raises the mechanism count to 2, both mechanisms' weights are set in their own storage, mechanism 1 burns. Not run directly |
 | `setup_local_testnet.py` | Local-chain helpers for `dress_rehearsal` (subnet, funds, stake, stub upstream). Not run directly |
 | `stub_upstream.py` | A deterministic fake OpenRouter for `--mock` miners, v1 and v2 models |
 
@@ -48,6 +49,7 @@ Each script's docstring is its manual: `python scripts/<name>.py --help`.
 |---|---|
 | `provision_subnet.py` | Launch and configure a subnet; a dry run without `--yes`; `--status` reads only |
 | `compute_app_identity.py` | The compose-hash half of an approved entry, from the repo |
+| `release.py` | One command for a release: `plan`, `status`, `check-block`, `blocks` (compiled), `schedule draft`/`verify` (the signed protocol schedule), `build-tag`, `freeze` (dstack-cloud prepare), `entries`, `verify-tag` (the auto-updater's strict verifier), `validator-tag`, `notice`. Dry run by default; never signs, pushes or uploads: it prints those commands for the owner |
 | `publish_approved_entry.py` | The signed tag message and release note carrying both networks' entries |
 | `fetch_approved_entries.py` | Validator side: verify the signed tag, print one network's entry |
 | `provision_td.py` | `--inspect` a TD; push the head and keys to it over the attested channel |

@@ -71,6 +71,8 @@ STAGES = (
     "retirement",
     "menu_publication",
     "head_odds_v4",
+    "head_v2_forward",
+    "head_v2_picks",
     "pool_mix_v4",
     "bound_v4",
     "pick_cost_v4",
@@ -78,6 +80,16 @@ STAGES = (
     "memo_v4",
     "v4_replay",
     "published_v4",
+    "exam_spec_v5",
+    "arena_items_v5",
+    "seat_v5",
+    "v5_epoch",
+    "seat_v51",
+    "site_evidence_v511",
+    "v51_epoch",
+    "exam_remix_v51",
+    "dense_coverage_v51",
+    "protocol_schedule",
 )
 
 
@@ -419,6 +431,7 @@ def run_pipeline(seed: int) -> dict:
         **{stage: _digest(value) for stage, value in _menu_inputs_v4(seed).items()},
         "menu_publication": _digest(_menu_publication(seed)),
         "head_odds_v4": _digest(_head_odds_v4(seed)),
+        **{stage: _digest(value) for stage, value in _head_v2(seed).items()},
         "pool_mix_v4": _digest(_pool_mix_v4(seed)),
         "bound_v4": _digest(_bound_v4(seed)),
         "pick_cost_v4": _digest(_pick_cost_v4(seed)),
@@ -426,7 +439,506 @@ def run_pipeline(seed: int) -> dict:
         "memo_v4": _digest(_memo_v4(seed)),
         "v4_replay": _digest(_v4_replay(seed)),
         "published_v4": _digest(_published_v4(seed)),
+        **{stage: _digest(value) for stage, value in _exam_v5(seed).items()},
+        "seat_v5": _digest(_seat_v5(seed)),
+        "v5_epoch": _digest(_v5_epoch(seed)),
+        "seat_v51": _digest(_seat_v51(seed)),
+        "site_evidence_v511": _digest(_site_evidence_v511(seed)),
+        "v51_epoch": _digest(_v51_epoch(seed)),
+        "exam_remix_v51": _digest(_exam_remix_v51(seed)),
+        "dense_coverage_v51": _digest(_dense_coverage_v51(seed)),
+        "protocol_schedule": _digest(_protocol_schedule(seed)),
     }
+
+
+def _exam_remix_v51(seed: int) -> dict:
+    """v5.1's exam remix (arena_sets.remix_perm / remix_item) on seeded multiple-choice rows of
+    every remixed dataset, a spec carrying the orders and an artifact sha (its canonical JSON
+    and hash), and the epoch embeddings artifact (epoch_embeddings.encode / decode / close) on
+    seeded rows: what every validator and TD must compute identically."""
+    import random as _random
+
+    import numpy as _np
+
+    from fugal_subnet import epoch_embeddings as ee
+    from fugal_subnet import exam_v5
+    from fugal_subnet.benchmarks import arena_sets as A
+    rng = _random.Random(f"remix-{seed}")
+    key = hashlib.sha256(f"spec-key-{seed}".encode()).digest()
+    names = {"MMLUPro": "MMLUPro_law", "MMLU": "MMLU_management", "MedMCQA": "MedMCQA",
+             "PubMedQA": "PubMedQA", "OpenTDB": "OpenTDB_History", "GeoBench": "GeoBench",
+             "MusicTheoryBench": "MusicTheoryBench", "SocialiQA": "SocialiQA",
+             "Ethics": "Ethics_deontology", "MathQA": "MathQA",
+             "SuperGLUE-CausalReasoning": "SuperGLUE-CausalReasoning"}
+    out = {}
+    remix = {}
+    for d in sorted(A.REMIX_DATASETS):
+        for i in range(6):
+            n = 2 if d == "SuperGLUE-CausalReasoning" else rng.randint(3, 10)
+            g = rng.randrange(n)
+            gold = {"letter_lower": chr(97 + g), "float": f"{float(g)}"}.get(
+                A.REMIX_GOLD_STYLE.get(d, "index"), str(g))
+            row = A._row(names[d], "seeded", f"{seed}-{d}-{i}", f"Question {rng.random()!r}?",
+                         gold, context=("ctx " * rng.randint(0, 3)).strip(),
+                         options=[f"option {rng.random()!r}" for _ in range(n)])
+            item = A.to_item(row)
+            perm = A.remix_perm(key, item["question_id"], n)
+            got = A.remix_item(item, perm)
+            remix[item["question_id"]] = perm
+            out[item["question_id"]] = [list(perm), got["gold"],
+                                        hashlib.sha256(got["prompt"].encode()).hexdigest(),
+                                        hashlib.sha256(got["route_text"].encode()).hexdigest()]
+    rows = _np.asarray(_np.random.RandomState(seed).randn(5, ee.DIM), dtype=_np.float32)
+    rows /= _np.linalg.norm(rows, axis=1, keepdims=True)
+    data = ee.encode([f"q{i}" for i in range(5)], rows)
+    qs = sorted(remix)[:4]
+    spec = exam_v5.ExamSpec(epoch=26_800, questions=tuple(qs), picks={"h": ("m/a",) * len(qs)},
+                            baseline="m/a", baseline_questions=tuple(qs), cells=(),
+                            ring=(("hk", "ck"),), assignment={},
+                            remix={q: remix[q] for q in qs}, emb=ee.digest(data))
+    if exam_v5.ExamSpec.from_json(spec.to_json()) != spec:
+        raise SystemExit("the exam_remix_v51 stage's spec does not round trip")
+    return {"items": out, "artifact": ee.digest(data), "decoded": ee.decode(data)[0],
+            "close": [ee.close(rows, rows), ee.close(rows, rows + _np.float32(1e-3))],
+            "spec": spec.spec_hash()}
+
+
+def _dense_coverage_v51(seed: int) -> list:
+    """Protocol v5.1's dense coverage (dense_coverage.build) on a seeded ring,
+    menu and coverage part, the spec's JSON with it, and B*'s one vote per
+    cell. Under --perturb the ring, entries, datasets and votes are fed in
+    reverse: the set, its assignment and the table must not move."""
+    import hashlib as _h
+    import random as _r
+
+    from fugal_subnet import dense_coverage, v5_epoch, v5_rules
+    from fugal_subnet.exam_v5 import ExamSpec, Vote
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+
+    def fed(xs):
+        return list(reversed(list(xs))) if perturb else list(xs)
+
+    rng = _r.Random(seed)
+    ring = [(f"hk{i:02d}", f"ck{i % 6}") for i in range(rng.randint(6, 12))]
+    entries = [f"lab/e{j:02d}" for j in range(rng.randint(40, 64))]
+    costs = {e: rng.randint(20_000, 3_000_000) for e in entries}
+    cover = {d: [f"{d}{i}" for i in range(300)] for d in ("A", "B", "C")}
+    mix = {"A": 500_000, "B": 300_000, "C": 200_000}
+    key = _h.sha256(f"dense-{seed}".encode()).digest()
+    cells = dense_coverage.build(key, {d: fed(cover[d]) for d in fed(cover)}, mix, fed(entries),
+                                 fed(ring), costs)
+    spec = ExamSpec(epoch=7, questions=(), picks={}, baseline="", baseline_questions=(),
+                    cells=(), ring=tuple(sorted(ring)), assignment={}, coverage=cells)
+    e = 500
+    votes = [Vote(epoch=e, qid=q, entry=en, hotkey=h, coldkey=dict(ring)[h],
+                  y=rng.choice((0, 10000)), cost_nd=costs[en], failed=False)
+             for q, en, h in cells]
+    rec = v5_epoch.EpochRecord(epoch=e, spec=None, costs_nd={}, votes=(),
+                               coverage=tuple(fed(votes)))
+    rules = v5_epoch.WindowRules(deciding_epoch=e, v51_block=e * v5_rules.BLOCKS_PER_EPOCH,
+                                 v511_block=e * v5_rules.BLOCKS_PER_EPOCH)
+    table = v5_epoch.baseline_table([rec], entries, rules)
+    return [[list(c) for c in cells], spec.spec_hash(),
+            {k: [t["n"], str(t["accuracy"]), t["cost_nd"]] for k, t in sorted(table.items())}]
+
+
+def _protocol_schedule(seed: int) -> list:
+    """The protocol schedule's fold (fugal_subnet/protocol_schedule.py) over
+    90 boundaries of a root's pointer: adoption, a replayed older serial, an
+    absent field, a refused move of a passed switch, an unsigned pointer and
+    a later move. A key derived from the seed signs (Ed25519 is deterministic,
+    so both processes hold the same bytes). Under --perturb the fold runs in
+    pieces, restarted from its state file each time, and the documents come
+    from the store instead of the shipped directory, as a TD that restarts
+    and fetches. The stage is the schedule in force and every switch's status
+    at every boundary, and the events."""
+    import base64
+    import tempfile
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from fugal_subnet import protocol_schedule as ps
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+    key = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(f"sched{seed}".encode()).digest())
+    raw = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+    def wire(b: bytes) -> bytes:
+        return len(b).to_bytes(4, "big") + b
+
+    ns = b"fugal-list@fugalai.com"
+    public = wire(b"ssh-ed25519") + wire(raw)
+    signers = (b'release@example.test namespaces="fugal-list@fugalai.com" ssh-ed25519 '
+               + base64.b64encode(public) + b"\n")
+
+    def sign(payload: bytes) -> bytes:
+        signed = (b"SSHSIG" + wire(ns) + wire(b"") + wire(b"sha512")
+                  + wire(hashlib.sha512(payload).digest()))
+        blob = (b"SSHSIG" + (1).to_bytes(4, "big") + wire(public) + wire(ns) + wire(b"")
+                + wire(b"sha512") + wire(wire(b"ssh-ed25519") + wire(key.sign(signed))))
+        b64 = base64.b64encode(blob).decode()
+        return ("-----BEGIN SSH SIGNATURE-----\n"
+                + "\n".join(b64[i:i + 70] for i in range(0, len(b64), 70))
+                + "\n-----END SSH SIGNATURE-----\n").encode()
+
+    chain_id, bpe, lead = "0x" + "ab" * 32, 360, 2
+    store: dict = {}
+
+    def publish(serial, acts):
+        payload = ps.canonical_bytes(serial, chain_id, acts)
+        sig = sign(payload)
+        d = ps.bundle_digest(payload, sig)
+        store[d] = (payload, sig)
+        return ps.Pointer(serial, d).field()
+
+    s1 = publish(1, {"v6": bpe * 30})
+    s2 = publish(2, {"v6": bpe * 26})
+    s3 = publish(3, {"v6": bpe * 70})                    # moves a passed switch: refused
+    s4 = publish(4, {"v6": bpe * 26, "v7": bpe * 80})
+    s5 = publish(5, {"v6": bpe * 26, "v7": bpe * 95})
+    junk = ps.canonical_bytes(9, chain_id, {"v6": bpe * 200})
+    store[ps.bundle_digest(junk, b"garbage")] = (junk, b"garbage")
+    s9 = ps.Pointer(9, ps.bundle_digest(junk, b"garbage")).field()
+    changes = [(12, s1), (18, s2), (22, None), (24, s1), (33, s3), (40, s4), (45, s9),
+               (50, s4), (60, s5), (70, None)]
+    if perturb:
+        changes = list(reversed(changes))
+    at = {e * bpe: ("reveal", "join") + ((p,) if p else ()) for e, p in changes}
+
+    class Chain:
+        def query_module(self, module, name, params=None, block=None):
+            got = [b for b in at if b <= block]
+            return at[max(got)] if got else ("reveal",)
+
+    out = []
+    with tempfile.TemporaryDirectory() as d:
+        shipped = os.path.join(d, "shipped")
+        os.makedirs(shipped)
+        if not perturb:
+            for digest, (payload, sig) in store.items():
+                with open(os.path.join(shipped, f"{digest}.json"), "wb") as f:
+                    f.write(payload)
+                with open(os.path.join(shipped, f"{digest}.json.sig"), "wb") as f:
+                    f.write(sig)
+
+        def tracker():
+            src = ps.DocumentSource(directories=[shipped], cache_dir=os.path.join(d, "cache"),
+                                    fetch=(store.get if perturb else None))
+            return ps.ScheduleTracker(
+                chain=chain_id, start_epoch=10, blocks_per_epoch=bpe, lead_epochs=lead,
+                pointer_at=lambda e: ps.read_pointer(Chain(), 70, "root", e, bpe),
+                document=src, state_path=os.path.join(d, "state.json"),
+                signers=signers)
+
+        t = tracker()
+        for e in range(10, 101):
+            if perturb and e % 17 == 0:
+                t = tracker()
+            view = t.advance(e)
+            out.append([e, view.in_force.serial, view.in_force.digest,
+                        [list(a) for a in view.in_force.activations],
+                        [view.active(n, e) for n in ("v6", "v7")]])
+        out.append([list(ev) for ev in t.state.events])
+    return out
+
+
+def _v5_epoch(seed: int) -> list:
+    """Protocol v5's epoch end to end (fugal_subnet/v5_epoch.py) over six
+    synthetic epochs: specs built by exam_v5 for three heads, votes cast by
+    the assigned hotkeys (one operator lying), coverage votes, the seat, the
+    weights, the reveal, and the rebuild of the last epoch's state from the
+    reveals. Under --perturb the served heads, the votes and the window are
+    fed in reverse. Digested per epoch: the reveal fields and the weights."""
+    import hashlib as _h
+
+    from fugal_subnet import exam_v5, seat_v5, v5_epoch
+    from fugal_subnet.exam_v5 import Vote
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+
+    def fed(xs):
+        return list(reversed(list(xs))) if perturb else list(xs)
+
+    entries = ("m/base", "m/cheap", "m/good", "m/best")
+    acc = {"m/base": 50, "m/cheap": 60, "m/good": 90, "m/best": 97}
+    cost = {"m/base": 1500, "m/cheap": 500, "m/good": 2000, "m/best": 2100}
+    heads = {"a": ("ck-a", 1, 10, "m/good"), "b": ("ck-b", 2, 20, "m/cheap"),
+             "c": ("ck-c", 3, 30, "m/best")}
+    voters = [(f"hk-v{i}", f"ck-v{i}") for i in range(5)]
+
+    def right(q, e):
+        d = _h.sha256(f"{seed}|{q}|{e}".encode()).digest()
+        return int.from_bytes(d[:2], "big") % 100 < acc[e]
+
+    state, book, records, reveals, out = seat_v5.SeatStateV5(), {}, [], {}, []
+
+    def published(q):
+        # One question in seven was published before every head's commit
+        # (the memorisation rule leaves it out of every comparison).
+        return -1 if _h.sha256(f"{seed}|pub|{q}".encode()).digest()[0] % 7 == 0 else None
+    for i in range(6):
+        epoch = 100 + i
+        names = ["a", "b"] + (["c"] if i >= 3 else [])
+        ring = voters + [(f"hk-{n}", heads[n][0]) for n in names]
+        hk_ck = dict(ring)
+        pool = [f"q{epoch}-{j}" for j in range(80)]
+        spec = exam_v5.build_spec(epoch, bytes([seed % 256, epoch % 256]),
+                                  {n: [heads[n][3]] * len(pool) for n in names}, entries, pool,
+                                  ring, "m/base")
+        votes = []
+        for (q, e), hks in spec.assignment.items():
+            for hk in hks:
+                y = 10000 if right(q, e) else 0
+                if hk_ck[hk] == "ck-v0":
+                    y = 10000 - y
+                votes.append(Vote(epoch, q, e, hk, hk_ck[hk], y, cost[e], False))
+        cover = [Vote(epoch, f"c{epoch}-{k}-{e}", e, hk, ck,
+                      10000 if right(f"c{epoch}-{k}", e) else 0, cost[e], False)
+                 for e in entries for k in range(10) for hk, ck in voters[1:3]]
+        votes = fed(votes)
+        rec = v5_epoch.EpochRecord(epoch, spec, dict(cost), tuple(votes), tuple(fed(cover)),
+                                   frozenset(v5_epoch.implausible(votes)))
+        served = fed([v5_epoch.Served(n, heads[n][1], f"hk-{n}", heads[n][0], heads[n][2])
+                      for n in names])
+        old_n, old_n0, old_b = seat_v5.N_MIN, seat_v5.N0, v5_epoch.BASELINE_MIN_PAIRS
+        seat_v5.N_MIN = seat_v5.N0 = 100
+        v5_epoch.BASELINE_MIN_PAIRS = 10
+        try:
+            res = v5_epoch.score_epoch(epoch=epoch, state=state, heads=book, record=rec,
+                                       window=fed(records), served=served,
+                                       full_entries=entries, stratum_of=lambda q: q[-1],
+                                       burn_uid=0, first_published=published)
+        finally:
+            seat_v5.N_MIN, seat_v5.N0, v5_epoch.BASELINE_MIN_PAIRS = old_n, old_n0, old_b
+        state, book = res.decision.state, res.heads
+        records.append(rec)
+        reveals[epoch] = res.reveal
+        reveals[epoch - v5_epoch.SPEC_LAG] = {**reveals.get(epoch - v5_epoch.SPEC_LAG, {}),
+                                              **v5_epoch.spec_reveal(spec, cost)}
+        out.append({"epoch": epoch, "reveal": res.reveal,
+                    "weights": [list(res.uids), [repr(w) for w in res.weights]]})
+    seat, rebuilt, recs = v5_epoch.rebuild(reveals, 105)
+    out.append({"rebuilt": [seat.to_reveal(), {h: f.to_reveal() for h, f in rebuilt.items()},
+                            [r.to_reveal() for r in recs]]})
+    return out
+
+
+def _seat_v5(seed: int) -> list:
+    """Protocol v5's seat (fugal_subnet/seat_v5.py) over twelve epochs of its
+    synthetic world (fugal_subnet/attacks/seat_v5_world.py): every head below
+    the best single model at first (empty, all burned), a fill the first
+    epoch a head beats it, a same-coldkey upgrade, a near-copy farm held off
+    by the margin, a better head taking the seat, and a holder that stops
+    standing. Under --perturb the contenders and the item strata are fed in
+    reverse. Digested per epoch: the decision, the evidence and the weights."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+
+    def fed(items):
+        return list(reversed(items)) if perturb else list(items)
+
+    w = World(questions=3000, baseline_accuracy=0.84, seed=seed)
+    plan = {1: [("low1", "ck-l1", 10, 0.80, 0.2, 0), ("low2", "ck-l2", 11, 0.82, 0.2, 1)],
+            3: [("good", "ck-g", 20, 0.92, 0.0, 2)],
+            5: [("good2", "ck-g", 25, 0.93, 0.0, 3)],
+            6: [(f"farm{i}", f"ck-f{i}", 30 + i, 0.93, 0.0, 10 + i) for i in range(4)],
+            8: [("best", "ck-b", 40, 0.99, 0.2, 4)]}
+    state, out, events = seat_v5.SeatStateV5(), [], []
+    for e in range(1, 13):
+        for name, ck, block, acc, noise, sd in plan.get(e, []):
+            w.add(Head(name, ck, block, acc, noise=noise, seed=sd))
+        if e >= 11:
+            w.heads[next(h for h in w.heads if w.heads[h].name == "best")].standing = False
+        heads = fed([h.contender() for h in w.heads.values()])
+
+        def items(x, y):
+            return dict(fed(w.items(x, y).items()))
+
+        def base(x):
+            return dict(fed(w.baseline_items(x).items()))
+
+        d = seat_v5.decide(state, e, heads, items, base)
+        state = d.state
+        uids, weights = seat_v5.weights(
+            d, {h: i + 1 for i, h in enumerate(sorted(w.heads))}, burn_uid=0)
+        names = {h: w.heads[h].name for h in w.heads}
+        events.append((d.event, names.get(d.holder)))
+        out.append({"event": d.event, "state": state.to_reveal(), "payable": list(d.payable),
+                    "evidence": d.evidence,
+                    "weights": [list(map(int, uids)), [repr(float(x)) for x in weights]]})
+    want = [("empty", None), ("empty", None), ("fill", "good"), ("hold", "good"),
+            ("upgrade", "good2"), ("hold", "good2"), ("hold", "good2"), ("take", "best"),
+            ("hold", "best"), ("hold", "best")]
+    if events[:10] != want or events[10][1] == "best":
+        raise SystemExit(f"the seat_v5 stage no longer burns, fills, upgrades, holds off a "
+                         f"farm, takes and lapses: {events}")
+    return out
+
+
+def _seat_v51(seed: int, rules=None, baseline: str | None = None) -> list:
+    """Protocol v5.1's seat (seat_v5.RULES_V5_1) over ten epochs of the
+    synthetic world: a same-block pair ordered by its tie keys fills, a fresh
+    update takes the seat at once with the proven holder as its fallback, a
+    worse update reverts to it and is refused afterwards, the holder goes
+    offline and keeps the seat unpaid, and a better head takes it. Under
+    --perturb the contenders and the item strata are fed in reverse."""
+    from fugal_subnet import seat_v5
+    from fugal_subnet.attacks.seat_v5_world import Head, World
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+
+    def fed(items):
+        return list(reversed(items)) if perturb else list(items)
+
+    w = World(questions=3000, baseline_accuracy=0.80, seed=seed)
+    w.add(Head("p", "ck-p", 10, 0.90, noise=0.0, seed=1, tie="f" * 64))
+    w.add(Head("q", "ck-q", 10, 0.90, noise=0.0, seed=2, tie="0" * 64))
+    state, out, events = seat_v5.SeatStateV5(), [], []
+    for e in range(1, 11):
+        if e == 3:
+            w.add(Head("q2", "ck-q", 20, 0.91, noise=0.0, seed=3, questions=0))
+        if e == 4:
+            w.heads[next(h for h in w.heads if w.heads[h].name == "q2")].questions = 3000
+            w.add(Head("q3", "ck-q", 30, 0.60, noise=0.0, seed=4, questions=0))
+        if e == 5:
+            w.heads[next(h for h in w.heads if w.heads[h].name == "q3")].questions = 3000
+        if e == 6:
+            for h in w.heads.values():
+                if h.name == "q2":
+                    h.standing = h.live = False
+        if e == 8:
+            w.add(Head("best", "ck-b", 40, 0.99, noise=0.2, seed=5))
+        heads = fed([h.contender() for h in w.heads.values()])
+
+        def items(x, y):
+            return dict(fed(w.items(x, y).items()))
+
+        def base(x):
+            return dict(fed(w.baseline_items(x).items()))
+
+        d = seat_v5.decide(state, e, heads, items, base, rules=rules or seat_v5.RULES_V5_1,
+                           baseline=baseline)
+        state = d.state
+        uids, weights = seat_v5.weights(
+            d, {h: i + 1 for i, h in enumerate(sorted(w.heads))}, burn_uid=0)
+        names = {h: w.heads[h].name for h in w.heads}
+        events.append((d.event, names.get(d.holder), names.get(d.fallback)))
+        out.append({"event": d.event, "state": state.to_reveal(), "payable": list(d.payable),
+                    "evidence": d.evidence,
+                    "weights": [list(map(int, uids)), [repr(float(x)) for x in weights]]})
+    want = [("fill", "q", None), ("hold", "q", None), ("upgrade", "q2", "q"),
+            ("upgrade", "q3", "q2"), ("revert", "q2", None), ("burn", "q2", None),
+            ("burn", "q2", None), ("take", "best", None)]
+    if events[:8] != want:
+        raise SystemExit(f"the seat_v51 stage no longer fills by tie key, updates at once, "
+                         f"reverts, keeps an offline holder and takes: {events}")
+    return out
+
+
+def _site_evidence_v511(seed: int) -> list:
+    """v0.12.0's site evidence (seat_v5 `SeatRules.site`, from protocol
+    v5.1.1's block) on `_seat_v51`'s world, and what the product serves from
+    it (site_leader.serve_choice): every node publishes the same point
+    estimates, and the seat they ride on is decided exactly as without them."""
+    import dataclasses
+
+    from fugal_subnet import seat_v5, site_leader
+
+    plain = _seat_v51(seed)
+    out = _seat_v51(seed, dataclasses.replace(seat_v5.RULES_V5_1, site=True), "m/best")
+    for a, b in zip(plain, out):
+        if (a["event"], a["state"], a["payable"], a["weights"]) != \
+                (b["event"], b["state"], b["payable"], b["weights"]):
+            raise SystemExit("the site evidence changed a seat decision")
+        b["serve"] = site_leader.serve_choice({"evidence": b["evidence"]})
+    return out
+
+
+def _v51_epoch(seed: int) -> list:
+    """Protocol v5.1's epoch (v5_epoch.score_epoch from its block): the book
+    backfilled with tie keys at the switch, new heads keyed by their
+    boundary hash, the holder kept in the book and the seat while offline,
+    and the rebuild from the reveals (five-field head rows, the seat state's
+    v5.1 fields). Under --perturb served heads, votes and window are fed in
+    reverse."""
+    import hashlib as _h
+
+    from fugal_subnet import exam_v5, seat_v5, v5_epoch, v5_rules
+    from fugal_subnet.exam_v5 import Vote
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+
+    def fed(xs):
+        return list(reversed(list(xs))) if perturb else list(xs)
+
+    bpe = v5_rules.BLOCKS_PER_EPOCH
+    entries = ("m/base", "m/good", "m/best")
+    acc = {"m/base": 50, "m/good": 90, "m/best": 97}
+    cost = {"m/base": 1500, "m/good": 2000, "m/best": 2100}
+    heads = {"a": ("ck-a", 1, 10, "m/good"), "c": ("ck-c", 3, 103 * bpe - 5, "m/best")}
+    voters = [(f"hk-v{i}", f"ck-v{i}") for i in range(5)]
+
+    def right(q, e):
+        d = _h.sha256(f"{seed}|{q}|{e}".encode()).digest()
+        return int.from_bytes(d[:2], "big") % 100 < acc[e]
+
+    def tie_of(head, hotkey, block):
+        bh = _h.sha256(f"{seed}|boundary|{v5_epoch.tie_epoch(block)}".encode()).hexdigest()
+        return v5_epoch.tie_key(bh, head, hotkey)
+
+    v51_block = 102 * bpe
+    state, book, records, reveals, out = seat_v5.SeatStateV5(), {}, [], {}, []
+    for i in range(8):
+        epoch = 100 + i
+        names = (["a"] if i < 5 else []) + (["c"] if i >= 3 else [])
+        ring = voters + [(f"hk-{n}", heads[n][0]) for n in names]
+        hk_ck = dict(ring)
+        pool = [f"q{epoch}-{j}" for j in range(80)]
+        spec = exam_v5.build_spec(epoch, bytes([seed % 256, epoch % 256]),
+                                  {n: [heads[n][3]] * len(pool) for n in ("a", "c")
+                                   if n in names or n == state.holder}, entries, pool, ring,
+                                  "m/base")
+        votes = []
+        for (q, e), hks in spec.assignment.items():
+            for hk in hks:
+                votes.append(Vote(epoch, q, e, hk, hk_ck[hk], 10000 if right(q, e) else 0,
+                                  cost[e], False))
+        cover = [Vote(epoch, f"c{epoch}-{k}-{e}", e, hk, ck,
+                      10000 if right(f"c{epoch}-{k}", e) else 0, cost[e], False)
+                 for e in entries for k in range(10) for hk, ck in voters[1:3]]
+        rec = v5_epoch.EpochRecord(epoch, spec, dict(cost), tuple(fed(votes)),
+                                   tuple(fed(cover)), frozenset())
+        served = fed([v5_epoch.Served(n, heads[n][1], f"hk-{n}", heads[n][0], heads[n][2])
+                      for n in names])
+        old = (seat_v5.N_MIN, seat_v5.N_MIN_V5_1, seat_v5.N0, v5_epoch.BASELINE_MIN_PAIRS)
+        seat_v5.N_MIN = seat_v5.N_MIN_V5_1 = seat_v5.N0 = 100
+        v5_epoch.BASELINE_MIN_PAIRS = 10
+        try:
+            res = v5_epoch.score_epoch(epoch=epoch, state=state, heads=book, record=rec,
+                                       window=fed(records), served=served,
+                                       full_entries=entries, stratum_of=lambda q: q[-1],
+                                       burn_uid=0, first_published=lambda q: None,
+                                       v51_block=v51_block,
+                                       nonce=bytes([seed % 256, epoch % 256]), tie_of=tie_of)
+        finally:
+            (seat_v5.N_MIN, seat_v5.N_MIN_V5_1, seat_v5.N0, v5_epoch.BASELINE_MIN_PAIRS) = old
+        state, book = res.decision.state, res.heads
+        records.append(rec)
+        reveals[epoch] = res.reveal
+        reveals[epoch - v5_epoch.SPEC_LAG] = {**reveals.get(epoch - v5_epoch.SPEC_LAG, {}),
+                                              **v5_epoch.spec_reveal(spec, cost)}
+        out.append({"epoch": epoch, "reveal": res.reveal,
+                    "weights": [list(res.uids), [repr(w) for w in res.weights]]})
+    seat, rebuilt, recs = v5_epoch.rebuild(reveals, 107)
+    if seat != state or rebuilt != book:
+        raise SystemExit("the v51_epoch stage's rebuild from reveals is not the live state")
+    out.append({"rebuilt": [seat.to_reveal(), {h: f.to_reveal() for h, f in rebuilt.items()},
+                            [r.to_reveal() for r in recs]]})
+    return out
 
 
 def _seat_confirmation(seed: int) -> list:
@@ -1964,6 +2476,132 @@ def _head_odds_v4(seed: int) -> dict:
     return out
 
 
+def _head_v2(seed: int) -> dict:
+    """v0.12.0's head format 2 (head_v2; from protocol v5.1.1's block).
+
+    head_v2_forward: the hidden layer's exact odds through the fast path
+    (head_v2.forward) on four heads, loaded from bytes under the v2 rules:
+    "full" (H = 64, every menu row, rows near their caps), "loud" (H = 1, at
+    the caps), "flat" (all weights zero: every odds equal) and "edge" (biases
+    placed so that, on crafted sparse questions, hidden units sit on a
+    binary32 rounding tie and on zero (ReLU) and logits on thresholds); the
+    fast path is checked against the exact one here too. head_v2_picks:
+    picks on the pinned seed menu at two lams (per-entry pick costs) and on a
+    free menu (ties to the first entry), and the cap verdicts of linear and
+    hidden heads just under, at and just over their caps.
+
+    Under --perturb each head's rows are stored in reverse order, its hidden
+    units are permuted (W1's rows with W2's columns), and the questions are
+    fed in reverse (results put back in question order), with another hash
+    seed and unpinned BLAS threads."""
+    import dataclasses
+    import io
+
+    import numpy as np
+
+    from fugal_subnet import head_eval, head_odds, head_v2, menu_state
+    from fugal_subnet.v2_epoch import odds_b64
+    from fugal_subnet.vendor import success_contract as contract
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+    rng = np.random.default_rng(seed + 12)
+    state = menu_state.seed_state(1000)
+    ids = list(state.ids())
+    dim = 1024
+    cap_h = float(head_v2.ROW_NORM_CAP_HIDDEN)
+
+    def rows(n, width, norm):
+        a = rng.standard_normal((n, width))
+        return a / np.linalg.norm(a, axis=1, keepdims=True) * norm
+
+    def head_bytes(models, W1, b1, W2, b2) -> bytes:
+        H = W1.shape[0]
+        order = list(range(len(models)))[::-1] if perturb else list(range(len(models)))
+        units = list(range(H))[::-1] if perturb else list(range(H))
+        z = dict(W1=np.asarray(W1, np.float32)[units], b1=np.asarray(b1, np.float32)[units],
+                 W2=np.asarray(W2, np.float32)[order][:, units],
+                 b2=np.asarray(b2, np.float32)[order], head_format=np.asarray(2),
+                 models=np.asarray([models[i] for i in order]),
+                 contract=np.asarray(contract.CONTRACT), profile_id=np.asarray(contract.PROFILE_ID),
+                 backbone_revision=np.asarray(contract.REVISION),
+                 provenance=np.asarray("determinism-head-v2"), lam=np.asarray(1.0))
+        buf = io.BytesIO()
+        np.savez(buf, **z)
+        return buf.getvalue()
+
+    n = len(ids)
+    hidden = rng.standard_normal((40, dim)).astype(np.float32)
+    hidden /= np.linalg.norm(hidden, axis=1, keepdims=True)
+    # crafted sparse questions for the "edge" head (exact decisions on its boundaries)
+    sparse = np.zeros((4, dim), np.float32)
+    sparse[:, 0] = 1.0
+    sparse[1, 1] = 2.0 ** -30
+    sparse[2, 2] = 0.5
+    sparse[3, 0] = 0.25
+    hidden = np.concatenate([hidden, sparse])
+    t = head_odds.thresholds()
+    eW1 = np.zeros((4, dim))
+    eW1[:, 0] = 1.0
+    eW1[1, 1] = 1.0
+    eW1[3, 0] = -1.0
+    eb1 = np.array([2.0 ** -24, 3 * 2.0 ** -24, 0.0, 0.25])
+    eW2 = np.zeros((n, 4))
+    eW2[:, 1] = 0.5
+    eb2 = np.array([t[5000 + 37 * i] for i in range(n)])
+    heads = {
+        "full": head_bytes(ids, rows(64, dim, cap_h * .99), rng.standard_normal(64) * .05,
+                           rows(n, 64, cap_h * .99), rng.standard_normal(n)),
+        # at the caps (inside them after the float32 cast)
+        "loud": head_bytes(ids, rows(1, dim, cap_h * (1 - 2 ** -20)), np.zeros(1),
+                           rows(n, 1, cap_h * (1 - 2 ** -20)),
+                           rng.standard_normal(n)),
+        "flat": head_bytes(ids, np.zeros((8, dim)), np.full(8, .5), np.zeros((n, 8)),
+                           np.full(n, .25)),
+        "edge": head_bytes(ids, eW1, eb1, eW2, eb2),
+    }
+    loaded = {k: head_eval.load_head_v4(raw, v2_rules=True) for k, raw in sorted(heads.items())}
+    order = list(range(len(hidden)))[::-1] if perturb else list(range(len(hidden)))
+    back = np.argsort(order)
+
+    forward = {}
+    for k, h in loaded.items():
+        rows_ = head_odds.menu_rows(h.models, ids)
+        o = head_v2.forward(h.mlp, hidden[order], rows_)
+        if not np.array_equal(o[::7], head_v2.forward_exact(h.mlp, hidden[order][::7], rows_)):
+            raise SystemExit(f"head_v2: the fast path differs from the exact one on {k}")
+        forward[k] = odds_b64(o[back])
+
+    free = dataclasses.replace(state, entries=tuple(
+        dataclasses.replace(e, price_in=0, price_out=0) for e in state.entries))
+    picks = {}
+    for k, h in loaded.items():
+        for name, menu, lam in (("lam1", state, 1), ("lam2000", state, 2000), ("free", free, 1)):
+            got = head_odds.picks_and_odds_v4(h, menu, hidden[order], lam=lam)
+            picks[f"{k}/{name}"] = [got.picks[i] for i in back]
+    if not (set(picks["flat/free"]) == {ids[0]} and len(set(picks["full/lam1"])) > 1
+            and picks["full/lam2000"] != picks["full/lam1"]):
+        raise SystemExit("the head_v2 stages no longer exercise a tie, varied picks and a "
+                         "price that moves a pick")
+
+    caps = {}
+    lin_cap = float(head_v2.ROW_NORM_CAP_LINEAR)
+    for label, scale in (("under", 1 - 2 ** -20), ("at", 1.0), ("over", 1 + 2 ** -20)):
+        W = np.zeros((2, dim))
+        W[0, 0] = lin_cap * scale
+        W[1, 3] = 1.0
+        z = dict(W=W, b=np.zeros(2), models=np.asarray(ids[:2]),
+                 contract=np.asarray(contract.CONTRACT), profile_id=np.asarray(contract.PROFILE_ID),
+                 backbone_revision=np.asarray(contract.REVISION), provenance=np.asarray("cap"),
+                 lam=np.asarray(1.0))
+        buf = io.BytesIO()
+        np.savez(buf, **z)
+        caps[f"linear/{label}"] = head_eval.v4_head_verdict(buf.getvalue(), state, v2_rules=True)
+        row = np.zeros((1, 64))
+        row[0, 5] = cap_h * scale
+        caps[f"hidden/{label}"] = head_v2.row_over_cap(row, head_v2.ROW_NORM_CAP_HIDDEN)
+    return {"head_v2_forward": forward, "head_v2_picks": {"picks": picks, "caps": caps}}
+
+
 def _pool_mix_v4(seed: int) -> dict:
     """Protocol v4's question draw on the pinned mix (epoch_plan.mix_v4,
     LIVE_MENU_V4.md section 10) through the one plan constructor
@@ -2590,6 +3228,148 @@ def _child(seed: int) -> dict:
     # check that a differing v4 constant moves only it.
     result["_consensus_digest_v4"] = _v4_digest_isolation()["v4"]
     return result
+
+
+def _exam_v5(seed: int) -> dict:
+    """Protocol v5's exam (exam_v5, arena_score) over three epochs: a draw on
+    a four-dataset mix, six contenders' picks over five entries (two always
+    equal, one with off-menu and no picks), a ring of 13 hotkeys on 7
+    coldkeys, B* on the first questions, a budget that stops the exam early in
+    one epoch; then votes from assigned and unassigned hotkeys, failures, a
+    double vote and fractional medians, read as paired items for every pair
+    of contenders (both operators excluded) and against B*; plus
+    arena_score's log2, logarithmic mean, k and items on edge values.
+
+    Under --perturb every input collection arrives reversed (the datasets and
+    their questions, the contenders, the menu, the ring, the votes and the
+    specs) and the process has another hash seed."""
+    import random as _random
+
+    from fugal_subnet import arena_score, exam_v5
+
+    perturb = bool(os.environ.get("FUGAL_PERTURB"))
+
+    def seq(xs):
+        return list(reversed(list(xs))) if perturb else list(xs)
+
+    def dct(d):
+        return dict(reversed(list(d.items()))) if perturb else dict(d)
+
+    rng = _random.Random(f"exam-v5-{seed}")
+    menu = ["lab/a@low", "lab/a@high", "lab/b", "lab/c", "lab/d"]
+    by = {f"set{k}": [f"set{k}-q{i}" for i in range(400)] for k in range(4)}
+    weights = {"set0": 500_000, "set1": 250_000, "set2": 150_000, "set3": 100_000}
+    ring = [(f"5Hk{i:02d}", f"5Ck{i % 7}") for i in range(13)]
+    owner = {f"head{h}": f"5Ck{h}" for h in range(6)}
+    specs, spec_docs = [], {}
+    budget = exam_v5.EXAM_CALLS_PER_HOTKEY
+    for e in range(3):
+        nonce = hashlib.sha256(f"exam-v5-{seed}-{e}".encode()).digest()
+        pool = exam_v5.draw_exam(nonce, dct({k: seq(v) for k, v in by.items()}), dct(weights), 600)
+        picks = {}
+        for h in range(6):
+            if h == 1:
+                picks[f"head{h}"] = list(picks["head0"])
+            elif h == 5:
+                picks[f"head{h}"] = [rng.choice(menu + ["off/x", ""]) for _ in pool]
+            else:
+                picks[f"head{h}"] = [rng.choice(menu[:3] if rng.random() < 0.7 else menu)
+                                     for _ in pool]
+        exam_v5.EXAM_CALLS_PER_HOTKEY = 12 if e == 1 else budget
+        try:
+            spec = exam_v5.build_spec(26_600 + e, nonce, dct({h: list(p) for h, p in picks.items()}),
+                                      seq(menu), pool, seq(ring), "lab/b")
+        finally:
+            exam_v5.EXAM_CALLS_PER_HOTKEY = budget
+        specs.append(spec)
+        spec_docs[f"epoch_{e}"] = {"hash": spec.spec_hash(), "json": spec.to_json(),
+                                   "assigned": {hk: exam_v5.assigned_cells(spec, hk)
+                                                for hk, _ in ring}}
+    ck = dict(ring)
+    votes = []
+    for spec in specs:
+        for cell in spec.cells:
+            for hk in spec.assignment[cell]:
+                votes.append(exam_v5.Vote(spec.epoch, cell[0], cell[1], hk, ck[hk],
+                                          rng.choice([0, exam_v5.Y_SCALE, 3_333]),
+                                          rng.randint(0, 2_000_000), rng.random() < 0.08))
+            if rng.random() < 0.05:
+                votes.append(exam_v5.Vote(spec.epoch, cell[0], cell[1], "5Hstranger", "5Cx", 0, 1,
+                                          False))
+    if votes:
+        votes.append(votes[0])                     # a double vote: both copies drop
+    cost = {e: 1_000 * (i + 1) ** 3 for i, e in enumerate(menu)}
+    heads = sorted(owner)
+    mean = {h: exam_v5.mean_pick_cost_nd(specs, h, cost) for h in heads}
+    mean.update(cost)
+    items = {}
+    for x in heads:
+        for y in heads:
+            if x < y:
+                got = exam_v5.comparison_items(seq(specs), seq(votes), x, y,
+                                               frozenset({owner[x], owner[y]}), mean,
+                                               lambda q: q.split("-")[0])
+                items[f"{x}~{y}"] = {k: sorted(v) for k, v in sorted(got.items())}
+        got = exam_v5.baseline_items(seq(specs), seq(votes), x, frozenset({owner[x]}), mean,
+                                     lambda q: q.split("-")[0])
+        items[f"{x}~B*"] = {k: sorted(v) for k, v in sorted(got.items())}
+    if not any(v for d in items.values() for v in d.values()) or "head0~head1" not in items:
+        raise SystemExit("the exam_v5 stage no longer produces paired items")
+    # Protocol v5.1 on the same inputs: referee-sized specs with each cell
+    # filled off its pickers first, votes priced from tokens, the all-failed
+    # rule on assigned referees, the noise-floored flag and its partial drop.
+    from types import SimpleNamespace as _NS
+
+    from fugal_subnet import v5_epoch
+    v51_specs = []
+    for e in range(3):
+        nonce = hashlib.sha256(f"exam-v5-{seed}-{e}".encode()).digest()
+        pool = exam_v5.draw_exam(nonce, dct({k: seq(v) for k, v in by.items()}), dct(weights), 600)
+        prng = _random.Random(f"exam-v51-{seed}-{e}")
+        picks = {f"head{h}": [prng.choice(menu[:3] if prng.random() < 0.7 else menu)
+                              for _ in pool] for h in range(6)}
+        exam_v5.EXAM_CALLS_PER_HOTKEY = 12 if e == 1 else budget
+        try:
+            spec = exam_v5.build_spec(26_700 + e, nonce, dct(picks), seq(menu), pool, seq(ring),
+                                      "lab/b", owners=dct(owner), v51=True)
+        finally:
+            exam_v5.EXAM_CALLS_PER_HOTKEY = budget
+        v51_specs.append(spec)
+        spec_docs[f"v51_epoch_{e}"] = {"hash": spec.spec_hash(), "questions": len(spec.questions),
+                                       "short": sum(len(h) < 3 for h in spec.assignment.values())}
+    prices = {m: (1_000_000 * (i + 1), 4_000_000 * (i + 1)) for i, m in enumerate(menu)}
+    v51_votes = []
+    for spec in v51_specs:
+        for cell in spec.cells:
+            for hk in spec.assignment[cell]:
+                r = _NS(question_id=cell[0], routed_model=cell[1], y=rng.choice([0, 10000]),
+                        failed=rng.random() < 0.08, provider_cost=0, cost_usd=0.0,
+                        prompt_tokens=rng.randint(0, 4000), completion_tokens=rng.randint(0, 9000),
+                        exam=True)
+                (v,), _ = v5_epoch.votes_from_proof(spec.epoch, _NS(hotkey=hk, results=[r]), ck[hk],
+                                                    prices=prices)
+                v51_votes.append(v)
+    flagged = v5_epoch.implausible(seq(v51_votes), var_factor=v5_epoch.IMPLAUSIBLE_VAR_FACTOR_V5_1)
+    drop = sorted(v5_epoch.disagreeing(seq(v51_votes), sorted(owner.values())[:2]))
+    v51_items = {}
+    for x in heads:
+        for y in heads:
+            if x < y:
+                got = exam_v5.comparison_items(seq(v51_specs), seq(v51_votes), x, y,
+                                               frozenset({owner[x], owner[y]}), mean,
+                                               lambda q: q.split("-")[0], None, lambda _e: True)
+                v51_items[f"{x}~{y}"] = {k: sorted(v) for k, v in sorted(got.items())}
+    items["v51"] = {"items": v51_items, "flagged": sorted(flagged),
+                    "dropped": [list(k) for k in drop],
+                    "cost": sorted((v.qid, v.entry, v.hotkey, v.cost_nd) for v in v51_votes)}
+    edges = [str(arena_score.log2_fixed(n, d)) for n, d in
+             ((1, 1), (3, 1), (500_000, 11), (7, 1024), (10**30 + 7, 3))]
+    edges += [arena_score.log_mean_nd(a, b) for a, b in ((0, 0), (1, 10**9), (440_000, 1_200_000))]
+    edges += [str(arena_score.k_pair(a, b)) for a, b in ((1, 1), (620_000, 1_204_000),
+                                                         (10**12, 10**12))]
+    edges += [arena_score.item_units(exam_v5.Y_SCALE, 0, 5, 7, arena_score.value_scale_nd(a, b))
+              for a, b in ((620_000, 1_204_000), (1, 1), (10**12, 10**12))]
+    return {"exam_spec_v5": spec_docs, "arena_items_v5": {"items": items, "edges": edges}}
 
 
 def run_in_subprocess(seed: int, perturb: bool) -> dict:

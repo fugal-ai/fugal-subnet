@@ -12,6 +12,12 @@ updates:
       timezone: America/New_York
     open-pull-requests-limit: 5
     labels: [dependencies, python]
+    # One PR a week for routine version bumps (security updates still open their own
+    # PRs at once: grouping applies to version updates only).
+    groups:
+      python-minor-and-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
     ignore:
       # Bittensor v11 changes runtime contracts used by Axon/Dendrite. Upgrade
       # only through a deliberate compatibility release, never an automated PR.

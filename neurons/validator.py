@@ -1002,6 +1002,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         )
     my_uid = metagraph.hotkeys.index(my_hotkey)
     logger.info("Validator UID %d on %s netuid %d", my_uid, network, netuid)
+    # v0.12.2: a non-root validator's version note in its commitment
+    # (fugal_subnet/validator_note.py). Operational; never stops the start.
+    _publish_version_note(subtensor, wallet, netuid, on_finney=on_finney, live=live, check=check)
     # v0.11.0: the pause holds until protocol v5.1's block. With no v5.1 block
     # set, a paused validator only burns (_run_paused). With the block set, it
     # runs its epochs in full (collection, specs, seat evidence, its reveal) so
@@ -2900,6 +2903,8 @@ def _collection_report(responses, hotkeys: list, chain_commitments: dict,
     miner asks: was I never reached, was I slow, or was my proof refused?
     Never raises: it is a log.
     """
+    from fugal_subnet.validator_note import parse_note
+
     report: dict[str, dict] = {}
     counts = {"valid": 0, "invalid": 0, "unverifiable": 0, "absent": 0}
     missing: list[str] = []
@@ -2908,7 +2913,9 @@ def _collection_report(responses, hotkeys: list, chain_commitments: dict,
             result = outcomes.get(uid, "absent")
             counts[result] = counts.get(result, 0) + 1
             hotkey = hotkeys[uid] if uid < len(hotkeys) else ""
-            committed = bool(hotkey) and hotkey in chain_commitments
+            # A validator's version note (v0.12.2) is not a head: not a miner.
+            committed = (bool(hotkey) and hotkey in chain_commitments
+                         and parse_note(chain_commitments[hotkey][0]) is None)
             status, seconds = _query_outcome(resp)
             if not committed and status == "no reply" and result == "absent":
                 continue
@@ -5630,6 +5637,51 @@ def _resume_pending(cfg, v51_block, boundary_block) -> bool:
     if not getattr(cfg, "SUBNET_PAUSED", False):
         return False
     return v51_block is None or int(boundary_block) < int(v51_block)
+
+
+def _publish_version_note(subtensor, wallet, netuid: int, *, on_finney: bool, live: bool,
+                          check: bool) -> bool:
+    """v0.12.2: write this validator's version note (`fugal-validator:<version>;
+    auto=<0|1>`) as its commitment, once at startup and only when it changed
+    (fugal_subnet/validator_note.py). Skipped for the root (by its
+    configuration or because its hotkey is any root hotkey of this release),
+    for a validator that publishes its own reveals, in --check and in mock
+    mode. Operational: nothing scored reads it. Never raises; True when a
+    note was written."""
+    try:
+        import fugal_subnet
+        from fugal_subnet import config as _cfg
+        from fugal_subnet import reveal_sync
+        from fugal_subnet import validator_note as vn
+        from fugal_subnet.config import REVEAL_BUCKET
+
+        hotkey = wallet.hotkey.ss58_address
+        root_hotkeys: set = set()
+        try:
+            root_hotkeys.add(_cfg.root_hotkey(on_finney))
+            root_hotkeys.update(hk for _first, hk in _cfg.root_hotkeys_v4(on_finney))
+        except ValueError:
+            pass  # a refused FUGAL_ROOT_HOTKEY: reported where the role is resolved
+        root_hotkeys.update(hk for _first, hk in getattr(_cfg, "FINNEY_ROOT_HOTKEYS_V4", ()))
+        root_hotkeys.add(getattr(_cfg, "FINNEY_ROOT_HOTKEY", None))
+        role = reveal_sync.resolve_role(
+            finney=on_finney, root_flag=_cfg.ROOT_VALIDATOR, own_bucket=REVEAL_BUCKET,
+            reference_bucket=_cfg.REFERENCE_BUCKET, explicit_dir=None,
+            state_path=STATE_PATH, netuid=netuid, root_hotkey=None)
+        why = vn.skip_reason(hotkey, root=bool(role is not None and role.root),
+                             root_hotkeys=root_hotkeys, publishes_reveals=bool(REVEAL_BUCKET),
+                             live=live, check=check)
+        if why is not None:
+            logger.info("Version note: not written (%s)", why)
+            return False
+        note = vn.note_text(fugal_subnet.__version__, vn.auto_updated())
+        written, what = vn.publish(subtensor, wallet, netuid, note)
+        (logger.info if written or "already" in what else logger.warning)("Version note: %s",
+                                                                          what)
+        return written
+    except Exception as e:  # noqa: BLE001 - a note never stops the validator
+        logger.warning("Version note: not written (%s: %s)", type(e).__name__, str(e)[:160])
+        return False
 
 
 def _run_paused(subtensor, wallet, netuid: int, metagraph, live: bool, blocks_per_epoch: int,

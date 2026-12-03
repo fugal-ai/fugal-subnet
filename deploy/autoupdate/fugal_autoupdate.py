@@ -40,6 +40,15 @@ What one run does (`run`), each step logged on one line:
    drop-in, restarts, and records the version as failed, so it is not tried
    again until a newer one appears (`reset-failed` clears that).
 
+With `manager = pm2` (a validator run by pm2 instead of systemd) the same
+steps run, but the pm2 process runs from a stable symlink (`current_link`,
+default <install_root>/current): its cwd and interpreter go through the link.
+Step 4 reads pm2's log files (from `pm2 jlist`) instead of the journal, and
+step 5 repoints the link (a new link renamed over the old one) and runs `pm2
+restart <name> --update-env` with the environment file; the rollback repoints
+it back. `adopt-pm2` (install.sh --pm2) moves an existing pm2 process onto the
+link once, printing every command and asking first.
+
 Root never runs git in, or executes code from, a directory the service user
 can write: the mirror and the new directory are cloned as root, then the new
 directory is handed to the service user, and everything after that (cache copy,
@@ -86,6 +95,12 @@ NOT_READY_RE = re.compile(r"\bNOT READY: ")
 READY_RE = re.compile(r"(?<!NOT )\bREADY: ")
 # systemd's own line when the service's process ends while starting.
 PROCESS_EXIT_RE = re.compile(r"Main process exited, code=")
+# The validator's own timestamp (logging's asctime, local time) at the start of
+# a line in a pm2 log file, after pm2's own date prefix when it adds one.
+LOG_TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})[,.](\d{3})")
+LOG_TAIL_BYTES = 32 << 20
+PM2_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$")
+MANAGERS = ("systemd", "pm2")
 
 log = logging.getLogger("fugal-autoupdate")
 Version = tuple[int, int, int]
@@ -361,6 +376,27 @@ def ready_status(entries: list[Entry]) -> tuple[str | None, str]:
     return None, ""
 
 
+def parse_log_text(text: str, first_ts: float) -> list[Entry]:
+    """Lines of a pm2 log file -> [(unix seconds, line)]. A line's time is the
+    validator's own asctime near its start (local time, as logging writes it);
+    a line without one (a traceback, another library's format) takes the time
+    of the line before it, and lines before the first stamped one `first_ts`."""
+    out: list[Entry] = []
+    ts = first_ts
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        m = LOG_TS_RE.search(raw, 0, 80)
+        if m:
+            try:
+                ts = (time.mktime(time.strptime(f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M:%S"))
+                      + int(m.group(3)) / 1000)
+            except (ValueError, OverflowError):
+                pass
+        out.append((ts, raw))
+    return out
+
+
 # ------------------------------------------------------- environment file
 
 
@@ -452,10 +488,23 @@ class Config:
     check_max_age: int = 7200
     sync_timeout: int = 3600
     keep_versions: int = 2
+    # systemd (the drop-in) or pm2 (the link); the pm2 settings below are read
+    # only with manager = pm2.
+    manager: str = "systemd"
+    pm2_name: str = ""
+    pm2_user: str = "root"
+    pm2_bin: str = "/usr/bin/pm2"
+    pm2_home: str = ""              # default: <pm2_user's home>/.pm2
+    current_link: str = ""          # default: <install_root>/current
 
     @property
     def dropin_path(self) -> str:
         return os.path.join(self.dropin_dir, DROPIN_NAME)
+
+    @property
+    def link(self) -> str:
+        """The symlink a pm2-managed validator runs through."""
+        return self.current_link or os.path.join(self.install_root, "current")
 
     @property
     def mirror(self) -> str:
@@ -489,7 +538,51 @@ def load_config(path: str) -> Config:
             raise UpdateError(f"{path}: {key} must be an absolute path without spaces or %")
     if cfg.keep_versions < 2:
         raise UpdateError(f"{path}: keep_versions must be at least 2 (current and previous)")
+    if cfg.manager not in MANAGERS:
+        raise UpdateError(f"{path}: manager must be one of {', '.join(MANAGERS)}")
+    if cfg.manager == "pm2":
+        if not PM2_NAME_RE.match(cfg.pm2_name):
+            raise UpdateError(f"{path}: manager = pm2 needs pm2_name, the pm2 process name")
+        if not re.match(r"^[a-z_][a-z0-9_.-]*$", cfg.pm2_user, re.I):
+            raise UpdateError(f"{path}: pm2_user {cfg.pm2_user!r} is not a user name")
+        for key in ("pm2_bin",) + tuple(k for k in ("pm2_home", "current_link")
+                                        if getattr(cfg, k)):
+            value = getattr(cfg, key)
+            if not os.path.isabs(value) or any(c.isspace() for c in value) or "%" in value:
+                raise UpdateError(f"{path}: {key} must be an absolute path without spaces or %")
+        if os.path.normpath(os.path.dirname(cfg.link)) != os.path.normpath(cfg.install_root):
+            raise UpdateError(f"{path}: current_link must be directly in install_root "
+                              f"({cfg.install_root})")
     return cfg
+
+
+def set_conf_values(path: str, values: dict[str, str]) -> None:
+    """Set `key = value` lines of the [autoupdate] section in place (comments
+    and the other lines kept); a key not there is appended to the section."""
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines(keepends=True)
+    todo = dict(values)
+    section = None
+    end = len(lines)
+    for i, ln in enumerate(lines):
+        m = re.match(r"^\s*\[([^\]]+)\]", ln)
+        if m:
+            if section == "autoupdate":
+                end = i
+                break
+            section = m.group(1).strip()
+            continue
+        if section == "autoupdate":
+            km = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*[=:]", ln)
+            if km and km.group(1).lower() in todo:
+                key = km.group(1).lower()
+                lines[i] = f"{key} = {todo.pop(key)}\n"
+    if section is None:
+        raise UpdateError(f"{path} has no [autoupdate] section")
+    if lines and not lines[end - 1].endswith("\n"):
+        lines[end - 1] += "\n"
+    lines[end:end] = [f"{k} = {v}\n" for k, v in todo.items()]
+    write_atomic(path, "".join(lines), mode=stat.S_IMODE(os.stat(path).st_mode))
 
 
 # ------------------------------------------------------------------ system
@@ -574,6 +667,183 @@ class SystemOps:
         return r.returncode, text
 
 
+# --------------------------------------------------------------------- pm2
+
+
+# Names from a pm2 process's environment that are the shell's or pm2's own, not
+# the validator's: not copied into the environment file by `adopt-pm2`.
+PM2_ENV_SKIP_PREFIXES = ("PM2_", "pm_", "SSH_", "XDG_", "DBUS_", "LESS", "TERM", "npm_", "NVM_")
+PM2_ENV_SKIP = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "SHLVL", "_",
+                "MAIL", "LS_COLORS", "DISPLAY", "COLUMNS", "LINES", "HISTSIZE", "HISTFILESIZE",
+                "MOTD_SHOWN", "LANG", "LANGUAGE", "NODE_APP_INSTANCE", "unique_id",
+                "SUDO_USER", "SUDO_UID", "SUDO_GID", "SUDO_COMMAND", "VIRTUAL_ENV",
+                "VIRTUAL_ENV_PROMPT", "PS1", "HOSTNAME", "INVOCATION_ID", "JOURNAL_STREAM"}
+
+
+def parse_jlist(text: str) -> list[dict]:
+    """`pm2 jlist` output -> its process list. pm2 may print notices (an
+    out-of-date daemon) before the JSON line."""
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("["):
+            try:
+                procs = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(procs, list):
+                return [p for p in procs if isinstance(p, dict)]
+    raise UpdateError("`pm2 jlist` printed no process list")
+
+
+def pm2_args(pm2_env: dict) -> list[str]:
+    args = pm2_env.get("args") or []
+    if isinstance(args, str):
+        return shlex.split(args)
+    return [str(a) for a in args]
+
+
+def env_file_text(env: dict) -> tuple[str, list[str], list[str]]:
+    """A process environment -> (environment file text, names written, names
+    skipped because the two parsers that read the file could disagree)."""
+    lines, kept, skipped = [], [], []
+    for key in sorted(env):
+        value = env[key]
+        if (not isinstance(value, str) or key in PM2_ENV_SKIP
+                or key.startswith(PM2_ENV_SKIP_PREFIXES)
+                or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key)):
+            continue
+        if (any(c in value for c in "\\\n\r\"'") or value != value.strip()):
+            skipped.append(key)
+            continue
+        lines.append(f"{key}={value}\n")
+        kept.append(key)
+    return ("# Written by fugal-autoupdate adopt-pm2 from the running pm2 process.\n"
+            "# Read by the validator (pm2 restart --update-env) and its --check.\n"
+            + "".join(lines)), kept, skipped
+
+
+class Pm2Ops:
+    """The pm2 CLI (run as pm2_user) and its log files. Tests pass a `runner`
+    standing in for the CLI."""
+
+    def __init__(self, cfg: Config, runner=None):
+        self.cfg = cfg
+        self.runner = runner
+
+    def _pw(self):
+        import pwd
+        return pwd.getpwnam(self.cfg.pm2_user)
+
+    @property
+    def home(self) -> str:
+        return self.cfg.pm2_home or os.path.join(self._pw().pw_dir, ".pm2")
+
+    def cli_env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        """The pm2 CLI's environment. With `pm2 restart --update-env` (and at
+        `pm2 start`) it becomes the process's: the user's basics plus `extra`,
+        the environment file."""
+        pw = self._pw()
+        path = [os.path.dirname(self.cfg.pm2_bin), os.path.join(pw.pw_dir, ".local", "bin"),
+                "/usr/local/bin", "/usr/bin", "/bin"]
+        env = {"HOME": pw.pw_dir, "USER": self.cfg.pm2_user, "LOGNAME": self.cfg.pm2_user,
+               "LANG": "C.UTF-8", "PATH": ":".join(dict.fromkeys(path))}
+        env.update(extra or {})
+        env["PM2_HOME"] = self.home
+        return env
+
+    def run(self, args: list[str], *, env_extra: dict[str, str] | None = None,
+            cwd: str | None = None, timeout: int = 300) -> str:
+        argv = [self.cfg.pm2_bin, *args]
+        env = self.cli_env(env_extra)
+        if self.runner is not None:
+            rc, out, err = self.runner(argv, env, cwd)
+        else:
+            pw = self._pw()
+            drop = {}
+            if os.geteuid() == 0 and pw.pw_uid != 0:
+                drop = dict(user=pw.pw_uid, group=pw.pw_gid,
+                            extra_groups=os.getgrouplist(self.cfg.pm2_user, pw.pw_gid))
+            r = subprocess.run(argv, env=env, cwd=cwd or pw.pw_dir, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=timeout, **drop)
+            rc, out, err = r.returncode, r.stdout, r.stderr
+        if rc != 0:
+            raise UpdateError(f"pm2 {args[0]} failed (exit {rc}): {(err or out).strip()[-300:]}")
+        return out
+
+    def daemon_alive(self) -> bool:
+        """Whether pm2's daemon runs (its pid file names a live process). Checked
+        before any pm2 call: `pm2 jlist` would otherwise start an empty daemon
+        inside this unit."""
+        try:
+            with open(os.path.join(self.home, "pm2.pid"), encoding="ascii") as f:
+                pid = int(f.read().strip())
+            os.kill(pid, 0)
+            return True
+        except PermissionError:
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def describe(self) -> dict | None:
+        """The `pm2 jlist` entry of pm2_name, None if there is none."""
+        found = [p for p in parse_jlist(self.run(["jlist"])) if p.get("name") == self.cfg.pm2_name]
+        if len(found) > 1:
+            raise UpdateError(f"pm2 has {len(found)} processes named {self.cfg.pm2_name}")
+        return found[0] if found else None
+
+    def restart(self, env: dict[str, str]) -> None:
+        self.run(["restart", self.cfg.pm2_name, "--update-env"], env_extra=env)
+
+    @staticmethod
+    def log_paths(proc: dict) -> list[str]:
+        pe = proc.get("pm2_env") or {}
+        paths = [pe.get("pm_out_log_path"), pe.get("pm_err_log_path"), pe.get("pm_log_path")]
+        return list(dict.fromkeys(p for p in paths if isinstance(p, str) and p
+                                  and os.path.isabs(p) and p != os.devnull))
+
+    @staticmethod
+    def offsets(paths: list[str]) -> dict[str, int]:
+        out = {}
+        for p in paths:
+            try:
+                out[p] = os.path.getsize(p)
+            except OSError:
+                out[p] = 0
+        return out
+
+    @staticmethod
+    def _read(path: str, start: int | None, tail: bool) -> str:
+        try:
+            with open(path, "rb") as f:
+                size = os.fstat(f.fileno()).st_size
+                if tail:
+                    start = max(0, size - LOG_TAIL_BYTES)
+                elif start is None or start > size:    # rotated or truncated: from the top
+                    start = 0
+                f.seek(start)
+                data = f.read(LOG_TAIL_BYTES)
+        except OSError:
+            return ""
+        if tail and start > 0:
+            data = data.partition(b"\n")[2]           # drop the partial first line
+        return data.decode("utf-8", "replace")
+
+    def entries_after(self, offsets: dict[str, int], now: float) -> list[Entry]:
+        """Lines written to the log files after `offsets` (in order per file)."""
+        entries: list[Entry] = []
+        for path, off in offsets.items():
+            entries += parse_log_text(self._read(path, off, tail=False), now)
+        return entries
+
+    def recent_entries(self, paths: list[str], since: float) -> list[Entry]:
+        """The log files' recent lines with a time at or after `since`."""
+        entries: list[Entry] = []
+        for path in paths:
+            entries += [e for e in parse_log_text(self._read(path, None, tail=True), 0.0)
+                        if e[0] >= since]
+        return sorted(entries, key=lambda e: e[0])
+
+
 # ------------------------------------------------------------------ state
 
 
@@ -618,9 +888,11 @@ CACHE_GLOBS = (("data/benchmarks", ".json.gz"), ("data/embeddings", ".npz"))
 
 class Updater:
     def __init__(self, cfg: Config, system: SystemOps | None = None, *,
-                 trusted_uid: int = 0, ssh_keygen: str = "ssh-keygen", git: str = "git"):
+                 trusted_uid: int = 0, ssh_keygen: str = "ssh-keygen", git: str = "git",
+                 pm2: Pm2Ops | None = None):
         self.cfg = cfg
         self.sys = system or SystemOps(cfg)
+        self.pm2 = pm2 or (Pm2Ops(cfg) if cfg.manager == "pm2" else None)
         self.trusted_uid = trusted_uid
         self.ssh_keygen = ssh_keygen
         self.git_bin = git
@@ -701,6 +973,11 @@ class Updater:
         state = load_state(self.cfg.state_file)
         for d in (self.cfg.state_dir, self.cfg.install_root):
             self._check_owned(d)
+        if self.pm2 is not None:
+            # Not adopted (or not running through the link): a switch would not take.
+            problem = self._pm2_problem()
+            if problem:
+                raise UpdateError(f"pm2 process {self.cfg.pm2_name}: {problem}")
         env = self._service_env()
         problems = state_path_problems(env, [self.cfg.install_root])
         if problems:
@@ -744,9 +1021,9 @@ class Updater:
                 return 1
             staged["checked_at"] = self.sys.now()
             save_state(self.cfg.state_file, state)
-        if not self.sys.is_active(self.cfg.service):
+        if not self._is_running():
             log.info("staged v%s; %s is not running, so not switching", staged["version"],
-                     self.cfg.service)
+                     self._target_name())
             return 0
         idle, why = self._idle(env)
         if not idle:
@@ -900,7 +1177,11 @@ class Updater:
         except ValueError:
             interval = float(self.cfg.epoch_interval)
         now = self.sys.now()
-        entries = self.sys.journal(self.cfg.service, now - interval - 600)
+        if self.pm2 is not None:
+            proc = self.pm2.describe()
+            entries = self.pm2.recent_entries(self.pm2.log_paths(proc or {}), now - interval - 600)
+        else:
+            entries = self.sys.journal(self.cfg.service, now - interval - 600)
         return idle_window(entries, now, epoch_interval=interval,
                            block_seconds=self.cfg.block_seconds,
                            min_before_collection=self.cfg.min_minutes_before_collection * 60)
@@ -935,7 +1216,216 @@ class Updater:
             write_atomic(self.cfg.dropin_path, text)
         self.sys.daemon_reload()
 
+    # --- pm2
+
+    def _target_name(self) -> str:
+        return f"pm2 process {self.cfg.pm2_name}" if self.pm2 is not None else self.cfg.service
+
+    def _is_running(self) -> bool:
+        if self.pm2 is None:
+            return self.sys.is_active(self.cfg.service)
+        if not self.pm2.daemon_alive():
+            return False
+        proc = self.pm2.describe()
+        return bool(proc) and (proc.get("pm2_env") or {}).get("status") == "online"
+
+    def link_paths(self) -> dict[str, str]:
+        """What an adopted pm2 process's cwd, script and interpreter are."""
+        link = self.cfg.link
+        return {"pm_cwd": link, "pm_exec_path": os.path.join(link, "neurons", "validator.py"),
+                "exec_interpreter": os.path.join(link, ".venv", "bin", "python")}
+
+    def _through_link(self, proc: dict) -> list[str]:
+        pe = proc.get("pm2_env") or {}
+        return [f"{k} is {pe.get(k)!r}, not {v}" for k, v in self.link_paths().items()
+                if os.path.normpath(str(pe.get(k) or "")) != v]
+
+    def _pm2_problem(self) -> str | None:
+        """Why a switch through the link would not take (None: it would, or the
+        process is not running, which only defers the switch)."""
+        link = self.cfg.link
+        if not os.path.islink(link):
+            return (f"{link} is not a symlink" if os.path.lexists(link)
+                    else f"{link} is missing: adopt the process first (install.sh --pm2)")
+        if not self.pm2.daemon_alive():
+            return None
+        proc = self.pm2.describe()
+        if proc is None:
+            return None
+        bad = self._through_link(proc)
+        return ("does not run through the link (" + "; ".join(bad) + "): adopt it again "
+                "(fugal_autoupdate.py adopt-pm2)") if bad else None
+
+    def _read_link(self) -> str:
+        return os.readlink(self.cfg.link)
+
+    def _point_link(self, target: str) -> None:
+        """Point current_link at `target` in one step: a new link renamed over
+        the old one, so the process never sees a missing link."""
+        link = self.cfg.link
+        parent = os.path.dirname(link)
+        self._check_owned(parent)
+        if os.path.lexists(link) and not os.path.islink(link):
+            raise UpdateError(f"{link} exists and is not a symlink")
+        if not os.path.isdir(target):
+            raise UpdateError(f"{target} is not a directory")
+        tmp = os.path.join(parent, f".{os.path.basename(link)}.tmp-{os.getpid()}")
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        os.symlink(target, tmp)
+        os.replace(tmp, link)
+        log.info("%s -> %s", link, target)
+
+    def _pm2_restart_and_wait(self) -> tuple[str | None, str]:
+        """`pm2 restart --update-env` with the environment file, then the READY
+        line in the lines its log files gained since, as the journal is read for
+        systemd. The process stopping, or pm2 restarting it again (a crash), is
+        an exit."""
+        proc = self.pm2.describe()
+        if proc is None:
+            raise UpdateError(f"pm2 has no process named {self.cfg.pm2_name}")
+        offsets = self.pm2.offsets(self.pm2.log_paths(proc))
+        self.pm2.restart(self._service_env())
+        after = self.pm2.describe() or {}
+        restarts = (after.get("pm2_env") or {}).get("restart_time", 0)
+        deadline = self.sys.now() + self.cfg.ready_timeout
+        while True:
+            status, line = ready_status(self.pm2.entries_after(offsets, self.sys.now()))
+            if status is not None:
+                return status, line
+            cur = self.pm2.describe()
+            pe = (cur or {}).get("pm2_env") or {}
+            if cur is None or pe.get("status") not in ("online", "launching"):
+                return "exited", f"pm2 status {pe.get('status', 'gone')}"
+            if pe.get("restart_time", 0) > restarts:
+                return "exited", "pm2 restarted the process (it exited)"
+            if self.sys.now() >= deadline:
+                return None, f"no READY line within {self.cfg.ready_timeout}s"
+            self.sys.sleep(10)
+
+    def adopt_pm2(self, *, yes: bool = False, now: bool = False, conf_path: str | None = None,
+                  ask=input, out=print) -> int:
+        """Move the running pm2 process onto current_link, once: the link points
+        at its checkout (base_dir), and the process is re-created through it with
+        the same name, arguments and log files and the environment file. Every
+        command is printed first and run only after a yes."""
+        cfg = self.cfg
+        if self.pm2 is None:
+            raise UpdateError("manager is not pm2 in the config")
+        if not self.pm2.daemon_alive():
+            raise UpdateError(f"pm2's daemon is not running for {cfg.pm2_user} "
+                              f"(PM2_HOME {self.pm2.home})")
+        proc = self.pm2.describe()
+        if proc is None:
+            raise UpdateError(f"pm2 has no process named {cfg.pm2_name} (pm2 ls)")
+        pe = proc.get("pm2_env") or {}
+        if not self._through_link(proc) and os.path.islink(cfg.link):
+            out(f"{cfg.pm2_name} already runs through {cfg.link} -> {self._read_link()}")
+            return 0
+        cwd, script = str(pe.get("pm_cwd") or ""), str(pe.get("pm_exec_path") or "")
+        interp, args = str(pe.get("exec_interpreter") or ""), pm2_args(pe)
+        base = os.path.realpath(cwd)
+        if os.path.realpath(script) != os.path.join(base, "neurons", "validator.py"):
+            raise UpdateError(f"{cfg.pm2_name} runs {script!r} from {cwd!r}: only a process "
+                              "that runs neurons/validator.py of its working directory can be "
+                              "adopted (set it up by hand: docs/VALIDATOR_GUIDE.md, pm2)")
+        if not os.access(os.path.join(base, ".venv", "bin", "python"), os.X_OK):
+            raise UpdateError(f"{base}/.venv/bin/python is missing: the adopted process runs "
+                              "the checkout's own venv (uv sync --locked --extra tee)")
+        if any("$" in a for a in args):
+            raise UpdateError("an argument contains '$', which validator_args cannot carry")
+        out(f"pm2 process {cfg.pm2_name} (user {cfg.pm2_user}): status {pe.get('status')}")
+        out(f"  interpreter {interp}\n  script      {script}\n  cwd         {cwd}\n"
+            f"  args        {shlex.join(args)}")
+        if os.path.realpath(base) != os.path.realpath(cfg.base_dir) or \
+                shlex.split(cfg.validator_args) != args or cfg.service_user != cfg.pm2_user:
+            updates = {"base_dir": base, "validator_args": shlex.join(args),
+                       "service_user": cfg.pm2_user}
+            if conf_path is None:
+                raise UpdateError("the config's base_dir, validator_args and service_user must "
+                                  f"be {updates}")
+            set_conf_values(conf_path, updates)
+            out(f"wrote {conf_path}: " + ", ".join(f"{k} = {v}" for k, v in updates.items()))
+            cfg.base_dir, cfg.validator_args, cfg.service_user = (
+                base, shlex.join(args), cfg.pm2_user)
+        if not os.path.exists(cfg.env_file):
+            text, kept, skipped = env_file_text(pe.get("env") or {})
+            os.makedirs(os.path.dirname(cfg.env_file), mode=0o755, exist_ok=True)
+            write_atomic(cfg.env_file, text, mode=0o600)
+            out(f"wrote {cfg.env_file} (mode 0600) from the process's environment: "
+                f"{', '.join(kept) or 'nothing'}")
+            if skipped:
+                out(f"  NOT written (quotes, backslashes or newlines; add them by hand): "
+                    f"{', '.join(skipped)}")
+        env = self._service_env()
+        missing = sorted(k for k in env_file_text(pe.get("env") or {})[1] if k not in env)
+        if missing:
+            out(f"note: the process has {', '.join(missing)}, which {cfg.env_file} does not set")
+        problems = state_path_problems(env, [cfg.install_root])
+        if problems:
+            raise UpdateError("; ".join(problems) + f": set them in {cfg.env_file} (move the "
+                              "files there in the idle part of an epoch), then run this again")
+        expand_args(cfg.validator_args, env)
+        if not now:
+            interval = float(env.get("FUGAL_EPOCH_INTERVAL") or cfg.epoch_interval)
+            t = self.sys.now()
+            idle, why = idle_window(self.pm2.recent_entries(self.pm2.log_paths(proc),
+                                                            t - interval - 600), t,
+                                    epoch_interval=interval, block_seconds=cfg.block_seconds,
+                                    min_before_collection=cfg.min_minutes_before_collection * 60)
+            if not idle:
+                raise UpdateError(f"not in the idle part of an epoch ({why}): adopting restarts "
+                                  "the validator; run this again later (or pass --now)")
+            out(f"idle window: {why}")
+        paths = self.link_paths()
+        start = [cfg.pm2_bin, "start", paths["pm_exec_path"], "--name", cfg.pm2_name,
+                 "--cwd", cfg.link, "--interpreter", paths["exec_interpreter"]]
+        for flag, key in (("--output", "pm_out_log_path"), ("--error", "pm_err_log_path"),
+                          ("--log-date-format", "log_date_format")):
+            if pe.get(key):
+                start += [flag, str(pe[key])]
+        start += ["--", *args]
+        restore = [cfg.pm2_bin, "start", script, "--name", cfg.pm2_name, "--cwd", cwd,
+                   *(["--interpreter", interp] if interp else []), "--", *args]
+        steps = [["ln", "-sfn", base, cfg.link], [cfg.pm2_bin, "delete", cfg.pm2_name], start,
+                 [cfg.pm2_bin, "save"]]
+        out(f"\nAdopting runs, as {cfg.pm2_user} with PM2_HOME={self.pm2.home} and the "
+            f"variables in {cfg.env_file} (values not shown):")
+        for st in steps:
+            out("  " + shlex.join(st))
+        out("To undo by hand afterwards: " + shlex.join([cfg.pm2_bin, "delete", cfg.pm2_name])
+            + " && " + shlex.join(restore) + " && " + shlex.join([cfg.pm2_bin, "save"]))
+        if not yes and ask("Run these? [y/N] ").strip().lower() not in ("y", "yes"):
+            out("not adopted")
+            return 1
+        os.makedirs(cfg.state_dir, mode=0o700, exist_ok=True)
+        write_atomic(os.path.join(cfg.state_dir, f"pm2-before-adopt-{cfg.pm2_name}.json"),
+                     json.dumps(proc, indent=2, sort_keys=True, default=str) + "\n", mode=0o600)
+        offsets = self.pm2.offsets(self.pm2.log_paths(proc))
+        self._point_link(base)
+        self.pm2.run(["delete", cfg.pm2_name])
+        self.pm2.run(start[1:], env_extra=env, cwd=cfg.link)
+        self.pm2.run(["save"])
+        adopted = self.pm2.describe()
+        bad = self._through_link(adopted) if adopted else ["the process is gone"]
+        if bad:
+            raise UpdateError("the new process does not run through the link ("
+                              + "; ".join(bad) + "): undo it with the command above")
+        deadline = self.sys.now() + cfg.ready_timeout
+        while True:
+            status, line = ready_status(self.pm2.entries_after(offsets, self.sys.now()))
+            if status == "ready":
+                out(f"adopted: {line.strip()[:300]}")
+                return 0
+            if status is not None or self.sys.now() >= deadline:
+                out(f"the adopted process did not report READY ({line.strip()[:300] or 'timeout'})"
+                    "; check `pm2 logs`, or undo it with the command above")
+                return 1
+            self.sys.sleep(10)
+
     def _restart_and_wait(self) -> tuple[str | None, str]:
+        if self.pm2 is not None:
+            return self._pm2_restart_and_wait()
         self.sys.restart(self.cfg.service)
         since = self.sys.now()
         deadline = since + self.cfg.ready_timeout
@@ -951,10 +1441,15 @@ class Updater:
     def _switch(self, tag: VerifiedTag, state: dict) -> bool:
         staged = state["staged"]
         ver = staged["version"]
-        previous = self._read_dropin()
-        log.info("switching %s to v%s (%s); restarting", self.cfg.service, ver, staged["dir"])
+        if self.pm2 is not None:
+            previous = self._read_link()
+            apply, new = self._point_link, staged["dir"]
+        else:
+            previous = self._read_dropin()
+            apply, new = self._put_dropin, self.dropin_text(staged)
+        log.info("switching %s to v%s (%s); restarting", self._target_name(), ver, staged["dir"])
         try:
-            self._put_dropin(self.dropin_text(staged))
+            apply(new)
             status, line = self._restart_and_wait()
         except (UpdateError, OSError, subprocess.SubprocessError) as e:
             status, line = None, f"{e}"
@@ -974,13 +1469,13 @@ class Updater:
         log.error("v%s did not come up (%s: %s); ROLLING BACK to %s", ver, reason,
                   line.strip()[:400], self._current_dir(state))
         try:
-            self._put_dropin(previous)
+            apply(previous)
             back, back_line = self._restart_and_wait()
             if back == "ready":
                 log.info("rollback done: %s", back_line.strip()[:400])
             else:
                 log.error("rollback restarted %s but saw no READY line (%s); check the "
-                          "service by hand", self.cfg.service, back_line.strip()[:200])
+                          "service by hand", self._target_name(), back_line.strip()[:200])
         except (UpdateError, OSError, subprocess.SubprocessError) as e:
             log.error("ROLLBACK FAILED: %s; check the service by hand", e)
         self._remove_managed(staged["dir"], state)
@@ -994,6 +1489,8 @@ class Updater:
         keep = {os.path.normpath(self.cfg.base_dir), os.path.normpath(self._current_dir(state))}
         if state.get("previous"):
             keep.add(os.path.normpath(state["previous"]["dir"]))
+        if self.pm2 is not None and os.path.islink(self.cfg.link):
+            keep.add(os.path.normpath(os.readlink(self.cfg.link)))    # what pm2 runs now
         if norm in keep or not os.path.lexists(norm):
             return
         p = Path(norm)
@@ -1031,6 +1528,10 @@ def _status(cfg: Config) -> int:
         return 1
     state = load_state(cfg.state_file)
     cur = state["current"]
+    if cfg.manager == "pm2":
+        print(f"manager:    pm2 (process {cfg.pm2_name}, user {cfg.pm2_user})")
+    else:
+        print(f"manager:    systemd (service {cfg.service})")
     print(f"running:    {'v' + cur['version'] + ' in ' + cur['dir'] if cur else 'the base checkout ' + cfg.base_dir}")
     print(f"high-water: v{state['high_water']} (only newer releases are installed)")
     staged = state.get("staged")
@@ -1042,7 +1543,11 @@ def _status(cfg: Config) -> int:
         print(f"last:       {last['action']} v{last['version']} at "
               f"{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(last['at']))}: "
               f"{last['detail']}")
-    print(f"drop-in:    {cfg.dropin_path if os.path.exists(cfg.dropin_path) else 'none'}")
+    if cfg.manager == "pm2":
+        target = os.readlink(cfg.link) if os.path.islink(cfg.link) else "missing (not adopted)"
+        print(f"link:       {cfg.link} -> {target}")
+    else:
+        print(f"drop-in:    {cfg.dropin_path if os.path.exists(cfg.dropin_path) else 'none'}")
     return 0
 
 
@@ -1058,6 +1563,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status", help="what runs, what is staged, what failed")
     p_reset = sub.add_parser("reset-failed", help="allow a failed version to be tried again")
     p_reset.add_argument("version", nargs="?", help="one version (default: all)")
+    p_adopt = sub.add_parser("adopt-pm2", help="manager = pm2: move the running pm2 process "
+                             "onto current_link, once (prints every command, asks first)")
+    p_adopt.add_argument("--yes", action="store_true", help="do not ask")
+    p_adopt.add_argument("--now", action="store_true",
+                         help="do not wait for the idle part of an epoch")
     p_verify = sub.add_parser("verify-tag", help="verify one tag exactly as the updater would "
                               "(for the release signer, before pushing it)")
     p_verify.add_argument("tag")
@@ -1105,6 +1615,19 @@ def main(argv: list[str] | None = None) -> int:
         log.info("failed versions cleared: %s", args.version or "all")
         return 0
     updater = Updater(cfg)
+    if args.cmd == "adopt-pm2":
+        try:
+            os.makedirs(cfg.state_dir, mode=0o700, exist_ok=True)
+            with open(os.path.join(cfg.state_dir, "lock"), "w") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    log.error("adopt-pm2: an update pass is running; try again in a minute")
+                    return 1
+                return updater.adopt_pm2(yes=args.yes, now=args.now, conf_path=args.config)
+        except (OSError, UpdateError, ValueError, subprocess.SubprocessError) as e:
+            log.error("adopt-pm2: %s", e)
+            return 1
     if args.cmd == "init":
         try:
             updater.init(parse_plain_version(args.baseline) if args.baseline else None)

@@ -1,7 +1,8 @@
 # One pass of the opt-in validator auto-updater (deploy/autoupdate/). Started by
 # fugal-autoupdate.timer; install with `sudo deploy/autoupdate/install.sh`.
 #
-# Runs as root: it writes the validator's systemd drop-in and restarts it. It
+# Runs as root: it writes the validator's systemd drop-in and restarts it (with
+# manager = pm2: repoints the release link and runs pm2 restart as pm2_user). It
 # runs only the copy of fugal_autoupdate.py that install.sh placed in
 # /usr/local/lib/fugal-autoupdate (root-owned), never code from a directory the
 # validator user can write; git, uv and --check for the new version run as the

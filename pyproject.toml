@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fugal-subnet"
-version = "0.12.2"
+version = "0.12.3"
 description = "Bittensor subnet for continuous LLM router optimization"
 readme = "README.md"
 license = "MIT"

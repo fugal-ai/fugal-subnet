@@ -431,6 +431,62 @@ the signers; nothing else updates them.
   `sudo python3 /usr/local/lib/fugal-autoupdate/fugal_autoupdate.py reset-failed`.
 - With the timer on, `git pull` in your checkout no longer changes what runs.
 
+#### pm2
+
+If pm2 runs your validator instead of systemd, install with `--pm2` and the
+process name (`pm2 ls`). Run it from the checkout the process runs, as root;
+under nvm, pass pm2's path (sudo's PATH does not have it):
+
+```bash
+cd /root/.bittensor/subnets/fugal-subnet                 # the checkout pm2 runs
+sudo deploy/autoupdate/install.sh --pm2 sn70-validator --pm2-user root \
+     --pm2-bin "$(command -v pm2)"
+sudo python3 /usr/local/lib/fugal-autoupdate/fugal_autoupdate.py status   # manager: pm2
+```
+
+**What it changes, once (adoption).** It reads the process from `pm2 jlist`
+and:
+
+- writes `/etc/fugal/validator.env` (mode 0600), if missing, from the
+  process's environment (its variables, without the shell's and pm2's own; the
+  names are printed, the values never). `FUGAL_STATE_PATH`, `FUGAL_EPOCH_DIR`
+  and `FUGAL_EPOCH_LOG_DIR` must be absolute paths outside
+  `/opt/fugal-releases`: if not, it stops and says what to set. Set them there,
+  move the files in the idle part of an epoch, and run the install again;
+- sets `base_dir`, `validator_args` and `service_user` in
+  `/etc/fugal/autoupdate.conf` from the process (its directory, its arguments,
+  its user);
+- in the idle part of an epoch (`--now`: at once), after printing every
+  command and asking (`--yes`: without asking), points the link
+  `/opt/fugal-releases/current` at your checkout and re-creates the process
+  through it with the same name, arguments and log files:
+  `pm2 delete sn70-validator`, then `pm2 start
+  /opt/fugal-releases/current/neurons/validator.py --name sn70-validator --cwd
+  /opt/fugal-releases/current --interpreter
+  /opt/fugal-releases/current/.venv/bin/python --output ... --error ... --
+  <arguments>` with the environment file, then `pm2 save`. It waits for READY
+  in pm2's log, keeps the old entry in
+  `/var/lib/fugal-autoupdate/pm2-before-adopt-sn70-validator.json` and prints
+  the command that undoes it. Other pm2 options the old process had (a memory
+  limit, a restart delay) are not carried over: set them again.
+
+**Each update** is staged and checked as above; the idle window and the READY
+line are read from pm2's log files (`pm2 jlist`'s `pm_out_log_path` and
+`pm_err_log_path`). The switch points the link at the new release (a new link
+renamed over the old one) and runs `pm2 restart sn70-validator --update-env`
+with `/etc/fugal/validator.env`; no READY within 20 minutes, or the process
+stopping or crashing, points the link back and restarts. From adoption on,
+change the validator's environment in `/etc/fugal/validator.env`, not in pm2:
+each switch applies that file. A process that no longer runs through the link
+(re-created by hand) is not switched; the log says so.
+
+- **Disable:** `sudo systemctl disable --now fugal-autoupdate.timer`. pm2
+  keeps running the release the link points at.
+- **Back to your checkout:** bring it to at least that release, then
+  `sudo ln -sfn /root/.bittensor/subnets/fugal-subnet /opt/fugal-releases/current
+  && sudo pm2 restart sn70-validator`, or run the undo command printed at
+  adoption to leave the link entirely.
+
 **For the release signer.** After the release is merged, sign one tag on the
 merged commit (its `pyproject.toml` version must equal the tag's), check it
 with the updater's own verifier, and push it:

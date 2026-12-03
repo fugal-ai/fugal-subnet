@@ -92,11 +92,13 @@ def test_the_shipped_signers_are_the_release_signers_with_the_list_namespace():
 
 
 def test_the_release_ships_the_signed_list_and_no_draft():
-    """v0.7.0: the owner's signed lab and host list (serial 1) ships with
-    its signature, verifies under the pinned signers, and the draft is gone;
-    no device list ships."""
+    """The owner's signed lab and host list ships with its signature (serial 1
+    from v0.7.0, serial 2 from v0.12.2: + flex tier and four hosts), verifies
+    under the pinned signers, and the draft is gone; no device list ships."""
     allow = mr.shipped_list(mr.KIND_MENU_ALLOWLIST)
-    assert allow.serial == 1 and allow.signer is not None
+    assert allow.serial == 2 and allow.signer is not None
+    assert allow.tiers == frozenset({"google-ai-studio/flex"})
+    assert {"minimax", "fireworks", "together", "parasail"} <= allow.hosts
     assert not (ROOT / "data" / "menu_allowlist.draft.json").exists()
     with pytest.raises(FileNotFoundError):
         mr.shipped_list(mr.KIND_DEVICE_LIST)

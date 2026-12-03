@@ -8133,3 +8133,40 @@ validators holding more than half the stake (kappa) are paused. The burn
 UID is read at the current block, because a pruning node may no longer serve the
 boundary. The release that resumes the subnet sets it to False. Checked by
 `tests/test_subnet_pause.py`.
+
+### Validator version note (v0.12.2): operational, and never read as anything consensus reads
+
+From v0.12.2 a non-root validator writes `fugal-validator:<X.Y.Z>;auto=<0|1>`
+as its commitment at startup (`fugal_subnet/validator_note.py`,
+`neurons/validator._publish_version_note`): one field, at most one write per
+start, only when it differs from what the chain holds, never raising. Nothing
+scored, revealed, proved or digested reads it, and it adds no constant or
+variable to either consensus section (its module's names are lowercase and
+it reads no `FUGAL_` variable; the v4 and v5 digests are unchanged).
+
+The property: **a validator's note is never read as a head, a proposal, a
+join, a reveal pointer, a menu or schedule pointer.** It holds by shape and by
+who writes it:
+
+- Head binding (`validator._check_response`) needs `commitments.is_head_hash`
+  (64 lowercase hex) on both sides; the copy rule's boundary snapshot keeps
+  only such commitments (`copy_rule.valid_commitments`), and v5's raw commit
+  blocks come only from bound proofs.
+- Every reader of the root's commitment (followers, `menu_publish`,
+  `memo_sync.ChainSet`, `v5_node.published_spec_reader`, `join_step`,
+  the miner) parses it with `reveal_sync.parse_commitment`
+  (`reveal:<epoch id>:<sha256>[:<menu>]`), and reads only the root's
+  hotkeys; the root and every hotkey this release names as a root never
+  write a note, and neither does a validator that publishes its own reveals.
+- A proposal (`proposal:<sha256>`), a join (`join:<epoch id>[:<sha256>]`) and
+  a schedule pointer (`sched:<serial>:<digest>`) are read from a field after
+  the first; the note is one field and none of those shapes.
+- A commitment that holds anything but an older note is never overwritten.
+
+Checked by `tests/test_validator_note.py`, which feeds notes through each
+reader (`test_a_proof_naming_a_note_as_its_head_is_rejected`,
+`test_the_copy_rule_snapshot_drops_a_note`,
+`test_a_note_is_never_a_reveal_or_menu_pointer`,
+`test_a_note_is_never_a_proposal_join_or_schedule_pointer`,
+`test_the_pinned_readers_read_a_note_as_no_commitment`,
+`test_the_join_read_admits_no_proposal_from_a_note`).

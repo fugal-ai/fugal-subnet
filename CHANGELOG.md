@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.2] - unreleased
+
+No consensus change: scores, weights, exam specs, reveals' consensus fields,
+menu decisions and both consensus digests (v4 and v5 sections, `CLASS_PINS`)
+are what v0.12.1 computes (`scripts/check_determinism.py --perturb`: every
+stage identical).
+
+### Validators: a version note on chain
+- **Each non-root validator writes the release it runs into its commitment
+  at startup:** `fugal-validator:0.12.2;auto=1` (`auto=1` when it runs from an
+  auto-updater release directory). One write, only when it changed, never in
+  `--check` or mock mode, and best effort: a failure is logged and the
+  validator starts as before. Never written by the root, by a root hotkey, by
+  a validator that publishes its own reveals, or over a commitment it does
+  not recognise (`fugal_subnet/validator_note.py`). No reader of commitments
+  can take it for a head, a proposal, a join, a reveal or a schedule pointer
+  (`docs/INVARIANTS.md`, "Validator version note"; `tests/test_validator_note.py`).
+  The auto-updater needs no change: its release directories are recognised by
+  their layout, so updaters installed before this release are too.
+- **`scripts/validator_versions.py`** (read-only, no wallet): every validator
+  UID with a permit, its stake, its note (or `no note: older than 0.12.2`)
+  and how long ago it last set weights. See `docs/VALIDATOR_GUIDE.md`,
+  "Version note".
+- The per-epoch `Collection:` line no longer counts a validator's note as a
+  miner's head commitment.
+
+### Miners: smarter automatic proposals (needs a new TD image)
+- **Host choice:** only hosts the signed list in force allows and the public
+  listing shows healthy; the lab's first-party host first (from the list's
+  first-party rule, e.g. google-ai-studio for Google, amazon-bedrock for Amazon),
+  then third-party hosts at 8 bits or more, and a sub-8-bit third-party
+  quantization only when nothing better passes.
+- **Health re-hosts:** an entry the miner saw on the menu that is retired
+  `failing` or `gone` is re-proposed under the same id on a healthy allowed
+  host order other than the one that failed, when the re-pin rule allows it
+  (request updates, from the v5.1.1 block). Each epoch: re-hosts first, then
+  new models, newest first; still one proposal at a time, an explicit
+  `--v4-proposal` wins, ids in cooldown for any other reason are skipped.
+  Public pages only: no key, no spend. See `docs/MINER_GUIDE.md`.
+- **Where it runs:** the auto-proposer is part of `neurons/miner.py`, which is
+  the TD image's entrypoint (`deploy/dstack/docker-compose.yaml`). Miners get
+  this only on a release image built from v0.12.2 (a new image digest, compose
+  hash and approved entry); a TD on the current image keeps proposing the
+  v0.12.0 way, which stays valid.
+
 ## [0.12.1] - 2026-12-02
 
 ### Validators: an upgrade fix (no consensus change)

@@ -450,6 +450,40 @@ to update by hand). Never move or re-sign a pushed `validator-v*` tag: a
 validator that has it will not reinstall that version; publish the next patch
 version instead.
 
+### Version note (v0.12.2, nothing to set)
+
+From v0.12.2 a validator writes the release it runs into its on-chain
+commitment when it starts (the same Commitments field miners commit their head
+to), so the owner and other validators can see who has upgraded:
+
+    fugal-validator:0.12.2;auto=1
+
+`auto=1` means the process runs from an auto-updater release directory
+(`/opt/fugal-releases/fugal-subnet-X.Y.Z`, or a directory a
+`50-fugal-autoupdate.conf` drop-in names as its `WorkingDirectory`); a hand-run
+checkout writes `auto=0`. It is one transaction at startup, only when the note
+differs from what the chain holds, and best effort: a failure (a rate limit, a
+node that is down) is logged as `Version note: ...` and the validator starts
+as it would have. It is never written by `--check` (so the auto-updater's
+staging check writes nothing), in mock mode, by the root (its commitment is its
+reveal pointer), by a hotkey this release names as a root hotkey, or by a
+validator that publishes its own reveals (`FUGAL_REVEAL_BUCKET` set: its
+commitment is its own reveal pointer). A commitment that holds anything other
+than an older note is never overwritten.
+
+Nothing scored reads it, and no reader of commitments can take it for a head,
+a proposal, a join, a reveal or a schedule pointer (`docs/INVARIANTS.md`,
+"Validator version note"; `tests/test_validator_note.py`). To see every
+validator's note, stake and how long ago it last set weights (read-only, no
+wallet):
+
+```bash
+uv run python scripts/validator_versions.py                    # finney, netuid 70
+uv run python scripts/validator_versions.py --network test --netuid 552
+```
+
+A validator older than 0.12.2 shows `no note: older than 0.12.2`.
+
 ### The protocol schedule (nothing to set)
 
 From the release that switches it on (`config.FINNEY_SCHEDULE_FROM_BLOCK`;

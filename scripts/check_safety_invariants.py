@@ -356,8 +356,14 @@ PINNED_LIST_SIGNERS_SHA256 = (
 #       first-party marks (list format 2), the reviewed draft's content
 #       unchanged (`signed_list.py prepare --serial 1`). Every entry of the
 #       pinned v4 seed passes it, so it is adopted at the first v4 step.
+#   menu_allowlist.json 8e8916e5...  2026-12-03, v0.12.2: serial 2, signed by
+#       release@fugalai.com (owner approved 12-03): format 3 (tiers:
+#       google-ai-studio/flex), hosts + minimax, fireworks, together, parasail
+#       (30 hosts); labs and first-party marks unchanged. Additions only: no
+#       entry or proposal it refuses that serial 1 accepted. Adopted from the
+#       root's reveal at the menu lag.
 PINNED_SIGNED_LISTS_SHA256: dict[str, str | None] = {
-    "menu_allowlist.json": "e3f95a7b8daac512bda812146b05eb3f38e9b19759088d8b0eaec7a135166a39",
+    "menu_allowlist.json": "8e8916e51f1b644849dd6c12b73d85e7e3f90267c06f0c2ad9cad6d5a2243da0",
     "device_list.json": None,
 }
 

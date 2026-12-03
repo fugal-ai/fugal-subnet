@@ -96,6 +96,8 @@ def test_unknown_quantization_passes_only_on_a_host_first_party_for_the_entrys_o
         if req["quantization"] != "unknown" or mr.check_request(req, allow) is not None:
             continue
         ident = mr.host_identity(tag)
+        if ident in allow.tiers:          # a listed tier is its host's own tier (serial 2: flex)
+            ident = ident.rsplit("/", 1)[0]
         assert ident == lab or ident in allow.first_party_of(lab), (model, tag)
 
 

@@ -18,8 +18,14 @@ import json
 
 from fugal_subnet import config, consensus_v4
 
-# sha256 of the canonical v4 section of v0.7.0 (and of the live root's e00026591 reveal).
-V070_SECTION_SHA256 = "3f697c4132409e856af53e2f45a253ce4ea74faf58da672b7968bd753fa61c9b"
+# sha256 of the canonical v4 section of v0.7.0 (and of the live root's e00026591 reveal),
+# moved once since, on purpose: v0.12.2 ships the owner-signed lab and host list serial 2
+# (PINNED_FILES holds the shipped list's bytes). The section is published as information in
+# a reveal's `environment`; no proof check or follower compares it (a newer list reaches
+# every node through the root's reveal, verified under the pinned signers), and protocol v4
+# itself ended at the v5 block (9,585,720).
+V070_SECTION_SHA256_HISTORY = ("3f697c4132409e856af53e2f45a253ce4ea74faf58da672b7968bd753fa61c9b",)
+V070_SECTION_SHA256 = "72ab2ca756adcef35094c0b01daa705de30c942199213c08d0896df4e0ddf0be"
 
 
 def _section_sha256() -> str:

@@ -748,8 +748,9 @@ def _auto_proposer(protocol: int, enabled: bool, spec, *, hotkey: str, coldkey=N
         return None
     from fugal_subnet.auto_propose import AutoProposer
 
-    logger.info("Auto-propose: on; each epoch the newest admissible model on the public "
-                "listing is proposed (turn off with --no-auto-propose or FUGAL_AUTO_PROPOSE=0)")
+    logger.info("Auto-propose: on; each epoch a health re-host of a retired entry, else the "
+                "newest admissible model on the public listing, is proposed (turn off with "
+                "--no-auto-propose or FUGAL_AUTO_PROPOSE=0)")
     return AutoProposer(hotkey=hotkey, coldkey=coldkey, state_dir=state_dir)
 
 
@@ -766,7 +767,9 @@ def _auto_propose_step(auto_proposer, proposal: dict, *, epoch_index: int, sessi
         allowlist = session.allowlist(menu.labs) if menu is not None else None
         with current_proof["lock"]:
             served = epoch_id_for_block(int(epoch_index) - 1) in current_proof.get("served", ())
-        doc = auto_proposer.step(epoch_index, menu, allowlist, served_last_epoch=served)
+        # v0.12.2: the session's menu params say whether health re-hosts are open.
+        doc = auto_proposer.step(epoch_index, menu, allowlist, served_last_epoch=served,
+                                 params=getattr(session, "menu_params", None))
     except Exception as e:  # noqa: BLE001 - a proposal never costs the epoch
         logger.warning("Auto-propose failed this epoch (%s: %s)", type(e).__name__, e)
         return False

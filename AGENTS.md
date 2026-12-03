@@ -171,6 +171,7 @@ Bittensor SDK v10.x (10.0.0 - 10.x). Key behaviors:
 ### Orchestrators
 - `neurons/validator.py` → the epoch loop: block-aligned, state-persistent, retried epochs are idempotent; picks v1 or v2 per epoch
 - `neurons/miner.py` → serves the head and proofs; holds a v2 head until the last v1 boundary, then commits it
+- `fugal_subnet/validator_note.py` → v0.12.2, operational: a non-root validator writes `fugal-validator:<version>;auto=<0|1>` as its commitment at startup (never the root, never over a commitment it does not recognise); `scripts/validator_versions.py` reads them back. No reader of commitments takes it for anything consensus reads (`docs/INVARIANTS.md`, "Validator version note")
 - `fugal_subnet/auto_propose.py` → v0.12.0, miner-side and operational: each epoch the miner proposes the newest model on OpenRouter's public listing the rules would admit (on by default, `--no-auto-propose`; an explicit `--v4-proposal` wins); no validator imports it
 
 ### Support

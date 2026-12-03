@@ -3735,8 +3735,12 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
     node.read_anchor = lambda e: mp.read_root_anchor(subtensor, netuid, hotkeys, e,
                                                      e * blocks_per_epoch,
                                                      fetch_reveal=fetch_reveal)
+    # v0.12.4: the root's publisher checks its own menu under the same gated rules as
+    # every reader (host tiers, request updates from v5.1.1): without them it refused
+    # the root's menu adopting the tiered list serial 2 (e00026788, 2026-12-03).
     publisher = (mp.MenuPublisher(netuid=netuid, store=mp.GcsStore(reveal_bucket),
-                                  held=book.held, lists=lists)
+                                  held=book.held, lists=lists,
+                                  params=mr.menu_params_v51(ms.READER_PARAMS, v511_block))
                  if root and reveal_bucket else None)
     # The root's joins (fugal_subnet/join_step.py): its two commitment fields,
     # seeded from what the chain holds now, and its record of the join

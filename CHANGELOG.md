@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.5] - 2026-12-03
+
+### Validators: a hotfix (no consensus change)
+- **Mechanism-1 weights are set again every epoch.** Since v0.12.0 the loop waits
+  for the next boundary to build the next exam spec, and the mechanism-1 step ran
+  after that wait, past the epoch's weights deadline, so validators on v0.12.0 to
+  v0.12.4 stopped setting mechanism-1 weights (100% burn) from e00026782. The step
+  now runs right after the router's weights, before that wait. Every validator on
+  v0.12.x should take this release (the auto-updater installs it by itself).
+
 ## [0.12.4] - 2026-12-03
 
 ### Root validator: a hotfix (no consensus change)

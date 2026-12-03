@@ -946,10 +946,19 @@ PLANTED = {
         None, "before the router's epoch is saved"),
     "a call site is dropped": (
         "neurons/validator.py", ("                # Mechanism 1 (inference): after the epoch is "
-                                 "committed.\n" + CALL, ""), None, "it must be 2, 1 and 1"),
+                                 "committed.\n" + CALL, ""), None, "it must be 2, 1, 1 and 1"),
+    "the early step is dropped": (
+        "neurons/validator.py", ("            if mech1_early:\n" + CALL,
+                                 "            if mech1_early:\n                pass\n"),
+        None, "it must be 2, 1, 1 and 1"),
+    "the early step moves ahead of the router's weights": (
+        "neurons/validator.py", ("            # --- SET WEIGHTS ---\n",
+                                 "            if mech1_early:\n" + CALL
+                                 + "            # --- SET WEIGHTS ---\n"),
+        None, "before the router's weights are submitted"),
     "the wait's step loses its guard": (
         "neurons/validator.py", ("                if _inference_retry_due(inference_retry):\n",
-                                 "                if True:\n"), None, "it must be 2, 1 and 1"),
+                                 "                if True:\n"), None, "it must be 2, 1, 1 and 1"),
     "the wait's step moves out of the wait branch": (
         "neurons/validator.py", ("                time.sleep(max(0.0, 30 - waited))\n"
                                  "                continue\n",

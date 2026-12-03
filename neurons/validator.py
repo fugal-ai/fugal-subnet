@@ -2441,6 +2441,17 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                               root_fields=menu_node.root_fields, root_joins=menu_node.root_joins,
                               epoch_index=epoch_index, blocks_per_epoch=blocks_per_epoch,
                               my_hotkey=my_hotkey)
+            # --- MECHANISM 1 (inference), BEFORE THE WAIT FOR THE NEXT BOUNDARY ---
+            # v0.12.5: with a spec pending, the loop now waits for k + 1's boundary
+            # below; mechanism 1's step at the end of the epoch then ran past the
+            # weights deadline (boundary - 5) every epoch (live from e00026782,
+            # 2026-12-03). Its weights depend on nothing the router computes, so it
+            # runs here, after mechanism 0's weights and the root's joins.
+            mech1_early = spec_pending is not None
+            if mech1_early:
+                _took, inference_retry = _inference_step(
+                    subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                    blocks_per_epoch, schedule=schedule_tracker)
             # --- v5 (v0.12.0): THE NEXT EXAM SPEC ON THE NEXT EPOCH'S MENU ---
             # Root and followers alike: MenuState(k + 1) read at its boundary,
             # its join delta applied (v5_epoch.spec_menu_epoch).
@@ -2547,10 +2558,12 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             # --- MECHANISM 1 (inference) ---
             # After everything of the router's: its weights, reveal, state and
             # published heads for this epoch are done. Nothing unless the
-            # subnet runs two or more mechanisms; never raises.
-            _took, inference_retry = _inference_step(
-                subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
-                blocks_per_epoch, schedule=schedule_tracker)
+            # subnet runs two or more mechanisms; never raises. (Already done
+            # above, before the boundary wait, when a spec was pending.)
+            if not mech1_early:
+                _took, inference_retry = _inference_step(
+                    subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
+                    blocks_per_epoch, schedule=schedule_tracker)
 
         except KeyboardInterrupt:
             logger.info("Validator stopped by user")
@@ -5757,7 +5770,8 @@ def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, 
     and skips an epoch whose mechanism-1 weights are already on chain. It
     reads and writes nothing of mechanism 0's. Called after save_state on the
     two paths where the router's epoch completes, so its weights, reveal and
-    state are final before this starts, in the wait before the retry when it
+    state are final before this starts (with a v5 spec pending: after the
+    router's weights, before the wait for the next boundary), in the wait before the retry when it
     failed, and from the wait for the next epoch while an answer was "not
     yet". The step returns inside its own time budget and does not start
     where that budget could reach the next epoch; this never raises (I6;

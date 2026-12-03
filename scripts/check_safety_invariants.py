@@ -2217,8 +2217,32 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
     # 3. where the validator calls the step
     tree = ast.parse(validator.read_text(encoding="utf-8"), filename=str(validator))
     mains = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"]
-    committed = failed = waiting = 0
+    committed = failed = waiting = early = 0
     guards = ("_inference_due_after_failure", "_inference_retry_due")
+
+    def mech1_early_test(node):
+        """`if mech1_early:` -> "early", `if not mech1_early:` -> "deferred"
+        (v0.12.5: with a v5 spec pending the loop waits for the next boundary
+        after the router's weights, so the step runs before that wait)."""
+        test = getattr(node, "test", None)
+        if not isinstance(node, ast.If):
+            return None
+        if isinstance(test, ast.Name) and test.id == "mech1_early":
+            return "early"
+        if (isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
+                and isinstance(test.operand, ast.Name) and test.operand.id == "mech1_early"):
+            return "deferred"
+        return None
+
+    where = {}
+    for main in mains:
+        for node in ast.walk(main):
+            for field in ("body", "orelse", "finalbody"):
+                lst = getattr(node, field, None)
+                if isinstance(lst, list):
+                    for j, s in enumerate(lst):
+                        if isinstance(s, ast.stmt):
+                            where[id(s)] = (lst, j)
 
     def waits_for_the_next_epoch(node) -> bool:
         """`if epoch_index is None:` -- the loop's wait for the next epoch."""
@@ -2271,9 +2295,21 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                             errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
                                           "step for a failed router epoch must follow the "
                                           "epoch's try, in the loop body, not sit inside it")
+                    elif direct and mech1_early_test(child) == "early":
+                        early += 1
+                        lst, j = where[id(child)]
+                        if not (field == "body" and len(stmts) == 1):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the early "
+                                          "mechanism-1 step must be alone in `if mech1_early:`")
+                        if not any(_calls_name(s, "set_weights_with_retry") for s in lst[:j]):
+                            errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
+                                          "step runs before the router's weights are submitted")
                     elif direct:
                         committed += 1
                         before, after = stmts[:i], stmts[i + 1:]
+                        if mech1_early_test(child) == "deferred" and field == "body":
+                            lst, j = where[id(child)]
+                            before, after = lst[:j], lst[j + 1:]
                         if not any(_calls_name(s, "save_state") for s in before):
                             errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
                                           "step runs before the router's epoch is saved")
@@ -2286,17 +2322,19 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                                 if _calls_name(s, name):
                                     errors.append(f"neurons/validator.py:{s.lineno} {name} runs "
                                                   "after the mechanism-1 step in the same epoch")
-    if (committed, failed, waiting) != (2, 1, 1):
+    if (committed, failed, waiting, early) != (2, 1, 1, 1):
         errors.append(f"neurons/validator.py: main calls _inference_step at {committed} committed "
-                      f"end(s) of the epoch, {failed} failed one(s) and {waiting} wait(s); it "
-                      "must be 2, 1 and 1 (the scored end, the no-proof end, after a failed "
-                      "epoch, and asked again from the wait for the next epoch)")
+                      f"end(s) of the epoch, {failed} failed one(s), {waiting} wait(s) and "
+                      f"{early} early one(s); it must be 2, 1, 1 and 1 (the scored end, the "
+                      "no-proof end, after a failed epoch, asked again from the wait for the "
+                      "next epoch, and before a v5 spec's wait for the next boundary)")
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and getattr(n.func, "id", "") == "_inference_step"]
     total = len(calls)
-    if total != committed + failed + waiting:
+    if total != committed + failed + waiting + early:
         errors.append(f"neurons/validator.py: _inference_step is called {total} times, "
-                      f"{total - committed - failed - waiting} of them outside main's four places")
+                      f"{total - committed - failed - waiting - early} of them outside main's "
+                      "five places")
     for call in calls:
         passed = [k.value for k in call.keywords if k.arg == "schedule"]
         if not (len(passed) == 1 and isinstance(passed[0], ast.Name)

@@ -2,7 +2,17 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
-## [0.12.3] - unreleased
+## [0.12.4] - 2026-12-03
+
+### Root validator: a hotfix (no consensus change)
+- **The root's menu publisher now checks its menu under the v5.1.1 rules** (host
+  service tiers, request updates), as every other reader does. Without them it
+  refused its own menu adopting the signed list serial 2 (which names Gemini's flex
+  tier) at e00026788, so the menu stopped advancing and the epoch ran on the
+  previous one. Followers were unaffected (they always used the gated rules); only
+  the root needs this release.
+
+## [0.12.3] - 2026-12-03
 
 ### Validators (no consensus change)
 - validators: the auto-updater supports pm2. `install.sh --pm2 <name>` adopts the

@@ -24,6 +24,8 @@ measures it: accuracy, with a penalty for cost, in one score.
 - **Validators** check the miners' work, score the routers and set the
   on-chain weights that decide pay. Several run today, including the owner's
   root validator, which publishes the official results.
+  From v0.12.2 each other validator notes the release it runs in its
+  on-chain commitment (`scripts/validator_versions.py` lists them).
 - **The owner** runs the root validator and sets the rules (the register in
   `docs/decisions/OWNER_DECISIONS.md`).
 
@@ -71,6 +73,11 @@ today (for example `anthropic/claude-fable-5.2@low`, `openai/gpt-6.1-sol@high`).
   entry keeps its name; its cost measurements restart for the new hosts.
 - From block 9,642,240 (v0.11.1), the owner's signed host list can name a cheaper service tier (for example
   Google's "flex" tier) as an allowed host. Entries move to it by re-hosting.
+- Miners propose automatically unless they turn it off (v0.12.0). From v0.12.2
+  the miner pins a model to its lab's own host first when the signed list
+  allows it, and re-proposes an entry retired because its hosts failed on a
+  host that is serving it again. This is the miner's own choice; the root
+  judges every proposal under the same rules.
 
 ## 5. One epoch, step by step
 

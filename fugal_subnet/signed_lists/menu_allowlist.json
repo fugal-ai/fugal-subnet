@@ -28,7 +28,7 @@
    "xai"
   ]
  },
- "format": 2,
+ "format": 3,
  "hosts": [
   "alibaba",
   "amazon-bedrock",
@@ -40,19 +40,23 @@
   "coreweave",
   "crusoe",
   "deepinfra",
+  "fireworks",
   "gmicloud",
   "google-ai-studio",
   "google-vertex/global",
   "google-vertex/us",
   "inference-net",
   "meta",
+  "minimax",
   "mistral/zdr",
   "morph",
   "novita",
   "openai",
+  "parasail",
   "seed",
   "streamlake",
   "tencent",
+  "together",
   "wafer",
   "xai",
   "xiaomi"
@@ -79,5 +83,8 @@
   "xiaomi",
   "z-ai"
  ],
- "serial": 1
+ "serial": 2,
+ "tiers": [
+  "google-ai-studio/flex"
+ ]
 }

@@ -154,7 +154,7 @@ def _signed(allow: mr.MenuAllowlist) -> mr.MenuAllowlist:
     """The same labs and hosts as a list with serial 1 that names a signer:
     what the draft becomes once the owner signs it. No key is involved."""
     raw = mr.canonical_list_bytes(mr.KIND_MENU_ALLOWLIST, 1, labs=allow.labs, hosts=allow.hosts,
-                                  first_party=allow.first_party)
+                                  first_party=allow.first_party, tiers=allow.tiers)
     return dataclasses.replace(allow, serial=1, sha256=hashlib.sha256(raw).hexdigest(),
                                signer="SHA256:not-a-real-key")
 
@@ -177,8 +177,10 @@ def test_the_seed_entries_with_a_host_the_listing_does_not_show_pass_as_entries_
 
 def test_the_first_step_from_the_seed_adopts_a_list_and_keeps_every_entry():
     """The seed names no list. Handed the list its entries were checked
-    under, the first step adopts it and retires nothing."""
-    allow = _signed(builder.lab_list())
+    under, the first step adopts it and retires nothing. (The shipped list names a
+    service tier from v0.12.2; a tiered list is held until the tier gate, which this
+    seed-era step has not opened, so the replay uses the same list without tiers.)"""
+    allow = _signed(dataclasses.replace(builder.lab_list(), tiers=frozenset()))
     first = ms.seed_state(26_900)
     mix = builder.scored_mix()
     out = ms.step_detail(ms.carry(first), ms.StepInputs(

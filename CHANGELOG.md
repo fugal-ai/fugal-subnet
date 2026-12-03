@@ -2,7 +2,16 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
-## [0.12.2] - unreleased
+## [0.12.3] - unreleased
+
+### Validators (no consensus change)
+- validators: the auto-updater supports pm2. `install.sh --pm2 <name>` adopts the
+  pm2 process once (it then runs through `/opt/fugal-releases/current`); each
+  update repoints that link and runs `pm2 restart --update-env`, reading the
+  idle window and READY from pm2's log files, and points it back on failure.
+  The systemd path is unchanged ("Auto-update (optional)", "pm2", in the guide).
+
+## [0.12.2] - 2026-12-03
 
 No consensus change: scores, weights, exam specs, reveals' consensus fields,
 menu decisions and both consensus digests (v4 and v5 sections, `CLASS_PINS`)

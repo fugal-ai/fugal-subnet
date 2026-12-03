@@ -39,3 +39,17 @@ check_max_age = 7200
 sync_timeout = 3600
 # Managed directories kept (the running one and the one before it at least).
 keep_versions = 2
+# What runs the validator: systemd (the drop-in above) or pm2. With pm2 the
+# process runs from current_link and a switch repoints the link and runs
+# `pm2 restart <pm2_name> --update-env` with env_file ("pm2" in the guide;
+# `install.sh --pm2 NAME` fills these in and adopts the process).
+manager = systemd
+# pm2 only: the process name (pm2 ls), the user whose pm2 daemon runs it (the
+# validator runs as this user; service_user should be the same), the pm2
+# program (absolute: the timer's PATH is not your shell's), its PM2_HOME
+# (empty: <home>/.pm2) and the link (empty: <install_root>/current).
+pm2_name =
+pm2_user = root
+pm2_bin = /usr/bin/pm2
+pm2_home =
+current_link =

@@ -5,12 +5,14 @@ uv and the other user are a fake (`FakeSystem`), so nothing needs root.
 """
 from __future__ import annotations
 
+import getpass
 import importlib.util
 import json
 import logging
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -604,3 +606,301 @@ def test_unset_argument_variable_stops_before_staging(host):
     Path(cfg.env_file).write_text(ENV_TEXT.replace("WALLET_NAME=fugal_validator\n", ""))
     release(origin, "1.1.0")
     assert up.run_once() == 1 and fake.uv_runs == 0 and not os.listdir(cfg.install_root)
+
+
+def test_systemd_is_the_default_manager_and_status_says_so(host, capsys):
+    up, fake, cfg, origin = host
+    assert cfg.manager == "systemd" and up.pm2 is None
+    release(origin, "1.1.0")
+    fake.set_journal(IDLE_JOURNAL)
+    assert up.run_once() == 0 and Path(cfg.dropin_path).exists()
+    assert not os.path.lexists(cfg.link)                 # the pm2 link is never made
+    assert au._status(cfg) == 0
+    out = capsys.readouterr().out
+    assert "manager:    systemd (service fugal-validator)" in out and "drop-in:" in out
+
+
+# --------------------------------------------------------------------- pm2
+
+
+PM2_NAME = "sn70-validator"
+PM2_ARGS = ["--network", "finney", "--netuid", "70", "--coldkey", "yuma", "--hotkey", "v",
+            "--live"]
+PM2_PROCESS_ENV = {
+    "FUGAL_NETWORK": "finney", "FUGAL_NETUID": "70", "FUGAL_EPOCH_INTERVAL": "4320",
+    "FUGAL_STATE_PATH": "/var/lib/fugal/validator_state.json",
+    "FUGAL_EPOCH_DIR": "/var/lib/fugal/epochs", "FUGAL_EPOCH_LOG_DIR": "/var/lib/fugal",
+    "BT_SUBTENSOR_CHAIN_ENDPOINT": "wss://example.invalid:443",
+    "PATH": "/root/.nvm/bin:/usr/bin", "HOME": "/root", "SSH_AUTH_SOCK": "/tmp/agent",
+    "PM2_HOME": "/root/.pm2", "QUOTED": 'a"b', "sn70-validator": "{}",
+}
+
+
+def stamp(t: float, msg: str) -> str:
+    return (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) + ",%03d" % int(t % 1 * 1000)
+            + f" fugal.validator {msg}")
+
+
+class FakePm2:
+    """The pm2 CLI and daemon: `jlist`, `restart`, `delete`, `start`, `save`,
+    writing the validator's lines to real pm2-style log files."""
+
+    def __init__(self, tmp_path: Path, fake: FakeSystem, base: Path):
+        self.sys = fake
+        logs = tmp_path / "pm2" / "logs"
+        logs.mkdir(parents=True)
+        self.out_log, self.err_log = logs / f"{PM2_NAME}-out.log", logs / f"{PM2_NAME}-error.log"
+        self.out_log.touch()
+        self.err_log.touch()
+        self.home = tmp_path / "pm2"
+        (self.home / "pm2.pid").write_text(str(os.getpid()))
+        self.proc: dict | None = self._proc(str(base / "neurons" / "validator.py"), str(base),
+                                            str(base / ".venv" / "bin" / "python"), PM2_ARGS,
+                                            dict(PM2_PROCESS_ENV))
+        self.calls: list[list[str]] = []
+        self.envs: list[dict] = []
+        self.restarts = 0
+        self.on_restart = lambda n: ["INFO READY: approved entries 3, archive ok"]
+        self.crash_on_restart = False
+
+    def _proc(self, script, cwd, interp, args, env):
+        return {"name": PM2_NAME, "pm_id": 2, "pid": 4242,
+                "pm2_env": {"status": "online", "restart_time": 0, "pm_cwd": cwd,
+                            "pm_exec_path": script, "exec_interpreter": interp, "args": args,
+                            "pm_out_log_path": str(self.out_log),
+                            "pm_err_log_path": str(self.err_log), "env": env}}
+
+    def log(self, messages, minutes_ago=5):
+        """Validator lines (logging writes to stderr: pm2's error log)."""
+        with open(self.err_log, "a") as f:
+            for i, m in enumerate(messages):
+                f.write(stamp(self.sys.t - minutes_ago * 60 + i, m) + "\n")
+
+    def __call__(self, argv, env, cwd):
+        assert argv[0] == "/usr/bin/pm2" and env["PM2_HOME"] == str(self.home)
+        cmd = argv[1]
+        self.calls.append(argv[1:])
+        if cmd == "jlist":
+            return 0, ">>>> In-memory PM2 is out-of-date\n" + json.dumps(
+                [self.proc] if self.proc else []) + "\n", ""
+        if cmd == "restart":
+            assert argv[2:] == [PM2_NAME, "--update-env"]
+            self.restarts += 1
+            self.envs.append(env)
+            self.sys.t += 5
+            pe = self.proc["pm2_env"]
+            pe["restart_time"] += 1
+            if self.crash_on_restart:
+                pe["status"] = "errored"
+            self.log(self.on_restart(self.restarts), minutes_ago=-0.3)
+            return 0, "", ""
+        if cmd == "delete":
+            self.proc = None
+            return 0, "", ""
+        if cmd == "start":
+            dash = argv.index("--")
+            opts = dict(zip(argv[3:dash:2], argv[4:dash:2]))
+            assert opts["--output"] == str(self.out_log) and opts["--error"] == str(self.err_log)
+            self.proc = self._proc(argv[2], opts["--cwd"], opts["--interpreter"],
+                                   argv[dash + 1:], env)
+            self.envs.append(env)
+            self.log(["INFO READY: adopted"], minutes_ago=-0.3)
+            return 0, "", ""
+        if cmd == "save":
+            return 0, "", ""
+        return 1, "", f"unknown command {cmd}"
+
+
+@pytest.fixture
+def pm2host(host, tmp_path):
+    """A validator run by pm2 from its checkout (the base directory), as root
+    runs one: the config says manager = pm2, nothing adopted yet."""
+    up, fake, cfg, origin = host
+    base = Path(cfg.base_dir)
+    (base / "neurons").mkdir()
+    (base / "neurons" / "validator.py").write_text("")
+    (base / ".venv" / "bin").mkdir(parents=True)
+    (base / ".venv" / "bin" / "python").write_text("")
+    os.chmod(base / ".venv" / "bin" / "python", 0o755)
+    os.unlink(cfg.env_file)                       # adopt-pm2 writes it from the process
+    pm2 = FakePm2(tmp_path, fake, base)
+    conf = tmp_path / "autoupdate.conf"
+    conf.write_text((ROOT / "deploy" / "autoupdate" / "autoupdate.conf.example").read_text())
+    cfg.manager, cfg.pm2_name, cfg.pm2_user = "pm2", PM2_NAME, getpass.getuser()
+    cfg.pm2_home = str(pm2.home)
+    cfg.pm2_bin = "/usr/bin/pm2"
+    pup = au.Updater(cfg, fake, trusted_uid=os.getuid(), pm2=au.Pm2Ops(cfg, runner=pm2))
+    return pup, fake, pm2, cfg, origin, conf
+
+
+def adopt(pup, pm2, conf, **kw):
+    pm2.log(IDLE_JOURNAL)
+    printed = []
+    rc = pup.adopt_pm2(yes=True, conf_path=str(conf), out=printed.append, **kw)
+    return rc, "\n".join(printed)
+
+
+def test_pm2_adoption_moves_the_process_onto_the_link(pm2host):
+    pup, fake, pm2, cfg, origin, conf = pm2host
+    base = cfg.base_dir
+    rc, printed = adopt(pup, pm2, conf)
+    assert rc == 0, printed
+    assert os.readlink(cfg.link) == base and cfg.link == os.path.join(cfg.install_root, "current")
+    assert [c[0] for c in pm2.calls if c[0] != "jlist"] == ["delete", "start", "save"]
+    start = next(c for c in pm2.calls if c[0] == "start")
+    assert start[1:9] == [f"{cfg.link}/neurons/validator.py", "--name", PM2_NAME, "--cwd",
+                          cfg.link, "--interpreter", f"{cfg.link}/.venv/bin/python",
+                          "--output"]
+    assert start[start.index("--") + 1:] == PM2_ARGS
+    for cmd in ("pm2 delete sn70-validator", "pm2 save", "ln -sfn", "To undo by hand"):
+        assert cmd in printed
+    # The environment file: the validator's variables, not the shell's or pm2's.
+    env = au.parse_env_file(Path(cfg.env_file).read_text())
+    assert oct(os.stat(cfg.env_file).st_mode & 0o777) == "0o600"
+    assert env["FUGAL_STATE_PATH"] == "/var/lib/fugal/validator_state.json"
+    assert "BT_SUBTENSOR_CHAIN_ENDPOINT" in env
+    assert not {"PATH", "HOME", "SSH_AUTH_SOCK", "PM2_HOME", "QUOTED"} & set(env)
+    assert "QUOTED" in printed                       # named as not written
+    assert pm2.envs[-1]["FUGAL_EPOCH_DIR"] == "/var/lib/fugal/epochs"
+    # The config now names the checkout, its arguments and the process's user.
+    text = conf.read_text()
+    assert f"base_dir = {base}\n" in text
+    assert f"validator_args = {' '.join(PM2_ARGS)}\n" in text
+    assert f"service_user = {cfg.pm2_user}\n" in text
+    assert "[autoupdate]" in text and "# The only host" in text      # comments kept
+    assert json.loads(Path(cfg.state_dir, f"pm2-before-adopt-{PM2_NAME}.json").read_text())[
+        "pm2_env"]["pm_cwd"] == base
+    rc, printed = adopt(pup, pm2, conf)                                   # idempotent
+    assert rc == 0 and "already runs through" in printed
+    assert [c[0] for c in pm2.calls].count("delete") == 1
+
+
+def test_pm2_adoption_asks_and_waits_for_the_idle_window(pm2host):
+    pup, fake, pm2, cfg, origin, conf = pm2host
+    pm2.log(BUSY_JOURNAL)
+    with pytest.raises(au.UpdateError, match="not in the idle part"):
+        pup.adopt_pm2(yes=True, conf_path=str(conf), out=lambda s: None)
+    pm2.log(IDLE_JOURNAL)
+    assert pup.adopt_pm2(conf_path=str(conf), ask=lambda q: "n", out=lambda s: None) == 1
+    assert not any(c[0] in ("delete", "start") for c in pm2.calls)
+    assert not os.path.lexists(cfg.link)
+
+
+def test_pm2_refuses_to_run_before_adoption(pm2host):
+    pup, fake, pm2, cfg, origin, conf = pm2host
+    Path(cfg.env_file).write_text(ENV_TEXT)
+    release(origin, "1.1.0")
+    assert pup.run_once() == 1 and fake.uv_runs == 0
+
+
+@pytest.fixture
+def adopted(pm2host):
+    pup, fake, pm2, cfg, origin, conf = pm2host
+    rc, printed = adopt(pup, pm2, conf)
+    assert rc == 0, printed
+    pm2.calls.clear()
+    pm2.envs.clear()
+    return pm2host
+
+
+def test_pm2_switch_repoints_the_link_and_restarts(adopted, capsys):
+    pup, fake, pm2, cfg, origin, conf = adopted
+    commit = release(origin, "1.1.0")
+    pm2.log(IDLE_JOURNAL)
+    assert pup.run_once() == 0
+    dest = os.path.join(cfg.install_root, "fugal-subnet-1.1.0")
+    assert os.readlink(cfg.link) == dest
+    assert pm2.restarts == 1 and ["restart", PM2_NAME, "--update-env"] in pm2.calls
+    assert pm2.envs[0]["FUGAL_STATE_PATH"] == "/var/lib/fugal/validator_state.json"
+    assert fake.checks[0][:2] == [f"{dest}/.venv/bin/python", "neurons/validator.py"]
+    assert fake.checks[0][2:-1] == PM2_ARGS
+    assert fake.restarts == 0 and fake.reloads == 0 and not os.path.exists(cfg.dropin_path)
+    s = state(cfg)
+    assert s["current"] == {"version": "1.1.0", "commit": commit, "dir": dest}
+    # The validator's working directory (the link) resolves under the releases root.
+    assert os.path.realpath(cfg.link).startswith(os.path.realpath(cfg.install_root) + os.sep)
+    assert pup.run_once() == 0 and pm2.restarts == 1
+    assert au._status(cfg) == 0
+    out = capsys.readouterr().out
+    assert f"manager:    pm2 (process {PM2_NAME}" in out and f"link:       {cfg.link} -> {dest}" in out
+
+
+def test_pm2_missing_ready_rolls_the_link_back(adopted):
+    pup, fake, pm2, cfg, origin, conf = adopted
+    release(origin, "1.1.0")
+    pm2.log(IDLE_JOURNAL)
+    pm2.on_restart = lambda n: [] if n == 1 else ["INFO READY: back on the checkout"]
+    assert pup.run_once() == 1
+    assert pm2.restarts == 2                                   # switch, then rollback
+    assert os.readlink(cfg.link) == cfg.base_dir
+    s = state(cfg)
+    assert s["current"] is None and "no READY" in s["failed"]["1.1.0"]["reason"]
+    assert not os.path.exists(os.path.join(cfg.install_root, "fugal-subnet-1.1.0"))
+    assert pup.run_once() == 0 and pm2.restarts == 2           # not retried
+
+
+def test_pm2_crash_after_restart_rolls_back(adopted):
+    pup, fake, pm2, cfg, origin, conf = adopted
+    release(origin, "1.1.0")
+    pm2.log(IDLE_JOURNAL)
+    pm2.on_restart = lambda n: []
+    pm2.crash_on_restart = True
+    assert pup.run_once() == 1
+    assert os.readlink(cfg.link) == cfg.base_dir
+    assert "the process exited" in state(cfg)["failed"]["1.1.0"]["reason"]
+
+
+def test_pm2_waits_for_the_idle_window_in_its_logs(adopted):
+    pup, fake, pm2, cfg, origin, conf = adopted
+    release(origin, "1.1.0")
+    pm2.log([HEADER, "Weights set successfully"], minutes_ago=2)     # epoch not finished
+    assert pup.run_once() == 0
+    assert pm2.restarts == 0 and state(cfg)["staged"]["version"] == "1.1.0"
+    assert os.readlink(cfg.link) == cfg.base_dir
+    pm2.log([HEADER, "Waiting for collection block 9587700 (40 blocks, ~8 min)"], minutes_ago=1)
+    assert pup.run_once() == 0 and pm2.restarts == 0                 # too close to collection
+    pm2.proc["pm2_env"]["status"] = "stopped"
+    fake.t += 600                                                    # the epoch ends later
+    pm2.log(IDLE_JOURNAL)
+    assert pup.run_once() == 0 and pm2.restarts == 0                 # stopped stays stopped
+    pm2.proc["pm2_env"]["status"] = "online"
+    assert pup.run_once() == 0 and pm2.restarts == 1
+    assert fake.uv_runs == 1 and state(cfg)["current"]["version"] == "1.1.0"
+
+
+def test_pm2_process_moved_off_the_link_is_not_switched(adopted):
+    pup, fake, pm2, cfg, origin, conf = adopted
+    pm2.proc["pm2_env"]["pm_cwd"] = cfg.base_dir
+    release(origin, "1.1.0")
+    pm2.log(IDLE_JOURNAL)
+    assert pup.run_once() == 1 and pm2.restarts == 0 and fake.uv_runs == 0
+
+
+def test_pm2_log_lines_and_jlist_parsing(tmp_path):
+    t = T0 + 0.25
+    text = ("2026-01-01T00:00:00: no app stamp\n" + stamp(t, "INFO READY: ok") + "\n"
+            "Traceback (most recent call last):\n\n"
+            "2026-12-01T10:00:00: " + stamp(t + 60, "INFO x") + "\n")
+    entries = au.parse_log_text(text, 5.0)
+    assert [e[0] for e in entries] == [5.0, pytest.approx(t), pytest.approx(t),
+                                       pytest.approx(t + 60)]
+    with pytest.raises(au.UpdateError):
+        au.parse_jlist("pm2 not running\n")
+    assert au.pm2_args({"args": "--a 'b c'"}) == ["--a", "b c"]
+
+
+def test_pm2_config_validation(tmp_path):
+    p = tmp_path / "c.conf"
+    p.write_text("[autoupdate]\nmanager = pm2\n")
+    with pytest.raises(au.UpdateError, match="pm2_name"):
+        au.load_config(str(p))
+    p.write_text("[autoupdate]\nmanager = pm2\npm2_name = sn70-validator\n"
+                 "current_link = /srv/current\n")
+    with pytest.raises(au.UpdateError, match="directly in install_root"):
+        au.load_config(str(p))
+    p.write_text("[autoupdate]\nmanager = supervisor\n")
+    with pytest.raises(au.UpdateError, match="manager must be"):
+        au.load_config(str(p))
+    p.write_text("[autoupdate]\nmanager = pm2\npm2_name = sn70-validator\n")
+    cfg = au.load_config(str(p))
+    assert cfg.link == "/opt/fugal-releases/current" and cfg.pm2_user == "root"

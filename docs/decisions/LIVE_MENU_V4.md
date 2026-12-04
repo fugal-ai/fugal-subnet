@@ -1134,6 +1134,17 @@ of the id and are not counted. The seed's build-time filter
 constants: its pairs file holds per-operator totals, not per-epoch counts,
 and the seed it built is pinned.
 
+v0.12.6: from the menu of epoch `menu_rules.HEALTH_HOLD_FIRST_EPOCH`, an
+entry is not retired as failing while at least one coldkey still answers it
+(at least `RETIRE_MIN_CALLS` of its calls in the window answered, at most
+`RETIRE_FAIL_RATE` of them failed; `menu_state.health_held`). Calls are made
+and graded inside attested TDs, so an answered call is the model answering;
+calls that fail for some coldkeys while another's are answered say more
+about those coldkeys' accounts than about the model. An entry every eligible
+coldkey fails retires as before, and "gone" is unchanged. Only the step
+reads the gate: the readers of a published menu never recompute a
+retirement (4.3).
+
 Two limits of the built rule, accepted (W4a):
 
 - **A coldkey majority that fails every call makes every epoch an

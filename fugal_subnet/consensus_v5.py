@@ -105,7 +105,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     # v0.11.0: v5.1's dense coverage (per-hotkey call budget, spend cap, key domain).
     "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
     # v5.1 (gated: menu_rules.tier_first_epoch): a signed list naming host tiers.
-    "fugal_subnet.menu_rules": ("ALLOWLIST_FORMAT_TIERS",),
+    # v0.12.6: the first menu epoch whose step keeps an entry some coldkey still
+    # answers (menu_rules.health_hold_params, menu_state.health_held).
+    "fugal_subnet.menu_rules": ("ALLOWLIST_FORMAT_TIERS", "HEALTH_HOLD_FIRST_EPOCH"),
     "fugal_subnet.v5_epoch": (
         "WINDOW_EPOCHS", "SPEC_LAG", "STANDING_EPOCHS", "Y_SCALE", "BASELINE_MIN_PAIRS",
         "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "IMPLAUSIBLE_VAR_FACTOR_V5_1", "NANO",

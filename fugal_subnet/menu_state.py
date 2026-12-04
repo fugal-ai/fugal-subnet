@@ -311,6 +311,13 @@ class MenuParams:
         MenuParams itself."""
         return int(epoch) >= getattr(self, "tiers_from", MAX_INT)
 
+    def health_hold(self, epoch: int) -> bool:
+        """Whether the step that writes the menu of `epoch` keeps an entry
+        that some eligible coldkey still answers rather than retire it as
+        failing (v0.12.6: `MenuParamsV51`, menu_rules.health_hold_params;
+        `health_held`). Never on MenuParams itself."""
+        return int(epoch) >= getattr(self, "health_hold_from", MAX_INT)
+
     def __post_init__(self):
         cats = [c for c, _ in self.mix]
         if (not self.mix or cats != sorted(set(cats))
@@ -1027,6 +1034,10 @@ class MenuParamsV51(MenuParams):
     # The first epoch whose menu may adopt a signed list naming host service
     # tiers (menu_rules.tier_first_epoch).
     tiers_from: int = MAX_INT
+    # v0.12.6: the first epoch whose menu the step writes keeping an entry
+    # that some eligible coldkey still answers (`health_held`;
+    # menu_rules.health_hold_params).
+    health_hold_from: int = MAX_INT
 
 
 def with_v51(params: MenuParams, **gates) -> MenuParamsV51:
@@ -1908,7 +1919,10 @@ class HealthStat:
     than RETIRE_FAIL_RATE_BP of them fail, with failed calls in at least
     RETIRE_FAIL_MIN_EPOCHS distinct epochs. `unlisted_epochs` is how many
     consecutive epochs, ending with the scored one, the voted reads listed
-    none of its pinned hosts."""
+    none of its pinned hosts. `answering` (v0.12.6) is how many coldkeys
+    had at least RETIRE_MIN_CALLS of those calls answered with at most
+    RETIRE_FAIL_RATE_BP of them failed: each one is eligible and not
+    failing (`health_held`)."""
 
     entry_id: str
     rev: int
@@ -1918,6 +1932,8 @@ class HealthStat:
     # The coldkeys serving over those epochs (`retire_minimum`); None: the
     # compiled minimum applies as it stands.
     field: int | None = None
+    # None: not counted, and nothing is held for it (`health_held`).
+    answering: int | None = None
 
 
 def is_full(entry: Entry) -> bool:
@@ -1962,6 +1978,21 @@ def health_retires(h: HealthStat, params: MenuParams) -> str | None:
     if h.unlisted_epochs >= params.retire_gone_epochs:
         return REASON_GONE
     return None
+
+
+def health_held(h: HealthStat, new_epoch: int, params: MenuParams) -> bool:
+    """Whether the step writing the menu of `new_epoch` keeps an entry that
+    `health_retires` gives as failing (v0.12.6, from
+    `params.health_hold_from`): it does while at least one coldkey still
+    answers it (`HealthStat.answering`: at least RETIRE_MIN_CALLS calls of
+    the window answered, at most RETIRE_FAIL_RATE_BP of its calls failed).
+    Calls are made and graded inside attested TDs through the measured
+    upstream, so an answer is the model answering; calls that fail for some
+    coldkeys while another's are answered are those coldkeys' trouble, not
+    the entry's. An entry every eligible coldkey fails still retires, and
+    "gone" is unchanged."""
+    return (params.health_hold(new_epoch) and h.answering is not None
+            and h.answering >= 1)
 
 
 @dataclass(frozen=True)
@@ -2367,10 +2398,22 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
                 raise ValueError(f"health {eid}: more coldkeys eligible than serving")
         if h.failing > h.eligible:
             raise ValueError(f"health {eid}: more coldkeys failing than eligible")
+        if h.answering is not None:
+            _int(h.answering, f"health {eid}: answering")
+            if h.answering > h.eligible - h.failing:
+                raise ValueError(f"health {eid}: more coldkeys answering than eligible and "
+                                 "not failing")
         e = entries.get(eid)
         if e is None or h.rev != e.rev or e.provisional:
             continue
         reason = health_retires(h, params)
+        if reason == REASON_FAILING and health_held(h, new_epoch, params):
+            # v0.12.6: some coldkey still answers it. It waits, as an entry
+            # over the bound does; gone still applies.
+            reason = REASON_GONE if h.unlisted_epochs >= params.retire_gone_epochs else None
+            if reason is None:
+                events.append(Event("retire_waits", eid, REASON_FAILING))
+                continue
         if reason is None:
             continue
         if allowed <= 0 or sum(not x.provisional for x in entries.values()) <= params.min_entries:

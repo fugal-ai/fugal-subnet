@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.6] - 2026-12-04
+
+### Root validator: the menu keeps an entry that some miner still answers
+- From the menu of epoch 26810 (`menu_rules.HEALTH_HOLD_FIRST_EPOCH`), the menu
+  step does not retire an entry as `failing` while at least one coldkey still
+  answers it: at least 5 of its exploration calls in the window answered, with at
+  most 30% of them failed. Calls that fail for some miners while another's are
+  answered point at those miners' accounts, not at the model. An entry whose
+  calls fail for every eligible coldkey retires as before; `gone` is unchanged.
+  The step logs such an entry as `retire_waits` (`failing`).
+- Menus before that epoch are derived exactly as before. No reader of a
+  published menu changes: followers and miners' TDs accept a menu that keeps the
+  entry and one that retires it alike. The root needs this release; a follower
+  on an older release runs the root's menu as always, and its menu audit may show
+  the kept entry as a difference.
+
 ## [0.12.5] - 2026-12-03
 
 ### Validators: a hotfix (no consensus change)

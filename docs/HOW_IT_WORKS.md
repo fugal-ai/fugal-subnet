@@ -64,6 +64,11 @@ today (for example `anthropic/claude-fable-5.2@low`, `openai/gpt-6.1-sol@high`).
   worse than something no more expensive). Then it becomes **full** or is
   retired.
 - Prices follow the model's public listing and are refreshed on a schedule.
+- From epoch 26,810 (v0.12.6), a model on the menu is not retired for failing
+  calls while at least one miner's calls to it are still answered. When some
+  miners' calls fail and another's are answered, the trouble is with those
+  miners' accounts, not the model. A model whose calls fail for everyone is
+  still retired.
 - From block N (v0.11.0), routers are tested on provisional models too, so a
   router that adds a new model on day one is scored on it at once.
 <!-- lane: cost (re-pin + flex) -->

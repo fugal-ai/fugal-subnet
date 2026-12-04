@@ -816,9 +816,11 @@ def test_a_live_validator_whose_chain_holds_reveals_too_long_refuses_to_start(tm
 
     node, publisher = _setup(tmp_path)
     assert node.first_epoch == 26400 and publisher is None
-    # The production step parameters: the pinned v4 mix and the named floor.
+    # The production step parameters: the pinned v4 mix and the named floor,
+    # with the health hold from its compiled epoch (v0.12.6).
     from fugal_subnet import epoch_plan
-    assert node.step_params == epoch_plan.menu_step_params_v4(5000)
+    assert node.step_params == mr.health_hold_params(epoch_plan.menu_step_params_v4(5000))
+    assert node.step_params.health_hold_from == mr.HEALTH_HOLD_FIRST_EPOCH
     _root_node, root_publisher = _setup(tmp_path / "r", root=True)
     assert isinstance(root_publisher, mp.MenuPublisher)
     with pytest.raises(click.ClickException, match="holds reveals for 2 epochs"):

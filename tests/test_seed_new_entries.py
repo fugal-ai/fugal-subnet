@@ -262,6 +262,74 @@ def test_the_command_reads_the_default_new_entries_file_when_it_exists(b, tmp_pa
     assert (tmp_path / "a.json").read_bytes() == without
 
 
+# --- which lab and host list the seed names -----------------------------------------------------
+
+
+class _ListsWithNewer(_Lists):
+    """The lists a release holds when it ships a newer list than the newest menu names."""
+
+    def __init__(self, newer):
+        self.newer = newer
+
+    def newest(self, kind):
+        return self.newer
+
+
+def test_the_seed_names_a_newer_shipped_list_and_refuses_an_older_one(b):
+    newer = fx.allowlist(fx.ALLOW.serial + 1, hosts=fx.HOSTS + ("host-f",))
+    seed, refused, notes = b.build(["lab-a/model-one@high"], menus(), dict(PAGES),
+                                   lists=_ListsWithNewer(newer), new=[item()])
+    assert refused == [] and (seed.labs.serial, seed.labs.sha256) == (newer.serial, newer.sha256)
+    assert ms.check_rules(seed, newer) is None
+    assert any("newer than the newest menu's" in n for n in notes)
+    # The same list given directly (a dry run under a draft) names it too.
+    again = b.build(["lab-a/model-one@high"], menus(), dict(PAGES), new=[item()], allow=newer)[0]
+    assert ms.canonical_json(again) == ms.canonical_json(seed)
+    older = fx.allowlist(fx.ALLOW.serial - 1)
+    with pytest.raises(SystemExit, match="or a newer one"):
+        b.build(["lab-a/model-one@high"], menus(), dict(PAGES), allow=older)
+    # A newer list that is not newer than the menu's own is not taken over it.
+    seed = b.build(["lab-a/model-one@high"], menus(), dict(PAGES),
+                   lists=_ListsWithNewer(fx.ALLOW))[0]
+    assert (seed.labs.serial, seed.labs.sha256) == (fx.ALLOW.serial, fx.ALLOW.sha256)
+
+
+def _draft_list(tmp_path, extra_host: str) -> Path:
+    """The shipped list's content one serial up with one more host, unsigned."""
+    s = mr.shipped_list(mr.KIND_MENU_ALLOWLIST)
+    raw = mr.canonical_list_bytes(mr.KIND_MENU_ALLOWLIST, s.serial + 1, labs=s.labs,
+                                  hosts=s.hosts | {extra_host}, first_party=s.first_party,
+                                  tiers=s.tiers)
+    path = tmp_path / "draft.json"
+    path.write_bytes(raw)
+    return path
+
+
+def test_a_draft_list_is_a_dry_run_only(b, tmp_path, monkeypatch):
+    rv, snap, ids = _cli_inputs(b, tmp_path)
+    draft = _draft_list(tmp_path, "host-z")
+    got = b.shipped_or_draft(str(draft))
+    assert got.signer == b.DRAFT_SIGNER and got.serial >= 2
+    zero = tmp_path / "zero.json"
+    zero.write_bytes(mr.canonical_list_bytes(mr.KIND_MENU_ALLOWLIST, 0, labs=got.labs,
+                                             hosts=got.hosts, first_party=got.first_party))
+    with pytest.raises(SystemExit, match="serial 0"):
+        b.shipped_or_draft(str(zero))
+    # The command under a draft (the fixtures' list, one serial up) builds and writes nothing.
+    fixture_draft = tmp_path / "fixture-draft.json"
+    fixture_draft.write_bytes(mr.canonical_list_bytes(
+        mr.KIND_MENU_ALLOWLIST, fx.ALLOW.serial + 1, labs=fx.LABS, hosts=fx.HOSTS,
+        first_party=fx.FIRST_PARTY))
+    monkeypatch.setattr(b, "OUT_DATA", tmp_path / "a.json")
+    monkeypatch.setattr(b, "OUT_PACKAGE", tmp_path / "b.json")
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert b.main(["build", "--menus", str(rv), "--listing", str(snap), "--ids", str(ids),
+                       "--new", "none", "--list", str(fixture_draft)]) == 0
+    assert f"serial {fx.ALLOW.serial + 1}" in out.getvalue() and "UNSIGNED DRAFT" in out.getvalue()
+    assert not (tmp_path / "a.json").exists() and not (tmp_path / "b.json").exists()
+
+
 # --- the measuring script (dry run; nothing is called) -----------------------------------------
 
 
@@ -294,6 +362,29 @@ def test_the_dry_run_builds_requests_the_builder_takes_and_calls_nothing(m, tmp_
     assert '"order": ["alibaba"]' in text and "seed builder's check: passes" in text
     assert "xiaomi/mimo-v2.6-flash-mopd: NO REQUEST" in text
     assert "host_not_allowed: host 'featherless' is not on the signed list" in text
+
+
+def test_the_dry_run_under_a_draft_list_takes_its_hosts(m, tmp_path, monkeypatch):
+    """`--list`: requests are built under an unsigned draft (here the shipped list plus
+    `featherless`), so a model only that host serves gets one; the default is unchanged."""
+    monkeypatch.setattr(m, "KEY_PATH", str(tmp_path / "no-key"))
+
+    def no_network(*_a, **_k):
+        raise AssertionError("the dry run called out")
+    monkeypatch.setattr("urllib.request.urlopen", no_network)
+    draft = _draft_list(tmp_path, "featherless")
+    args = ["--candidates", "xiaomi/mimo-v2.6-flash-mopd", "--listing", str(SNAPSHOT),
+            "--pool", str(tmp_path / "no-pool.json.gz")]
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert m.main(args + ["--list", str(draft)]) == 0
+    text = out.getvalue()
+    assert "UNSIGNED DRAFT" in text and "xiaomi/mimo-v2.6-flash-mopd: ADMISSIBLE" in text
+    assert '"order": ["featherless/fp8"]' in text
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert m.main(args) == 0
+    assert "xiaomi/mimo-v2.6-flash-mopd: NO REQUEST" in out.getvalue()
 
 
 def test_the_spend_cap_holds_reservations_and_costs(m):

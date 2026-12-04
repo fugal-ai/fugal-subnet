@@ -3,7 +3,7 @@
 v5.2 epoch (menu_state.reseed_state).
 
     python scripts/build_menu_v5_2_seed.py build --menus REVEALS_DIR \\
-        [--listing SNAPSHOT] [--new NEW_ENTRIES.json] [--epoch R] [--check]
+        [--listing SNAPSHOT] [--new NEW_ENTRIES.json] [--epoch R] [--check] [--list DRAFT]
 
 writes the reviewed copy, data/menu_v5_2_seed.json, and the copy the package
 ships, fugal_subnet/routing_data/menu_v5_2_seed.json (`--check` compares
@@ -63,9 +63,14 @@ RULES
   the seed ships in the public package. `--epoch R` reports how many of the
   newest menu's would still refuse a join after R (none, at a switch more
   than PROPOSAL_COOLDOWN_EPOCHS after the last failed gate).
-- Lists: the lab and host list and the device list the newest menu names.
-  The seed must pass menu_state.check_caps and check_rules under that list
-  (the signed list the release ships), or nothing is written.
+- Lists: the lab and host list the release ships (verified; it may be newer
+  than the one the newest menu names, never older: then the seed names the
+  shipped one, which every node and TD of the release holds) and the device
+  list the newest menu names. The seed must pass menu_state.check_caps and
+  check_rules under that list, or nothing is written.
+- `--list FILE`: a dry run under an unsigned draft list (parsed, not
+  verified), e.g. before the owner signs the next serial. The seed names the
+  draft and nothing is written.
 
 NEW ENTRIES FILE: a JSON list of objects with exactly these keys (and an
 optional "measured" object, provenance the builder does not read):
@@ -80,6 +85,7 @@ rounded half up); `token_pairs` is how many answered calls they come from.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import glob
 import hashlib
 import json
@@ -319,19 +325,58 @@ def new_entry(item, pages: dict[str, bytes], allow: mr.MenuAllowlist
                f"{e.mean_in}/{e.mean_out} over {pairs} calls")
 
 
+DRAFT_SIGNER = "UNSIGNED-DRAFT"
+
+
+def shipped_or_draft(path: str | None) -> mr.MenuAllowlist:
+    """The lab and host list a build runs under: the signed list this release
+    ships, verified (`menu_rules.shipped_list`), or with `path` an unsigned
+    draft, parsed only and marked with the signer DRAFT_SIGNER so the rules
+    run under it in a dry run. A draft never makes a written seed (main)."""
+    if path is None:
+        try:
+            return mr.shipped_list(mr.KIND_MENU_ALLOWLIST)
+        except (OSError, mr.ListRefused) as e:
+            raise SystemExit(f"the release's signed lab and host list does not verify: {e}") \
+                from None
+    try:
+        draft = mr.parse_unsigned_list(Path(path).read_bytes(), mr.KIND_MENU_ALLOWLIST)
+    except (OSError, mr.ListRefused) as e:
+        raise SystemExit(f"{path}: {e}") from None
+    if draft.serial <= mr.DRAFT_SERIAL:
+        raise SystemExit(f"{path}: serial {draft.serial}; give the serial it will be signed with")
+    return dataclasses.replace(draft, signer=DRAFT_SIGNER)
+
+
 def build(ids: list[str], menus: list[ms.MenuState], pages: dict[str, bytes], *,
-          epoch: int | None = None, lists: mp.ListBook | None = None, new=()
+          epoch: int | None = None, lists: mp.ListBook | None = None, new=(),
+          allow: mr.MenuAllowlist | None = None
           ) -> tuple[ms.MenuState, list[str], list[str]]:
     """(the seed, the ids refused with why, notes). `new`: the new entries
-    file's items. Raises SystemExit when the seed would not pass the caps or
-    the rules."""
+    file's items. `allow`: the lab and host list the seed is checked under
+    and names (main's `--list` draft); it may be newer than the list the
+    newest menu names, never older. Without it, from `lists` (default: the
+    lists the release ships): the newest held list when its serial is above
+    the newest menu's, else the list the newest menu names. Raises SystemExit
+    when the seed would not pass the caps or the rules."""
     found = newest_entries(menus)
     newest = menus[-1]
-    lists = lists if lists is not None else mp.ListBook(None)
-    allow = lists.get(mr.KIND_MENU_ALLOWLIST, newest.labs)
     if allow is None:
-        raise SystemExit(f"the signed lab and host list serial {newest.labs.serial} "
-                         f"({newest.labs.sha256[:16]}) the newest menu names is not shipped")
+        lists = lists if lists is not None else mp.ListBook(None)
+        held = getattr(lists, "newest", None)
+        newer = held(mr.KIND_MENU_ALLOWLIST) if held is not None else None
+        if newer is not None and newer.serial > newest.labs.serial:
+            allow = newer
+        else:
+            allow = lists.get(mr.KIND_MENU_ALLOWLIST, newest.labs)
+        if allow is None:
+            raise SystemExit(f"the signed lab and host list serial {newest.labs.serial} "
+                             f"({newest.labs.sha256[:16]}) the newest menu names is not shipped")
+    if allow.serial < newest.labs.serial or (
+            allow.serial == newest.labs.serial and allow.sha256 != newest.labs.sha256):
+        raise SystemExit(f"the lab and host list given (serial {allow.serial}, "
+                         f"{allow.sha256[:16]}) is not the one the newest menu names (serial "
+                         f"{newest.labs.serial}, {newest.labs.sha256[:16]}) or a newer one")
     entries, refused, notes = [], [], []
     taken = set(ids)
     for i, item in enumerate(new):
@@ -382,8 +427,13 @@ def build(ids: list[str], menus: list[ms.MenuState], pages: dict[str, bytes], *,
         notes.append(f"coldkey cooldowns of the newest menu (e{newest.epoch}) not carried: "
                      f"{len(newest.coldkey_cooldowns)}, of which {len(running)} would still "
                      f"refuse a join after e{epoch}")
+    if allow.serial > newest.labs.serial:
+        notes.append(f"the seed names the lab and host list serial {allow.serial} "
+                     f"({allow.sha256[:16]}), newer than the newest menu's (serial "
+                     f"{newest.labs.serial})")
     seed = ms.MenuState(epoch=0, serial=0, entries=tuple(sorted(entries, key=lambda e: e.id)),
-                        retired=retired, labs=newest.labs, devices=newest.devices)
+                        retired=retired, labs=ms.AllowlistRef(allow.serial, allow.sha256),
+                        devices=newest.devices)
     ms.validate(seed)
     why = ms.check_caps(seed, ms.READER_PARAMS)
     if why is not None:
@@ -406,6 +456,10 @@ def main(argv=None) -> int:
                         "when it exists; 'none' for no new entries)")
     b.add_argument("--epoch", type=int, default=None, help="the first v5.2 epoch R, if known")
     b.add_argument("--check", action="store_true", help="compare with both copies; write nothing")
+    b.add_argument("--list", default=None, metavar="FILE",
+                   help="DRY RUN under an unsigned draft lab and host list (parsed, not "
+                        "verified): the seed names it, and nothing is written (default: the "
+                        "signed list the release ships, verified)")
     sn = sub.add_parser("snapshot")
     sn.add_argument("pages_dir")
     sn.add_argument("--models", required=True, help="one model a line")
@@ -424,8 +478,9 @@ def main(argv=None) -> int:
     new_path = (str(DEFAULT_NEW) if args.new is None and DEFAULT_NEW.exists() else
                 None if args.new in (None, "none") else args.new)
     new = read_new(new_path) if new_path else []
+    allow = shipped_or_draft(args.list) if args.list else None
     seed, refused, notes = build(ids, read_menus(args.menus), read_listing(args.listing),
-                                 epoch=args.epoch, new=new)
+                                 epoch=args.epoch, new=new, allow=allow)
     raw = ms.canonical_json(seed)
     for line in notes:
         print(line)
@@ -433,8 +488,13 @@ def main(argv=None) -> int:
         print(f"REFUSED {line}")
     if new_path:
         print(f"new entries from {new_path}: {len(new)}")
+    print(f"lab and host list the seed names: serial {seed.labs.serial}, sha256 "
+          f"{seed.labs.sha256}" + (f" (UNSIGNED DRAFT {args.list})" if args.list else ""))
     print(f"seed: {len(seed.entries)} entries, {len(seed.retired)} retired records, "
           f"{len(raw)} bytes, sha256 {_sha256(raw)}")
+    if args.list:
+        print("dry run under a draft list: nothing written (a shipped seed names a signed list)")
+        return 0
     if args.check:
         bad = [str(p) for p in (OUT_DATA, OUT_PACKAGE) if not p.exists() or p.read_bytes() != raw]
         if bad:

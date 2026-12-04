@@ -21,6 +21,11 @@ new entry (build_menu_v5_2_seed.new_entry) is run on it, so a request this print
 admissible is one the builder takes. Cooldown records are reported, not applied (the seed
 drops the seeded ids' records).
 
+Lab and host list: the signed list the shipped seed names, or the release's shipped list when
+the seed names an older one. `--list FILE` builds the requests under an unsigned draft list
+instead (parsed, not verified: the next serial before the owner signs it); the seed builder
+later checks every measured request under the list the release ships.
+
 Questions: N exam-part questions of the v5.2 pool (arena_sets.view_v5_2 of the stored pool,
 --pool) spread across datasets by the exam mix (arena_sets.weights_ppm, largest remainder),
 in each dataset the first by sha256("measure-new:<id>"): the same questions for every
@@ -403,6 +408,10 @@ def main(argv=None) -> int:
                           "for tokens, not graded)")
     ap_.add_argument("--out", default=None, help="the --new JSON to write (with --live)")
     ap_.add_argument("--log", default=None, help="JSON lines of every call (with --live)")
+    ap_.add_argument("--list", default=None, metavar="FILE",
+                     help="an unsigned DRAFT lab and host list (parsed, not verified) to build "
+                          "the requests under, e.g. the next serial before it is signed "
+                          "(default: the signed list the release ships, verified)")
     mode = ap_.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", default=True)
     mode.add_argument("--live", action="store_true", help="[PAID] call the models")
@@ -412,13 +421,18 @@ def main(argv=None) -> int:
     with open(args.listing, encoding="utf-8") as f:
         args.listing_fetched = json.load(f).get("fetched_utc")
     seed = ms.load_reseed()
-    allow = mp.ListBook(None).get(mr.KIND_MENU_ALLOWLIST, seed.labs)
-    if allow is None:
-        raise SystemExit("the signed list the seed names is not shipped")
+    if args.list:
+        allow = b.shipped_or_draft(args.list)
+    else:
+        allow = mp.ListBook(None).get(mr.KIND_MENU_ALLOWLIST, seed.labs)
+        if allow is None:
+            # The release ships a newer list than the one the shipped seed names (the seed
+            # is rebuilt under it at freeze): requests are built under the shipped list.
+            allow = b.shipped_or_draft(None)
     menu = dataclasses.replace(seed, retired=())
     retired = {r.id: r for r in seed.retired}
     print(f"listing {args.listing} (fetched {args.listing_fetched}); signed list serial "
-          f"{allow.serial}")
+          f"{allow.serial}" + (f" (UNSIGNED DRAFT {args.list})" if args.list else ""))
     plans = [plan_for(c, pages, allow, menu, retired, b)
              for c in args.candidates.split(",") if c.strip()]
     ok = [p for p in plans if p.choice is not None and p.request is not None]

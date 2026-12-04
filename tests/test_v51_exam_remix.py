@@ -285,7 +285,7 @@ def test_the_validator_loads_only_the_v5_embeddings_file_with_a_v51_block(monkey
     from neurons import validator
     pool = [A.to_item(r) for r in ROWS]
     seen = {}
-    monkeypatch.setattr(loader, "load_pool", lambda version, strict=True: pool)
+    monkeypatch.setattr(loader, "load_pool", lambda version, strict=True, v52_block=None: pool)
     monkeypatch.setattr(validator_setup, "ensure_embeddings",
                         lambda path, pin, url: seen.setdefault("pin", pin) and "ok")
 

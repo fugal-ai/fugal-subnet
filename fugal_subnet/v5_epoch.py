@@ -1143,7 +1143,7 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
               items_of: Callable[[str], dict] | None = None,
               embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None,
               cover_by_dataset: Mapping[str, Sequence[str]] | None = None,
-              v511_block: int | None = None
+              v511_block: int | None = None, v52_block: int | None = None
               ) -> tuple[ExamSpec, dict]:
     """(the spec of epoch + SPEC_LAG, its pick costs in nanodollars).
 
@@ -1184,7 +1184,7 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
         loaded=loaded, hidden_of=hidden_of, by_dataset=by_dataset, weights_ppm=weights_ppm,
         baseline=baseline, first_published=first_published, used=used, v51_block=v51_block,
         items_of=items_of, embed_of=embed_of, cover_by_dataset=cover_by_dataset,
-        v511_block=v511_block), state_menu)
+        v511_block=v511_block, v52_block=v52_block), state_menu)
 
 
 def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
@@ -1196,10 +1196,14 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
                items_of: Callable[[str], dict] | None = None,
                embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None,
                cover_by_dataset: Mapping[str, Sequence[str]] | None = None,
-               v511_block: int | None = None) -> SpecDraft:
+               v511_block: int | None = None, v52_block: int | None = None) -> SpecDraft:
     """The menu-free half of `next_spec` (same arguments, no menu): the
     candidate questions, the contenders, v5.1's remix and the embeddings the
-    picks are made on, the ring."""
+    picks are made on, the ring. `v52_block` (v5.2) chooses the exam epoch's
+    task profile (task_profile.profile_for); the items `items_of` gives are
+    that epoch's era's (the v5.2 wording from its block), and the remix renders
+    each in its own wording (arena_sets.remix_item), so the route texts the
+    picks are made on are the same in every era."""
     from fugal_subnet import task_profile
 
     rules = seat_v5.rules_for(epoch, v51_block)
@@ -1219,7 +1223,7 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
         if items_of is None:
             raise ValueError("the v5.1 exam remix needs the pool items (items_of)")
         from fugal_subnet.benchmarks import arena_sets
-        profile = task_profile.profile_for(spec_epoch, v51_block)
+        profile = task_profile.profile_for(spec_epoch, v51_block, v52_block)
         texts = []
         for q in pool:
             item = items_of(q)

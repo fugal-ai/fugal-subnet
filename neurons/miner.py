@@ -1330,11 +1330,17 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
                                     blocks_per_epoch=blocks_per_epoch,
                                     fetch_reveal=_kept_reveals(fetch_reveal))
     policy = td_v5.ExamPolicy(first_epoch=first_epoch, hotkey=hotkey, read_spec=read_spec)
+    # v0.13.0: protocol v5.2's block (None: off). With it the pool is the stored
+    # pool (every templated item keeps its row) and the calls from the block read
+    # its v5.2 view: the same questions in Fugal's own wording.
+    v52_block = _v5_2_block(genesis)
     if pool is None:
         from fugal_subnet.benchmarks.loader import load_pool
-        pool = load_pool(5)
+        pool = load_pool(5, v52_block=v52_block)
         logger.info("Protocol v5 pool: %d questions (pool_manifest_v5_1 and the v5 view's "
-                    "pool_manifest_v5 content hashes verified)", len(pool))
+                    "pool_manifest_v5 content hashes verified%s)", len(pool),
+                    "" if v52_block is None else "; the stored pool's v5.2 view against "
+                    "pool_manifest_v5_2")
     # v0.11.0: each epoch's calls read the pool of its era (the v5 view
     # before the v5.1 block, td_v5.V5Session.pool_for).
     return td_v5.V5Session(v4_session=v4_session, exam=policy, first_epoch=first_epoch,
@@ -1343,7 +1349,8 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
                            v51_block=cfg.v5_1_block(genesis),
                            # v0.12.0: the head rules (format 2, row caps) from v5.1.1's block
                            v511_block=(cfg.v5_1_1_block(genesis)
-                                       if cfg.v5_1_block(genesis) is not None else None))
+                                       if cfg.v5_1_block(genesis) is not None else None),
+                           v52_block=v52_block)
 
 
 def _v5_2_block(genesis):

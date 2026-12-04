@@ -1276,7 +1276,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     v5_inputs = None
     if v5_block is not None:
         try:
-            v5_inputs = _v5_load_inputs(_cfg, live=live, v51_block=v51_block)
+            v5_inputs = _v5_load_inputs(_cfg, live=live, v51_block=v51_block,
+                                        v52_block=v52_block)
         except Exception as e:  # noqa: BLE001 - any failure here is a startup refusal
             if live:
                 raise click.ClickException(f"protocol v5 inputs could not be loaded: {e}") from e
@@ -2175,7 +2176,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     verified_heads=verified_heads, head_hashes=head_hashes,
                     coldkey_of=coldkey_of, v5_inputs=v5_inputs,
                     commit_blocks=v5_blocks, raw_commit_blocks=raw_blocks,
-                    v51_block=v51_block, v511_block=v511_block,
+                    v51_block=v51_block, v511_block=v511_block, v52_block=v52_block,
                     boundary_hash_of=_v5_boundary_hash_reader(
                         subtensor, blocks_per_epoch, {epoch_index: str(block_hash)}),
                     head_fetch=_v4_head_publication(netuid),
@@ -2187,9 +2188,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                                     flagged=frozenset(), shares=v4_shares,
                                     dense=getattr(v5_exam[0], "coverage", None) is not None))
                 d = v2_result.decision
-                logger.info("v5 seat: %s, holder %s, history %s, paid %s, B* %s", d.event,
+                logger.info("v5 seat: %s, holder %s, history %s, paid %s, B* %s%s", d.event,
                             (d.holder or "none")[:16], [h[:12] for h in d.history],
-                            sorted(h[:12] for h in d.payable), v2_result.baseline or "none")
+                            sorted(h[:12] for h in d.payable), v2_result.baseline or "none",
+                            # v0.13.0: the bar (v5.2), once set
+                            "" if getattr(d, "bar", None) is None else f", bar {d.bar}")
             elif protocol_version >= 2:
                 # --- PROTOCOL v2: the champion, its seats, and nothing else ---
                 # Shared coldkey-median cells (grades and attested tokens),
@@ -4359,7 +4362,8 @@ class _V5Era(NamedTuple):
 def _v5_era(v5_inputs: _V5Inputs, epoch: int) -> _V5Era:
     """The pool epoch `epoch`'s calls are drawn, graded and reserved on
     (arena_sets.era_of): the v5 view before the v5.1 block, the v5.1 pool from
-    it. Without eras (a test's inputs), the inputs' own pool."""
+    it, the v5.2 view (Fugal's own wording) from the v5.2 block. Without eras (a
+    test's inputs), the inputs' own pool."""
     eras = v5_inputs.eras
     if eras is None:
         return _V5Era(v5_inputs.pool, v5_inputs.gold, v5_inputs.exam_by_dataset)
@@ -4404,16 +4408,20 @@ def _v5_menu_category_of(v5_inputs: _V5Inputs | None) -> dict:
     return {q: V5_MENU_CATEGORY for q in _v5_category_of(v5_inputs)}
 
 
-def _v5_load_inputs(cfg, *, live: bool, v51_block: int | None = None) -> _V5Inputs:
+def _v5_load_inputs(cfg, *, live: bool, v51_block: int | None = None,
+                    v52_block: int | None = None) -> _V5Inputs:
     """Load the v5 pool (the v5.1 pool and its v5 view, arena_sets.EraPools) and
     its pinned routing embeddings (fetched from their URL when missing or
     wrong): the v5 file (EMBEDDINGS_V5_SHA256), whose rows are the v5 view's
     questions. An exam of an epoch at or after the v5.1 block is picked on
     embeddings computed for it and agreed with the root (epoch_embeddings, the
     exam remix), so no pinned file holds the v5.1 era's rows. A pin must exist:
-    "TBD" means this release cannot run protocol v5 and is refused."""
+    "TBD" means this release cannot run protocol v5 and is refused.
+
+    v0.13.0: with a v5.2 block the loader gives the stored pool (every templated
+    item keeps its row) and EraPools adds the v5.2 view (the same questions in
+    Fugal's own wording) for the epochs from the block (_v5_inputs_from_pool)."""
     from fugal_subnet import validator_setup
-    from fugal_subnet.benchmarks import arena_sets
     from fugal_subnet.benchmarks.loader import load_pool
 
     pin_name, url_name = "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL"
@@ -4422,20 +4430,39 @@ def _v5_load_inputs(cfg, *, live: bool, v51_block: int | None = None) -> _V5Inpu
     if not pin or pin == "TBD":
         raise ValueError(f"config.{pin_name} is not pinned (TBD): this build cannot run "
                          "protocol v5")
-    pool = load_pool(5, strict=live)
-    eras = arena_sets.EraPools(pool, v51_block)
+    pool = load_pool(5, strict=live, v52_block=v52_block)
     logger.info(validator_setup.ensure_embeddings(path, pin, getattr(cfg, url_name, None)))
     emb = Embeddings.load(path, pin)
+    return _v5_inputs_from_pool(pool, emb, v51_block=v51_block, v52_block=v52_block)
+
+
+def _v5_inputs_from_pool(pool: list, emb, *, v51_block: int | None = None,
+                         v52_block: int | None = None) -> _V5Inputs:
+    """The _V5Inputs of a loaded v5 pool (loader.load_pool(5, v52_block=...)) and its
+    embeddings. `pool`, `gold` and `exam_by_dataset` are the v5.1 pool's
+    (eras.pools[ERA_V5_1]: the stored pool's rows dropped), so they are what they were
+    before v5.2 whatever the loader gave; every epoch that renders or grades a question
+    reads its own era's pool through `eras` (_v5_era). The stored pool itself is not
+    kept (its rows live on only in the v5.2 view's prompts)."""
+    from fugal_subnet.benchmarks import arena_sets
+
+    eras = arena_sets.EraPools(pool, v51_block, v52_block)
+    # Without a v5.2 block the loader gave the v5.1 pool itself (kept as it is, as
+    # before v5.2); with one, the stored pool, whose rows are not kept beyond the views.
+    v51 = pool if v52_block is None else eras.pools[arena_sets.ERA_V5_1]
+    del pool
     needed = eras.pools[arena_sets.ERA_V5]
     missing = emb.covers([q["question_id"] for q in needed])
     if missing:
         raise ValueError(f"the v5 embeddings file has no row for {len(missing)} pool "
                          f"question(s), e.g. {missing[0]}")
-    exam_part, _cover = arena_sets.partition(pool)
-    logger.info("Protocol v5 inputs: pool %d questions (exam part %d; the v5 view %d), "
-                "embeddings for %d", len(pool), sum(len(v) for v in exam_part.values()),
-                len(eras.pools[arena_sets.ERA_V5]), len(emb.row))
-    return _V5Inputs(pool=pool, gold={q["question_id"]: q for q in pool}, embeddings=emb,
+    exam_part, _cover = arena_sets.partition(v51)
+    logger.info("Protocol v5 inputs: pool %d questions (exam part %d; the v5 view %d%s), "
+                "embeddings for %d", len(v51), sum(len(v) for v in exam_part.values()),
+                len(eras.pools[arena_sets.ERA_V5]),
+                (f"; the v5.2 view {len(eras.pools[arena_sets.ERA_V5_2])}"
+                 if arena_sets.ERA_V5_2 in eras.pools else ""), len(emb.row))
+    return _V5Inputs(pool=v51, gold={q["question_id"]: q for q in v51}, embeddings=emb,
                      exam_by_dataset=exam_part, weights_ppm=arena_sets.weights_ppm(), eras=eras)
 
 
@@ -4455,6 +4482,23 @@ def _v51_epoch(protocol_version: int, epoch_index: int, v51_block: int | None) -
     from fugal_subnet import v5_rules
 
     return int(protocol_version) >= 5 and v5_rules.active(epoch_index, v51_block)
+
+
+def _v52_start_entries(v52_block: int | None) -> tuple[str, ...]:
+    """The entry ids of protocol v5.2's starting menu (the re-seed at its first
+    epoch R), which the bar's ready latch waits for (v5_epoch.bar_step's
+    `start_entries`): () while v5.2 is off.
+
+    TODO(v0.13.0 menu pass): return the ids of the pinned v5.2 seed
+    (fugal_subnet/routing_data/menu_v5_2_seed.json, through the menu_state loader
+    the menu lane adds beside load_seed). Until that seed exists this returns ()
+    for every block, so the latch waits for no starting entry: the bar is set at
+    the first epoch from R where some full entry has BASELINE_MIN_PAIRS grades.
+    The one place every validator path reads these ids (the rehearsal
+    scripts/rehearsal_v013.py replaces it with its own starting menu)."""
+    if v52_block is None:
+        return ()
+    return ()
 
 
 class V5HeadsMissing(RuntimeError):
@@ -4512,7 +4556,8 @@ def _v5_boundary_hash_reader(subtensor, blocks_per_epoch: int, known: dict[int, 
 def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_proofs: dict,
               verified_heads: dict, head_hashes: dict, coldkey_of: dict, commit_blocks: dict,
               raw_commit_blocks: bool = True, v51_block: int | None = None,
-              v511_block: int | None = None, boundary_hash_of=None, head_fetch=None, epoch_embedder=None,
+              v511_block: int | None = None, v52_block: int | None = None,
+              boundary_hash_of=None, head_fetch=None, epoch_embedder=None,
               v5_inputs: _V5Inputs | None, burn_uid: int, pooled, published):
     """Protocol v5's scoring of one epoch (v5_epoch): the votes of the
     verified proofs, the seat and weights, and the spec of epoch + SPEC_LAG.
@@ -4526,7 +4571,16 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     `head_fetch(sha256)` the root's published bytes of a seat head this node
     does not hold; when the holder's or fallback's bytes cannot be had the
     epoch is not scored here (V5HeadsMissing) rather than scored on a spec
-    the root's would not match."""
+    the root's would not match.
+
+    v5.2 (from `v52_block`; None: off, every byte as before): a failed call
+    that did not time out is no vote (its deadline is the provisional one for
+    an entry provisional on this epoch's menu, `state`); the window is read
+    from v5.2's first epoch on, the seat is measured against the bar
+    (v5_epoch.bar_step, with the v5.2 starting menu's ids from
+    _v52_start_entries) and an empty or unpaid seat's share burns; the next
+    spec is built against the bar (V5Result.spec_baseline) on its epoch's
+    era's pool (the v5.2 wording)."""
     from fugal_subnet import head_v2, v5_epoch, v5_rules
     from fugal_subnet import menu_state as ms
     from fugal_subnet.head_eval import head_format, load_head_v4
@@ -4549,9 +4603,14 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     # v0.12.0 (from the v5.1.1 block): heads are read under the v2 rules
     # (format 2 accepted, every head's rows capped).
     head_rules = head_v2.active(epoch_index, v511_block)
+    # v5.2: the entries provisional on this epoch's menu (`state`, the menu every
+    # proof was verified against): their calls are held to the provisional
+    # per-attempt deadline (call_outcome.timed_out), as the TD's harness does.
+    provisional = frozenset(e.id for e in state.entries if not ms.is_full(e))
     for uid in sorted(verified_proofs):
         proof, ck = verified_proofs[uid], coldkey_of.get(uid, "")
-        ex, co = v5_epoch.votes_from_proof(epoch_index, proof, ck, prices=prices, ran=ran)
+        ex, co = v5_epoch.votes_from_proof(epoch_index, proof, ck, prices=prices, ran=ran,
+                                           v52_block=v52_block, provisional=provisional)
         votes += ex
         cover += co
         h = head_hashes.get(uid)
@@ -4591,17 +4650,20 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
 
         def tie_of(head, hotkey, block):
             return v5_epoch.tie_key(boundary_hash_of(v5_epoch.tie_epoch(block)), head, hotkey)
-    # v5.1's reading of the window (None while no v5.1 block is set: v5's).
-    window_rules = None if v51_block is None else v5_epoch.WindowRules(
+    # v5.1's reading of the window (None while no v5.1 block is set: v5's). v5.2's
+    # corroboration of timeouts reads it too, so it is built whenever either block
+    # is set (score_epoch refuses a v5.2 epoch without it).
+    window_rules = None if v51_block is None and v52_block is None else v5_epoch.WindowRules(
         deciding_epoch=epoch_index, v51_block=v51_block,
-        old_gold=_v5_old_gold(v5_inputs), v511_block=v511_block)
+        old_gold=_v5_old_gold(v5_inputs), v511_block=v511_block, v52_block=v52_block)
     result = v5_epoch.score_epoch(
         epoch=epoch_index, state=node.seat, heads=node.heads, record=record,
         window=node.records, served=served, full_entries=full,
         stratum_of=lambda q: bench.get(q, ""), burn_uid=burn_uid,
         first_published=first_published, raw_commit_blocks=raw_commit_blocks,
         v51_block=v51_block, nonce=nonce, tie_of=tie_of, window_rules=window_rules,
-        v511_block=v511_block)
+        v511_block=v511_block, v52_block=v52_block,
+        v52_start=_v52_start_entries(v52_block))
     if v51:
         # The seat follows the file: the holder's and fallback's picks are
         # needed whether or not their miners served this epoch.
@@ -4635,7 +4697,9 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             # era's pool (v0.11.0: the v5.1 pool from the v5.1 block)
             by_dataset=_v5_era(v5_inputs, spec_epoch).exam_by_dataset,
             weights_ppm=dict(v5_inputs.weights_ppm),
-            baseline=result.baseline,
+            # v5.2: the next spec is graded against the bar (B* while there is
+            # none); before v5.2 spec_baseline is B* itself.
+            baseline=result.spec_baseline,
             first_published=first_published,
             used=v5_epoch.spec_questions([*(s for s, _c in node.specs.values()),
                                           *(r.spec for r in node.records), spec]),
@@ -4645,7 +4709,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             # v0.11.1: the dense coverage (from the v5.1.1 block) is drawn from that
             # era's coverage part
             cover_by_dataset=_v5_cover(v5_inputs, spec_epoch),
-            v511_block=v511_block)
+            v511_block=v511_block, v52_block=v52_block)
         # v0.12.0 (v5_epoch.spec_menu_epoch): before the v5.1.1 block the spec
         # is built here on this epoch's menu; from it, on the next epoch's
         # menu with its joins, read at its boundary (`finish_spec`, below).

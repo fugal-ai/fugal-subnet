@@ -2171,6 +2171,27 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 # seniority keys before it (those epochs replay as published).
                 v5_blocks, raw_blocks = _v5_commit_blocks(
                     boundary_block, v5_fix_block, seniority=commit_blocks, raw=raw_commit_blocks)
+                # v0.13.0 (operational): a follower that did not run epoch E - 1
+                # waits here, after collecting and verifying, for the root's reveal
+                # of E - 1 and rebuilds from it before scoring (_v5_catch_up),
+                # instead of spending the epoch on a spec that cannot match.
+                if v5_node is not None and not v5_node.root:
+                    caught = _v5_catch_up(
+                        v5_node, epoch_index=epoch_index,
+                        first_epoch=v5_block // blocks_per_epoch, reference_dir=reference_dir,
+                        v51_block=v51_block,
+                        sync=lambda: _sync_reference(
+                            role, netuid, required=False, budget_s=60.0,
+                            since=epoch_index - CHAMPION_WINDOW_EPOCHS - 2,
+                            subtensor=subtensor),
+                        current_block=subtensor.get_current_block,
+                        until_block=_v5_catch_up_until(boundary_block, blocks_per_epoch))
+                    if caught is not None:
+                        v5_exam = v5_node.exam_for(epoch_index)
+                    _v5_refuse_stale(v5_node, epoch_index=epoch_index,
+                                     first_epoch=v5_block // blocks_per_epoch,
+                                     remix=(v5_embedder is not None and _v51_epoch(
+                                         protocol_version, epoch_index + 2, v51_block)))
                 v2_result, uids, weights, v5_commit = _v5_score(
                     v5_node, epoch_index=epoch_index, nonce=nonce, exam=v5_exam,
                     state=v4_menu.state, verified_proofs=verified_proofs,
@@ -2629,12 +2650,18 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         # retry that succeeds reaches the step above, which finds the weights
         # on chain or tries again. Not before the boundary block and the
         # metagraph were read: the step has no epoch to act on.
+        # v0.13.0: when the failure came after the failed epoch's weights deadline
+        # (a late failure, the next boundary already passed), the step is for the
+        # epoch the chain is in now (_inference_after_failure), so a validator that
+        # keeps failing still sets mechanism 1 every epoch.
+        target = _inference_after_failure(epoch_failed, inference_epoch, subtensor,
+                                          blocks_per_epoch)
         waited = 0.0
-        if _inference_due_after_failure(epoch_failed, inference_epoch, inference_stepped_failed):
-            inference_stepped_failed = inference_epoch[0]
+        if _inference_due_after_failure(epoch_failed, target, inference_stepped_failed):
+            inference_stepped_failed = target[0]
             waited, inference_retry = _inference_step(
-                subtensor, wallet, netuid, inference_epoch[1], metagraph, live,
-                inference_epoch[0], blocks_per_epoch, schedule=schedule_tracker)
+                subtensor, wallet, netuid, target[1], metagraph, live,
+                target[0], blocks_per_epoch, schedule=schedule_tracker)
 
         if once:
             break
@@ -4344,6 +4371,64 @@ def _v5_resync(node, *, epoch_index: int, first_epoch: int, reference_dir: str |
     return done
 
 
+def _v5_catch_up_until(boundary_block: int, blocks_per_epoch: int) -> int:
+    """The last block a follower that missed epoch E - 1 waits to (_v5_catch_up):
+    three quarters into epoch E. Collection is at boundary + 1/2 (180 of 360 blocks on
+    finney), and the root's reveal of E - 1 appears about 200 blocks in (it is published
+    one epoch after it is written, after the root's own collection); waiting to 270
+    leaves 85 blocks (about 17 minutes) before the weights deadline (boundary + 355) for
+    scoring, the spec (the root's embeddings artifact is published by then, so the
+    embedder's fetch, bounded by its wait_s of 1500 s, returns at once) and the weights."""
+    return int(boundary_block) + (3 * int(blocks_per_epoch)) // 4
+
+
+def _v5_catch_up(node, *, epoch_index: int, first_epoch: int, reference_dir: str | None,
+                 v51_block: int | None, sync, current_block, until_block: int,
+                 sleep=time.sleep, poll_s: float = 30.0) -> bool | None:
+    """v0.13.0, operational (a follower only): when this node did not run epoch E - 1
+    (V5Node.stale) and the start-of-epoch rebuild found no root reveal of E - 1, poll
+    the root's reveals (`sync()`, then _v5_resync) every `poll_s` seconds until the
+    node is in step or `current_block()` reaches `until_block`. None: nothing to do
+    (not stale); True: rebuilt; False: still stale (the caller proceeds as before).
+    What is scored is unchanged: only when the follower does the work."""
+    if node.root or not node.stale(epoch_index, first_epoch):
+        return None
+    started, polls = time.monotonic(), 0
+    while True:
+        polls += 1
+        try:
+            sync()
+        except Exception as e:  # noqa: BLE001 - a failed fetch: try again until the budget
+            logger.warning("Catching up: the root's reveals could not be fetched (%s: %s)",
+                           type(e).__name__, e)
+        _v5_resync(node, epoch_index=epoch_index, first_epoch=first_epoch,
+                   reference_dir=reference_dir, v51_block=v51_block)
+        if not node.stale(epoch_index, first_epoch):
+            logger.info("Caught up: v5 state rebuilt from the root's reveal of epoch %d after "
+                        "%d poll(s), %.0f s", epoch_index - 1, polls, time.monotonic() - started)
+            return True
+        if int(current_block()) >= int(until_block):
+            logger.warning("Catching up: the root's reveal of epoch %d did not arrive by block "
+                           "%d (%d poll(s)); scoring as before", epoch_index - 1, until_block,
+                           polls)
+            return False
+        sleep(poll_s)
+
+
+def _v5_refuse_stale(node, *, epoch_index: int, first_epoch: int, remix: bool) -> None:
+    """v0.13.0, operational: a follower whose v5 state is still not the state after
+    epoch E - 1 when it would score E, with the exam remix on (the next spec is drawn
+    on embeddings agreed with the root), cannot build the root's spec: the questions
+    of the spec it did not see are not in `used`, so the draw differs and the agreed
+    embeddings refuse it at the end of scoring (V5EmbeddingsMissing). Refused here,
+    before the work, with the same outcome: not scored here this epoch."""
+    if remix and not node.root and node.stale(epoch_index, first_epoch):
+        raise V5EmbeddingsMissing(
+            f"epoch {epoch_index}: this follower did not run epoch {epoch_index - 1} and the "
+            "root's reveal of it is not held, so its exam spec cannot be the root's; not "
+            "scored here (it rebuilds from the root's reveals at the next epoch)")
+
+
 def _v5_expected(state, *, epoch_index: int, nonce: bytes, pool: list, hotkey: str, spec, plan,
                  v511_block: int | None = None):
     """What one hotkey's v5 proof must hold this epoch (tee/verify.expected_v5):
@@ -5937,6 +6022,28 @@ def _run_paused(subtensor, wallet, netuid: int, metagraph, live: bool, blocks_pe
         if once:
             return
         sleep(60)
+
+
+def _inference_after_failure(epoch_failed: bool, inference_epoch, subtensor,
+                             blocks_per_epoch: int):
+    """The (epoch index, boundary block) mechanism 1 is stepped for after a failed
+    router epoch: the failed epoch's, unless the chain is already past that epoch's
+    weights deadline (_weights_deadline), in which case the epoch it is in now (its
+    step would refuse the failed one: too late). None when there is nothing to step
+    for. Never raises (a failed block read keeps the failed epoch)."""
+    if not epoch_failed or inference_epoch is None:
+        return inference_epoch
+    try:
+        from fugal_subnet.benchmarks.slicer import epoch_index_for_block
+
+        now = int(subtensor.get_current_block())
+        if now > _weights_deadline(int(inference_epoch[0]), blocks_per_epoch):
+            e = epoch_index_for_block(now, blocks_per_epoch)
+            if e > int(inference_epoch[0]):
+                return (e, e * int(blocks_per_epoch))
+    except Exception:  # noqa: BLE001 - mechanism 1 must never cost the router's epoch
+        pass
+    return inference_epoch
 
 
 def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_failed) -> bool:

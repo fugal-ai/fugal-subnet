@@ -820,6 +820,7 @@ def _fetch_stored_pool_v5(target: str) -> list[dict] | None:
         _verify_against_manifest_v5(pool)
         if not arena_sets.has_rows(pool):
             raise ValueError("it is not the stored pool (an item has no stored row)")
+        os.chmod(tmp, 0o644)              # as a file the loader writes (mkstemp makes 0600)
         os.replace(tmp, target)
         tmp = ""
     except Exception as e:  # noqa: BLE001 - any failure: discard and build, as before

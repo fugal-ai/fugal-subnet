@@ -939,6 +939,12 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         v511_fn = getattr(_cfg, "v5_1_1_block", None)
         v511_block = (v511_fn(genesis) if callable(v511_fn) and v51_block is not None
                       else None)
+        # v0.13.0: the block protocol v5.2 applies from (v5_rules: the timeout rule,
+        # the bar and its pay, the re-seed, the rule prices, the reworded pool);
+        # never without a v5.1.1 block. None: every v5.2 rule is off.
+        v52_fn = getattr(_cfg, "v5_2_block", None)
+        v52_block = (v52_fn(genesis) if callable(v52_fn) and v511_block is not None
+                     else None)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
     _check_v3_blocks_aligned(v3_block, odds_block, EPOCH_INTERVAL, menu_b_blk, v4_block)
@@ -964,6 +970,13 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 if v5_fix_block is not None and v51_block < v5_fix_block:
                     raise ValueError(f"the v5.1 block {v51_block} is before the v5 commit-block "
                                      f"fix block {v5_fix_block}")
+            if v52_block is not None:
+                validate_activation_block(v52_block, blocks_per_epoch(EPOCH_INTERVAL))
+                # Equal is allowed for a local chain that switches everything at once;
+                # finney's (scripts/set_v5_2_block.py) is strictly after v5.1.1's.
+                if v52_block < v511_block:
+                    raise ValueError(f"the v5.2 block {v52_block} is before the v5.1.1 "
+                                     f"block {v511_block}")
         except ValueError as e:
             raise click.ClickException(f"v5 activation block: {e}") from e
     if v5_block is not None:
@@ -977,6 +990,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         if v511_block is not None:
             logger.info("Protocol v5.1.1 (v0.11.1): from the first epoch whose boundary is at "
                         "or after block %d", v511_block)
+        if v52_block is not None:
+            logger.info("Protocol v5.2 (v0.13.0): from the first epoch whose boundary is at "
+                        "or after block %d", v52_block)
     if v4_block is not None:
         logger.info("Protocol v4: from the first epoch whose boundary is at or after block %d "
                     "(not a finney release: a test or local-chain override)", v4_block)

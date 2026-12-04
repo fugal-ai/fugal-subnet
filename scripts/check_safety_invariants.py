@@ -1797,6 +1797,8 @@ MINER_COMPOSE_BLOCKS = (
     # v0.11.0: the TD keys v5.1's pool, coverage and grading on this block.
     ("FUGAL_V5_1_BLOCK", "FINNEY_V5_1_BLOCK"),
     ("FUGAL_V5_1_1_BLOCK", "FINNEY_V5_1_1_BLOCK"),
+    # v0.13.0: the TD keys v5.2's pool version and starting menu on this block.
+    ("FUGAL_V5_2_BLOCK", "FINNEY_V5_2_BLOCK"),
 )
 
 
@@ -3133,9 +3135,11 @@ def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
                 (package / "config.py").read_text(encoding="utf-8"))}
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
-            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0) come after v5's.
+            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0)
+            # come after v5's.
             if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
-                                   "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK") \
+                                   "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK",
+                                   "FINNEY_V5_2_BLOCK") \
                     and earlier is not None and block <= int(earlier):
                 out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")

@@ -583,6 +583,7 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         "FINNEY_V5_1_BLOCK", "V5_1_BLOCK_ENV", "V5_1_BLOCK_MALFORMED",
         "FINNEY_V5_1_1_BLOCK", "V5_1_1_BLOCK_ENV", "V5_1_1_BLOCK_MALFORMED",
+        "FINNEY_V5_2_BLOCK", "V5_2_BLOCK_ENV", "V5_2_BLOCK_MALFORMED",
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         "IMPLAUSIBLE_VAR_FACTOR_V5_1",
         "ARENA_A_REF_V5", "EXAM_QUESTIONS_V5", "EXAM_BASELINE_QUESTIONS_V5", "EXAM_VOTES_V5",
@@ -611,6 +612,8 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "HEAD_LAM_MAX", "Y_SCALE", "FAILED_CELL_MIN_VOTERS", "_NO_PICK"),
     # v0.11.0: v5.1's dense coverage (dense_coverage; INVARIANTS.md)
     "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
+    # v0.13.0 (v5.2): a failed call's outcome (call_outcome; from the v5.2 block)
+    "fugal_subnet.call_outcome": ("TIMEOUT_SLACK_MS_V5_2", "PROVISIONAL_CALL_DEADLINE_S_V5_2"),
 }
 # v0.12.0: head format 2, the row-norm caps and the trial (head_v2; from protocol
 # v5.1.1's block, so v5 only, registered by consensus_v5). A v4 epoch loads no
@@ -811,6 +814,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.benchmarks.mmlu": ("35614e83f6cc1105", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.v2_sets": ("688a22339353c2e5", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.v3_sets": ("9aff5afe74f4321e", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): a failed call's outcome; its two constants are v5 only
+    # (NOT_V4), registered by consensus_v5.
+    "fugal_subnet.call_outcome": ("f9f65e3638639aaa", "4f53cda18c2baa0c"),
     "fugal_subnet.chain_proposals": ("5eff42c0edb6c03c", "4f53cda18c2baa0c"),
     "fugal_subnet.champion": ("1ce6bc87921a5bf0", "4f53cda18c2baa0c"),
     "fugal_subnet.code_gate": ("2745c98ee9a82e5e", "4f53cda18c2baa0c"),
@@ -836,6 +842,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # mechanism 1 only, in no digest)
     # and (v0.11.0) FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, V5_1_BLOCK_MALFORMED
     # and (v0.11.1) FINNEY_V5_1_1_BLOCK, V5_1_1_BLOCK_ENV, V5_1_1_BLOCK_MALFORMED
+    # and (v0.13.0) FINNEY_V5_2_BLOCK, V5_2_BLOCK_ENV, V5_2_BLOCK_MALFORMED
     # (protocol v5.1's block: v5 only, registered by consensus_v5)
     # and (v0.11.0, v5.1's seat) N_MIN_V5_1, SEAT_REVERTED_MAX_V5_1 (v5 only)
     # and (v5.1) IMPLAUSIBLE_VAR_FACTOR_V5_1 (the plausibility test's noise
@@ -847,7 +854,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and (v0.12.0) HEAD_ROW_NORM_CAP_LINEAR, HEAD_ROW_NORM_CAP_HIDDEN,
     # HEAD_V2_TRIAL_EPOCHS (head format 2's caps and trial: v5 only, from the
     # v5.1.1 block, registered by consensus_v5)
-    "fugal_subnet.config": ("ca20373360625c11", "2b9b61905b4c5c4f"),
+    "fugal_subnet.config": ("fb2b09d4061046da", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by

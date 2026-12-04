@@ -441,6 +441,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
                     "a epoch; the --v4-challenge options are not used from then on",
                     int(v5_block), int(v5_block) // blocks_per_epoch,
                     _td_v5_coverage_calls())
+        v52_block = _v5_2_block(genesis)
+        if v52_block is not None:
+            logger.info("Protocol v5.2 (v0.13.0): from the first epoch whose boundary is at or "
+                        "after block %d (epoch %d)", v52_block, v52_block // blocks_per_epoch)
 
     # The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): the TD folds
     # the root's schedule pointer at every boundary, as validators do, and
@@ -1340,6 +1344,19 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
                            # v0.12.0: the head rules (format 2, row caps) from v5.1.1's block
                            v511_block=(cfg.v5_1_1_block(genesis)
                                        if cfg.v5_1_block(genesis) is not None else None))
+
+
+def _v5_2_block(genesis):
+    """Protocol v5.2's block on this chain (config.v5_2_block), or None: off. Read
+    only with a v5.1.1 block (itself only with a v5.1 block), as validators read it."""
+    from fugal_subnet import config as cfg
+
+    if cfg.v5_1_block(genesis) is None or cfg.v5_1_1_block(genesis) is None:
+        return None
+    try:
+        return cfg.v5_2_block(genesis)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
 
 
 def _protocol_of_boundary(genesis):

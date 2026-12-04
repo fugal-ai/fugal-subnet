@@ -53,6 +53,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         # v0.11.0: protocol v5.1 from this block (v5_rules)
         "FINNEY_V5_1_BLOCK",
         "FINNEY_V5_1_1_BLOCK",
+        # v0.13.0: protocol v5.2 from this block (v5_rules; None until a release sets it)
+        "FINNEY_V5_2_BLOCK",
         # v5.1's seat: the minimum paired questions and the reverted heads kept
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         # v5.1: the plausibility test's noise floor (v5_epoch.implausible)
@@ -94,6 +96,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     "fugal_subnet.exam_v5": ("FAILED_CELL_MIN_VOTERS",),
     # v0.11.0: the v5.1 switch (its block is FINNEY_V5_1_BLOCK, above).
     "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
+    # v0.13.0 (v5.2): a failed call counts against the model only when it timed out:
+    # the slack before the deadline and the provisional entry's per-attempt deadline.
+    "fugal_subnet.call_outcome": ("TIMEOUT_SLACK_MS_V5_2", "PROVISIONAL_CALL_DEADLINE_S_V5_2"),
     # v0.11.0 (v5.1): a failed call is priced at what it could have produced
     # while it ran (honest_cost.ran_tokens).
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),

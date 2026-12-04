@@ -1819,6 +1819,8 @@ CONSENSUS_ENV_INPUTS_V5 = (
     "FUGAL_V5_1_BLOCK",
     # Off finney only: the v5.1.1 block (finney compiles FINNEY_V5_1_1_BLOCK).
     "FUGAL_V5_1_1_BLOCK",
+    # Off finney only: the v5.2 block (finney compiles FINNEY_V5_2_BLOCK).
+    "FUGAL_V5_2_BLOCK",
     # Off finney only: where the schedule fold starts (finney compiles
     # FINNEY_SCHEDULE_FROM_BLOCK; docs/decisions/SIGNED_SCHEDULE.md).
     "FUGAL_SCHEDULE_FROM_BLOCK",
@@ -1925,6 +1927,25 @@ if _v5_1_1:
         V5_1_1_BLOCK_ENV = int(_v5_1_1)
     else:
         V5_1_1_BLOCK_MALFORMED = _v5_1_1
+# v0.13.0, protocol v5.2 (the owner's decisions of 2026-12-04; fugal_subnet/v5_rules.py
+# lists the rules and the clock each reads): from this block (an epoch boundary at or
+# after FINNEY_V5_1_1_BLOCK) a failed call counts against a model only when it timed
+# out (call_outcome), the seat pays only a router proven against the bar, the menu is
+# re-seeded, the menu rules read timeouts and RouterArena's pricing rule, and the pool
+# carries its own instruction wording. Before it every v5.1 epoch replays as published.
+# None until a release compiles it: every v5.2 rule is off. Another chain reads
+# FUGAL_V5_2_BLOCK. The miner's TD reads it too (the pool version and the starting
+# menu), so its compose carries it (check_safety_invariants.MINER_COMPOSE_BLOCKS).
+FINNEY_V5_2_BLOCK: int | None = None
+_v5_2 = os.getenv("FUGAL_V5_2_BLOCK", "").strip()
+V5_2_BLOCK_ENV: int | None = None
+V5_2_BLOCK_MALFORMED: str | None = None
+if _v5_2:
+    _v5_2_digits = _v5_2[1:] if _v5_2.startswith("-") else _v5_2
+    if _v5_2_digits.isascii() and _v5_2_digits.isdigit():
+        V5_2_BLOCK_ENV = int(_v5_2)
+    else:
+        V5_2_BLOCK_MALFORMED = _v5_2
 # --- v5.1 seat constants (seat_v5) ---
 # v5.1 (owner, 2026-11-29; docs/decisions/OWNER_DECISIONS.md): every seat
 # comparison (a take, a holder's update, its fallback, the bound over B*) is
@@ -2081,6 +2102,16 @@ def v5_1_1_block(genesis_hash: str | None) -> int | None:
         raise ValueError(f"FUGAL_V5_1_1_BLOCK={V5_1_1_BLOCK_MALFORMED!r} is not a block number")
     return _chain_block(genesis_hash, FINNEY_V5_1_1_BLOCK, V5_1_1_BLOCK_ENV,
                         "FUGAL_V5_1_1_BLOCK")
+
+
+def v5_2_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5.2 (v0.13.0: the timeout rule, the bar and its pay, the
+    re-seeded menu, the rule prices, the reworded pool) applies from
+    (FINNEY_V5_2_BLOCK on finney; FUGAL_V5_2_BLOCK on any other chain), or None: every
+    v5.2 rule is off. Never without a v5.1.1 block (the callers resolve it only then)."""
+    if V5_2_BLOCK_MALFORMED is not None:
+        raise ValueError(f"FUGAL_V5_2_BLOCK={V5_2_BLOCK_MALFORMED!r} is not a block number")
+    return _chain_block(genesis_hash, FINNEY_V5_2_BLOCK, V5_2_BLOCK_ENV, "FUGAL_V5_2_BLOCK")
 
 
 def v5_commit_fix_block(genesis_hash: str | None) -> int | None:

@@ -82,3 +82,109 @@ def test_the_validator_refuses_a_v5_1_1_block_before_v5_1s():
     src = inspect.getsource(v)
     assert "if v511_block < v51_block:" in src
     assert "v511_block = (v511_fn(genesis) if callable(v511_fn) and v51_block is not None" in src
+
+
+# v0.13.0: protocol v5.2's block (the timeout rule, the bar and its pay, the re-seed,
+# the rule prices, the reworded pool). Unset: every v5.2 rule is off.
+def test_finney_compiles_no_v5_2_block_and_the_variable_may_not_move_it(monkeypatch):
+    assert config.FINNEY_V5_2_BLOCK is None
+    assert config.v5_2_block(config.FINNEY_GENESIS_HASH) is None
+    assert v5_rules.first_epoch(config.v5_2_block(config.FINNEY_GENESIS_HASH)) is None
+    monkeypatch.setattr(config, "V5_2_BLOCK_ENV", 720)
+    with pytest.raises(ValueError, match="FUGAL_V5_2_BLOCK"):
+        config.v5_2_block(config.FINNEY_GENESIS_HASH)
+    assert config.v5_2_block("0x" + "ab" * 32) == 720
+
+
+def test_a_malformed_v5_2_variable_is_refused_by_name(monkeypatch):
+    monkeypatch.setattr(config, "V5_2_BLOCK_MALFORMED", "soon")
+    with pytest.raises(ValueError, match="FUGAL_V5_2_BLOCK"):
+        config.v5_2_block("0x" + "ab" * 32)
+
+
+def test_the_v5_2_variable_sets_the_block_on_another_chain():
+    """FUGAL_V5_2_BLOCK, read at import as every block variable is: another chain
+    takes it, finney refuses it (its block is the release's), garbage is refused."""
+    import subprocess
+    import sys
+
+    code = ("from fugal_subnet import config as c, v5_rules as r\n"
+            "b = c.v5_2_block('0x' + 'ab' * 32)\n"
+            "print(b, r.first_epoch(b, name='v5.2'))\n"
+            "try:\n    c.v5_2_block(c.FINNEY_GENESIS_HASH)\nexcept ValueError:\n"
+            "    print('finney refuses')\n")
+    import os
+    bpe = v5_rules.BLOCKS_PER_EPOCH
+    env = {**os.environ, "FUGAL_V5_2_BLOCK": str(7 * bpe)}
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True,
+                         text=True, check=True).stdout.split("\n")
+    assert out[0] == f"{7 * bpe} 7" and out[1] == "finney refuses"
+    env["FUGAL_V5_2_BLOCK"] = "soon"
+    bad = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert bad.returncode != 0 and "FUGAL_V5_2_BLOCK='soon'" in bad.stderr
+
+
+def test_v5_2_reuses_the_switch_functions_and_names_itself_in_a_refusal():
+    bpe = v5_rules.BLOCKS_PER_EPOCH
+    assert v5_rules.first_epoch(300 * bpe, name="v5.2") == 300
+    assert not v5_rules.active(299, 300 * bpe, name="v5.2")
+    assert v5_rules.active(300, 300 * bpe, name="v5.2")
+    assert not v5_rules.active(10**9, None, name="v5.2")
+    with pytest.raises(ValueError, match="the v5.2 block"):
+        v5_rules.first_epoch(300 * bpe + 1, name="v5.2")
+    with pytest.raises(ValueError, match="the v5.1 block"):     # the default wording is v5.1's
+        v5_rules.first_epoch(300 * bpe + 1)
+
+
+def test_the_v5_2_block_is_registered_and_off_while_unset():
+    """The v5 section records the block (None) and call_outcome's two constants; the
+    v4 section has none of them (test_consensus_v4_frozen holds its hash); an epoch
+    before v5.1 still carries no v5 section at all."""
+    from fugal_subnet import consensus_v4, consensus_v5, fingerprint
+
+    c = consensus_v5.constants()
+    assert c["fugal_subnet.config:FINNEY_V5_2_BLOCK"] is None
+    assert c["fugal_subnet.call_outcome:TIMEOUT_SLACK_MS_V5_2"] == 1000
+    assert c["fugal_subnet.call_outcome:PROVISIONAL_CALL_DEADLINE_S_V5_2"] == 300
+    assert "FUGAL_V5_2_BLOCK" in config.CONSENSUS_ENV_INPUTS_V5
+    assert consensus_v5.problems() == [] and consensus_v4.problems() == []
+    v4 = consensus_v4.section()["constants"]
+    assert not any("V5_2" in k for k in v4)
+    assert "v5" not in fingerprint.environment_fingerprint(protocol_version=5)
+
+
+def test_the_validator_and_miner_resolve_v5_2_only_on_top_of_v5_1_1():
+    import inspect
+
+    import neurons.miner as m
+    import neurons.validator as v
+    src = inspect.getsource(v)
+    assert "v52_block = (v52_fn(genesis) if callable(v52_fn) and v511_block is not None" in src
+    assert "if v52_block < v511_block:" in src
+    assert '"Protocol v5.2 (v0.13.0): from the first epoch whose boundary is at "' in src
+    assert m._v5_2_block(config.FINNEY_GENESIS_HASH) is None      # unset on finney
+
+
+def test_the_miner_compose_carries_the_v5_2_block_once_it_is_set(tmp_path):
+    import importlib.util
+    import types
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location(
+        "check_safety_invariants_v52", root / "scripts" / "check_safety_invariants.py")
+    chk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(chk)
+    assert ("FUGAL_V5_2_BLOCK", "FINNEY_V5_2_BLOCK") in chk.MINER_COMPOSE_BLOCKS
+    d = tmp_path / "deploy" / "dstack"
+    d.mkdir(parents=True)
+    (d / "docker-compose.yaml").write_text(
+        "services:\n  miner:\n    environment:\n      - FUGAL_V5_1_1_BLOCK=9642240\n"
+        "    entrypoint:\n      - python\n      - --network\n      - finney\n")
+    errors: list[str] = []
+    chk.check_finney_compose_carries_compiled_blocks(
+        errors, root=tmp_path, cfg=types.SimpleNamespace(FINNEY_V5_2_BLOCK=None))
+    assert errors == []                                      # unset: not required
+    chk.check_finney_compose_carries_compiled_blocks(
+        errors, root=tmp_path, cfg=types.SimpleNamespace(FINNEY_V5_2_BLOCK=9680040))
+    assert len(errors) == 1 and "FUGAL_V5_2_BLOCK=(unset)" in errors[0]

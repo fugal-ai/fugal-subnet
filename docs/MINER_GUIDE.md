@@ -312,7 +312,9 @@ menu reachable from your account.
 **A lean starting menu.** The menu of the first v5.2 epoch is a pinned file
 shipped with the release (`data/menu_v5_2_seed.json`, about two dozen
 entries), whatever the menu before it held. Each entry keeps its id, request,
-token means and pick costs from the last published menu. Your head needs no
+token means and pick costs from the last published menu; a model never on a
+published menu starts with token means measured for the release (no pick
+costs until the first refresh). Your head needs no
 retraining for it: rows for ids not on the menu are ignored, and an entry you
 have no row for is never routed to.
 

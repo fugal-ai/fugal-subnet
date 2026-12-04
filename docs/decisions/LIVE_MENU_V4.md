@@ -637,7 +637,14 @@ whatever the root commits for R (`menu_state.reseed_state`). It is built by
 listing snapshot: each id is copied from its newest published menu where it
 is full (request, revision, answer limit, token means, pick-cost table), and
 priced by RouterArena's rule on the snapshot (7.1). An id that was never full
-on a published menu cannot be seeded; it comes in by proposal. The seed has
+on a published menu, or whose published request no longer routes, is seeded
+only as a new entry (`--new`, `data/menu_v5_2_new_entries.json`, measured by
+`scripts/experiments/measure_new_entries.py`): what a proposal for its request
+would be once its gates made it full (revision 1, the listing's answer limit,
+the rule price within the price step of its dearer pinned host's listed price,
+measured token means on at least 30 answered calls, no pick table), checked by
+the same rules the root's admission applies; otherwise it comes in by
+proposal. The seed has
 serial 0 and every entry is full from R (`joined_epoch` = `scored_from` = R),
 so nothing measured before R is read for it.
 

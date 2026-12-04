@@ -49,7 +49,9 @@ it every epoch replays exactly as v0.12.x published it (`FINNEY_V5_2_BLOCK`,
   are unchanged.
 - **A new starting menu at the block.** The menu of the first v5.2 epoch is the
   pinned `routing_data/menu_v5_2_seed.json` (about two dozen entries, each
-  copied from its last published entry) on every node, whatever is committed,
+  copied from its last published entry, or for a model never on a published
+  menu built as a proposal's request with token means measured for the
+  release) on every node, whatever is committed,
   and no join is admitted for that epoch. Entries it leaves out may be proposed
   back at once. The menu cap stays 64.
 - **Prices by RouterArena's rule.** From the menu after the block the root

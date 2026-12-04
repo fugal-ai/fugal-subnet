@@ -7168,8 +7168,19 @@ when the holder is not paid does every seat's share burn. Check:
    newest published menu where it was full (request, revision, answer limit,
    token means, pick table), priced by RouterArena's rule on the snapshot
    (below), with no proposer, and it must pass the caps and the compiled rules
-   under the signed list it names. An id never full on a published menu
-   cannot be seeded; it comes in by proposal. The seed's `retired` records are
+   under the signed list it names. An id never full on a published menu (or
+   whose published request no longer routes) is seeded only as a NEW entry
+   (`--new`, `data/menu_v5_2_new_entries.json`): exactly what a proposal for
+   its request would be once its gates made it full (revision 1, the
+   listing's answer limit, the rule price within `MENU_PRICE_STEP` of its
+   dearer pinned host's listed price, its token means measured on at least
+   `TOKEN_MIN_PAIRS` answered calls of the v5.2 exam, no pick table), and it
+   must pass what the root's admission checks (`chain_proposals._verdict`:
+   every pinned host listed with an answer limit, the listed price under the
+   ceiling, a reasoning effort every pinned host takes, `menu_rules.
+   check_request` under the signed list and the listing's limits), or it is
+   refused by the rule's code (`tests/test_seed_new_entries.py`). The seed's
+   `retired` records are
    the newest published menu's less the seeded ids, so an entry the seed
    leaves out has no record and may be proposed again at once. Coldkey
    cooldowns are not carried (the seed ships in the public package and holds

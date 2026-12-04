@@ -92,7 +92,9 @@ today (for example `anthropic/claude-fable-5.2@low`, `openai/gpt-6.1-sol@high`).
   pinned file shipped with the release (`data/menu_v5_2_seed.json`, about
   two dozen entries), not the menu before it. Every validator and every
   miner's TD uses it for that epoch. Each entry keeps the measurements it had
-  on the last published menu (its request, token counts and pick costs). No
+  on the last published menu (its request, token counts and pick costs); a
+  model that was never on a published menu starts with token counts measured
+  for the release, on a request built and checked as a proposal's would be. No
   model joins in that first epoch; proposals wait for the next boundary. A
   model the starting menu leaves out has no cooldown: any miner may propose
   it again at once. The menu's limit stays 64 entries.

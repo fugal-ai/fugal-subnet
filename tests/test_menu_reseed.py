@@ -425,8 +425,8 @@ def test_the_shipped_seed_is_a_start_the_readers_take_and_priced_by_the_rule(mon
     assert ms.check_caps(seed) is None
     allow = mp.ListBook(None).get(mr.KIND_MENU_ALLOWLIST, seed.labs)
     assert allow is not None and ms.check_rules(seed, allow) is None
-    listing = json.loads((root / "data" / "observations" /
-                          "openrouter_endpoints_2026-12-04.json").read_text(encoding="utf-8"))
+    # The snapshot the builder prices from by default (every seeded model is in it).
+    listing = json.loads(Path(_builder().DEFAULT_LISTING).read_text(encoding="utf-8"))
     pages = {p["model"]: p["raw"].encode("utf-8") for p in listing["pages"]}
     for e in seed.entries:
         got = ra_pricing.rule_price(e.model, ra_pricing.endpoints_of_page(pages[e.model], e.model))

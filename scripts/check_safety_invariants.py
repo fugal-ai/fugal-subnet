@@ -268,8 +268,14 @@ PINNED_MENU_V4_SEED_SHA256 = (
 #   36a5812d...  2026-12-04, DRAFT (lane M): 21 entries, from the root's reveals
 #                e26628-e26803 and openrouter_endpoints_2026-12-04.json. Rebuilt
 #                and re-pinned at freeze (`--release` runs the builder's check).
+#   b7825260...  2026-12-04, DRAFT: 23 entries, the 21 plus z-ai/glm-5.4@medium and
+#                minimax/minimax-m4@medium (both full on the newest published menu,
+#                e26805), priced from openrouter_endpoints_2026-12-04T1850Z.json (the
+#                first snapshot's 27 models and the new-entry candidates; every price of
+#                the 21 unchanged). Entries with no published history (`--new`,
+#                data/menu_v5_2_new_entries.json) are added at freeze.
 PINNED_MENU_V5_2_SEED_SHA256 = (
-    "36a5812d6f108e7e1f83dccb2d4f39ecf04e1b384659bc6f5502766cb227181f"
+    "b782526026a4bcde516315a5ced92ddde424828822d460cbd8978f507f7e5646"
 )
 # Protocol v4's question mix (data/pool_mix_v4.json; identical copy in
 # fugal_subnet/routing_data/): the share of the scored slice and of

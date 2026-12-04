@@ -100,7 +100,9 @@ OUT_DATA = ROOT / "data" / "menu_v5_2_seed.json"
 OUT_PACKAGE = ROOT / "fugal_subnet" / "routing_data" / "menu_v5_2_seed.json"
 LISTING_FORMAT = "openrouter-endpoints-snapshot-v1"
 LISTING_SOURCE = "https://openrouter.ai/api/v1/models/{model}/endpoints"
-DEFAULT_LISTING = ROOT / "data" / "observations" / "openrouter_endpoints_2026-12-04.json"
+# The listing snapshot the seed is priced from (2026-12-04T18:50:54Z: the 27 models of the
+# first snapshot and the new-entry candidates of scripts/experiments/measure_new_entries.py).
+DEFAULT_LISTING = ROOT / "data" / "observations" / "openrouter_endpoints_2026-12-04T1850Z.json"
 DEFAULT_NEW = ROOT / "data" / "menu_v5_2_new_entries.json"
 NEW_KEYS = frozenset({"id", "model", "reasoning", "provider", "quantization", "mean_in",
                       "mean_out", "token_pairs"})
@@ -130,6 +132,8 @@ SEED_IDS = (
     "qwen/qwen4-max@low",
     "anthropic/claude-sonnet-5.5@high",
     "anthropic/claude-opus-5.5@high",
+    "z-ai/glm-5.4@medium",
+    "minimax/minimax-m4@medium",
 )
 
 

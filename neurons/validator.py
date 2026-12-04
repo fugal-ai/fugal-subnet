@@ -1436,7 +1436,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             root_hotkey=root_hotkey, reveal_delay=reveal_delay, live=live,
             blocks_per_epoch=blocks_per_epoch, v4_block=v4_block, state_path=STATE_PATH,
             reveal_bucket=REVEAL_BUCKET, root_hotkeys=_cfg.root_hotkeys_v4(on_finney),
-            status=v4_status, wallet=wallet, v511_block=v511_block)
+            status=v4_status, wallet=wallet, v511_block=v511_block, v52_block=v52_block,
+            reference_dir=reference_dir)
     # Protocol v4's published set (fugal_subnet/memo_sync.py): held beside the
     # state, brought forward at every v4 boundary, folded from each reveal
     # this validator writes; the root publishes the snapshots its reveals name.
@@ -2412,7 +2413,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     served=sorted({str(getattr(p, "hotkey", "")) for p in verified_proofs.values()
                                    if getattr(p, "hotkey", "")}),
                     join_audit=v4_join_audit,
-                    ran_cost=_v51_epoch(protocol_version, epoch_index, v51_block))
+                    ran_cost=_v51_epoch(protocol_version, epoch_index, v51_block),
+                    # v0.13.0 (v5.2): from R a summary's cost estimates count only
+                    # the failed calls that timed out (menu_inputs.ran_cells).
+                    timeouts_from=_v52_first_epoch(v52_block))
 
             def write_reveal(v4_fields):
                 return reveal_epoch(
@@ -3692,7 +3696,8 @@ def _v4_due_refusal(menu_node, live: bool) -> str | None:
 def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_hotkey,
                    reveal_delay: int, live: bool, blocks_per_epoch: int, v4_block: int,
                    state_path: str, reveal_bucket: str, root_hotkeys=None, status=None,
-                   wallet=None, v511_block: int | None = None):
+                   wallet=None, v511_block: int | None = None, v52_block: int | None = None,
+                   reference_dir: str | None = None):
     """The v4 menu node (and, on the root, its publisher), after the startup
     refusals of fugal_subnet/menu_publish.startup_refusals (_v4_refusals): a
     live validator that could not read or publish the menu in time does not
@@ -3746,6 +3751,13 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
         fetch=(lambda kind, sha: reveal_sync.fetch_signed_list(
             kind, sha, bucket=bucket, netuid=netuid)) if sources else None)
     book = mp.MenuBook(base)
+    # v0.13.0 (v5.2): R, the first epoch of the v5.2 block (None: off). The menu of R
+    # is the pinned v5.2 seed on every node (a reader rule: menu_rules.reseed_params),
+    # and the root's step from the menu of R + 1 follows v5.2's rules
+    # (menu_rules.v52_step_params: health, the join gate, the clean window, rule prices).
+    from fugal_subnet import v5_rules
+    reseed_at = v5_rules.first_epoch(v52_block) if v52_block is not None else None
+    reader_params = mr.reseed_params(mr.menu_params_v51(ms.READER_PARAMS, v511_block), reseed_at)
     node = mp.MenuNode(
         first_epoch=v4_block // blocks_per_epoch, book=book, lists=lists,
         read_commitment=lambda e: mp.read_menu_commitment(
@@ -3754,10 +3766,12 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
         if sources else None,
         # v0.12.6: and the step keeps an entry some coldkey still answers
         # (menu_rules.health_hold_params; no reader of a menu reads it).
-        step_params=(mr.health_hold_params(mr.menu_params_v51(step_params, v511_block))
+        step_params=(mr.v52_step_params(mr.health_hold_params(
+            mr.menu_params_v51(step_params, v511_block)), reseed_at)
                      if step_params is not None else None),
-        # v0.11.1: the gated menu rules (request updates, host tiers) from v5.1.1.
-        reader_params=mr.menu_params_v51(ms.READER_PARAMS, v511_block),
+        # v0.11.1: the gated menu rules (request updates, host tiers) from v5.1.1;
+        # v0.13.0: and the re-seed at R.
+        reader_params=reader_params,
         read_join=lambda e: mp.read_join_pointer(subtensor, netuid, hotkeys, e,
                                                  e * blocks_per_epoch),
         fetch_join=(lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid))
@@ -3801,10 +3815,19 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
     # v0.12.4: the root's publisher checks its own menu under the same gated rules as
     # every reader (host tiers, request updates from v5.1.1): without them it refused
     # the root's menu adopting the tiered list serial 2 (e00026788, 2026-12-03).
+    # v0.13.0: with the re-seed in its reader params, and the bytes of the rule
+    # listing its step priced from (MenuBook.bytes_of): without them a v5.2 menu
+    # that used rule prices is never committed.
     publisher = (mp.MenuPublisher(netuid=netuid, store=mp.GcsStore(reveal_bucket),
-                                  held=book.held, lists=lists,
-                                  params=mr.menu_params_v51(ms.READER_PARAMS, v511_block))
+                                  held=book.held, lists=lists, params=reader_params,
+                                  listing_bytes=book.bytes_of)
                  if root and reveal_bucket else None)
+    if not root:
+        # v0.13.0 (v5.2): a follower's audit recomputes the root's rule prices from the
+        # listing document the root's reveal k names, fetched by its sha256.
+        node.root_rule_listing = _v4_root_rule_listing(node, reference_dir=reference_dir)
+        node.fetch_listing = ((lambda h: mp.fetch_rule_listing(h, bucket=bucket, netuid=netuid))
+                              if sources else None)
     # The root's joins (fugal_subnet/join_step.py): its two commitment fields,
     # seeded from what the chain holds now, and its record of the join
     # pointers it committed.
@@ -4009,6 +4032,41 @@ def _v4_root_summaries(menu_node, *, root: bool, reference_dir: str | None,
         return got
 
     return mp.root_summaries(reference_dir, sha_of, check=menu_inputs.summary_from_dict)
+
+
+def _v4_root_rule_listing(menu_node, *, reference_dir: str | None):
+    """v0.13.0 (v5.2), a follower's `MenuNode.root_rule_listing`: epoch k -> the sha256 of
+    the rule listing document the root's reveal k names (menu_publish.
+    rule_listing_of_reveal), read from the root's reveals its sync brought into
+    `reference_dir`, each only when its bytes hash to the root's commitment for k (as
+    _v4_root_summaries). None without a source or a reveal."""
+    import hashlib
+
+    from fugal_subnet import menu_publish as mp
+    from fugal_subnet import reveal_sync
+    from fugal_subnet.benchmarks.slicer import epoch_id_for_block
+
+    if not reference_dir:
+        return None
+    ledger_path = reveal_sync.pointer_ledger_path(reference_dir)
+
+    def get(k: int) -> str | None:
+        eid = epoch_id_for_block(int(k))
+        try:
+            expect = reveal_sync.load_pointers(ledger_path).get(eid)
+            if expect is None and getattr(menu_node, "read_reveal_sha", None) is not None:
+                expect = menu_node.read_reveal_sha(int(k))
+            if expect is None:
+                return None
+            with open(os.path.join(reference_dir, eid, "reveal.json"), "rb") as f:
+                raw = f.read(mp.MAX_REVEAL_READ_BYTES + 1)
+            if len(raw) > mp.MAX_REVEAL_READ_BYTES or hashlib.sha256(raw).hexdigest() != expect:
+                return None
+            reveal = json.loads(raw)
+            return mp.rule_listing_of_reveal(reveal) if reveal.get("epoch_id") == eid else None
+        except Exception:  # noqa: BLE001 - no listing named: audited without rule prices
+            return None
+    return get
 
 
 def _v4_window_refusal(window_epochs: int, step_params) -> str | None:
@@ -4484,21 +4542,24 @@ def _v51_epoch(protocol_version: int, epoch_index: int, v51_block: int | None) -
     return int(protocol_version) >= 5 and v5_rules.active(epoch_index, v51_block)
 
 
-def _v52_start_entries(v52_block: int | None) -> tuple[str, ...]:
-    """The entry ids of protocol v5.2's starting menu (the re-seed at its first
-    epoch R), which the bar's ready latch waits for (v5_epoch.bar_step's
-    `start_entries`): () while v5.2 is off.
+def _v52_first_epoch(v52_block: int | None) -> int | None:
+    """R, the first epoch of protocol v5.2's block (v5_rules.first_epoch), or None: off."""
+    from fugal_subnet import v5_rules
 
-    TODO(v0.13.0 menu pass): return the ids of the pinned v5.2 seed
-    (fugal_subnet/routing_data/menu_v5_2_seed.json, through the menu_state loader
-    the menu lane adds beside load_seed). Until that seed exists this returns ()
-    for every block, so the latch waits for no starting entry: the bar is set at
-    the first epoch from R where some full entry has BASELINE_MIN_PAIRS grades.
-    The one place every validator path reads these ids (the rehearsal
-    scripts/rehearsal_v013.py replaces it with its own starting menu)."""
+    return None if v52_block is None else v5_rules.first_epoch(v52_block)
+
+
+def _v52_start_entries(v52_block: int | None) -> tuple[str, ...]:
+    """The entry ids of protocol v5.2's starting menu, the pinned v5.2 seed
+    (menu_state.reseed_state at R), which the bar's ready latch waits for
+    (v5_epoch.bar_step's `start_entries`): () while v5.2 is off. A pinned constant
+    of the release, read from the package, never from the chain; the one place every
+    validator path reads these ids."""
     if v52_block is None:
         return ()
-    return ()
+    from fugal_subnet import menu_state as ms
+
+    return tuple(e.id for e in ms.reseed_state(_v52_first_epoch(v52_block)).entries)
 
 
 class V5HeadsMissing(RuntimeError):
@@ -4870,7 +4931,8 @@ def _v4_menu_epoch(menu_node, menu_publisher, v4_menu, *, epoch_index: int, nonc
                    verified_proofs: dict, coldkey_of: dict, pooled, category_of: dict,
                    counted_heads, window_epochs: int, root: bool, uploader, reveal_delay: int,
                    netuid: int, commit, root_summaries=None, snapshot=None, served=(),
-                   join_audit=None, ran_cost: bool = False) -> tuple[dict, bool, object]:
+                   join_audit=None, ran_cost: bool = False, timeouts_from: int | None = None,
+                   fetch_listing=None) -> tuple[dict, bool, object]:
     """Protocol v4's menu work after scoring epoch k, before reveal k is
     written: (the reveal's menu fields, whether the due reveals were already
     published this epoch, and for the root a function that makes its menu
@@ -4900,9 +4962,17 @@ def _v4_menu_epoch(menu_node, menu_publisher, v4_menu, *, epoch_index: int, nonc
     never replaced. The root's reveal carries epoch k's summary.
     `snapshot` (the root's memo_sync.SnapshotPublisher): the published-set
     snapshot each due reveal names goes to the store before the commitment.
+    v0.13.0 (v5.2): `timeouts_from` (R, or None) is summarize_epoch's; the ROOT's
+    step reads RouterArena's rule prices from OpenRouter's public listing
+    (ra_pricing.read_rule_prices through `fetch_listing`, default
+    join_step.fetch_public_listing) when the step needs them
+    (menu_state.rule_prices_needed) and hands the prices and the listing document
+    to the step; a follower never reads the listing (its audit takes the root's
+    published document, MenuNode.root_rule_listing / fetch_listing).
     Never raises: the reveal and the weights do not wait on it."""
     from fugal_subnet import menu_publish as mp
     from fugal_subnet import menu_rules as mr
+    from fugal_subnet import menu_state as ms
     from fugal_subnet.commit_reveal import EPOCH_DIR
 
     inputs, summary_doc, rebuilt = None, None, ()
@@ -4915,7 +4985,7 @@ def _v4_menu_epoch(menu_node, menu_publisher, v4_menu, *, epoch_index: int, nonc
                       for uid in sorted(verified_proofs)]
             summary = menu_inputs.summarize_epoch(
                 epoch_index, state_k, proofs, pooled=pooled, category_of=category_of,
-                counted_heads=counted_heads, ran_cost=ran_cost)
+                counted_heads=counted_heads, ran_cost=ran_cost, timeouts_from=timeouts_from)
             summary_doc = menu_inputs.summary_to_dict(summary)
             menu_node.book.keep_summary(epoch_index, summary_doc)
             if root_summaries is not None:
@@ -4930,11 +5000,22 @@ def _v4_menu_epoch(menu_node, menu_publisher, v4_menu, *, epoch_index: int, nonc
             lists = menu_node.lists
 
             def inputs(start, _k=epoch_index, _state=state_k, _window=window, _proofs=tuple(proofs)):
+                rule = {}
+                params = menu_node.step_params
+                if root and params is not None and ms.rule_prices_needed(start, _k, params):
+                    # v0.13.0 (v5.2): the root alone reads the public listing, once per
+                    # step that needs it; the document goes with the step's inputs (its
+                    # bytes are kept and published before the menu is committed).
+                    from fugal_subnet import join_step, ra_pricing
+                    rr = ra_pricing.read_rule_prices(
+                        sorted({e.model for e in start.entries}),
+                        fetch_listing or join_step.fetch_public_listing)
+                    rule = {"rule_prices": rr.prices, "rule_listing": rr.document}
                 return menu_inputs.step_inputs(
                     start, _state, _window, _proofs, epoch=_k, nonce=nonce,
-                    lab_list=lists.newest(mr.KIND_MENU_ALLOWLIST), params=menu_node.step_params,
+                    lab_list=lists.newest(mr.KIND_MENU_ALLOWLIST), params=params,
                     category_of=category_of, device_list=lists.newest(mr.KIND_DEVICE_LIST),
-                    lab_list_in_force=lists.get(mr.KIND_MENU_ALLOWLIST, start.labs))
+                    lab_list_in_force=lists.get(mr.KIND_MENU_ALLOWLIST, start.labs), **rule)
         except Exception as e:  # noqa: BLE001 - no step inputs: no menu step this epoch
             inputs = None
             logger.error("The menu step inputs of epoch %d could not be built (%s: %s)",

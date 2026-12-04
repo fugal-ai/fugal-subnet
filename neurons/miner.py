@@ -273,7 +273,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
             "--head-path is required unless --await-provisioning is set"
         )
     if head_data is not None:
-        _startup_head_check(head_data, protocol, mock=mock, menu_b_block=menu_b_block)
+        _startup_head_check(head_data, protocol, mock=mock, menu_b_block=menu_b_block,
+                            v52_block=_v5_2_block(genesis) if protocol >= 5 else None)
     weights_hash = hashlib.sha256(head_data or b"").hexdigest()
 
     # The pool is consensus state: the slice is drawn from it, so the miner and
@@ -1214,10 +1215,26 @@ def _v4_session(subtensor, *, netuid: int, pool, first_epoch: int, blocks_per_ep
                                                  e * blocks_per_epoch),
         join_bytes=lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid),
         # v0.11.1: the gated menu rules (request updates, host tiers) from the
-        # v5.1.1 block, as every validator reads them (never without v5.1).
-        menu_params=mr.menu_params_v51(
-            ms.READER_PARAMS,
-            cfg.v5_1_1_block(genesis) if cfg.v5_1_block(genesis) is not None else None))
+        # v5.1.1 block, as every validator reads them (never without v5.1);
+        # v0.13.0: and the re-seed at v5.2's first epoch (menu_rules.reseed_params:
+        # the menu of R is the pinned v5.2 seed, with no joins).
+        menu_params=_v4_reader_params(genesis))
+
+
+def _v4_reader_params(genesis):
+    """The menu reader's params of the TD on this chain, as every validator's:
+    v5.1.1's gated rules from its block, and the v5.2 re-seed at its first epoch."""
+    from fugal_subnet import config as cfg
+    from fugal_subnet import menu_rules as mr
+    from fugal_subnet import menu_state as ms
+    from fugal_subnet import v5_rules
+
+    v52 = _v5_2_block(genesis)
+    return mr.reseed_params(
+        mr.menu_params_v51(ms.READER_PARAMS,
+                           cfg.v5_1_1_block(genesis) if cfg.v5_1_block(genesis) is not None
+                           else None),
+        v5_rules.first_epoch(v52) if v52 is not None else None)
 
 
 def _schedule_tracker(subtensor, *, netuid: int, genesis, blocks_per_epoch: int, state_dir):
@@ -2163,7 +2180,7 @@ def _is_unroutable(ip: str) -> bool:
     return addr.is_loopback or addr.is_unspecified
 
 
-def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
+def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=None):
     """Validate the head against the protocol this image serves, before any
     epoch's inference bill: better refused here than by every validator.
 
@@ -2179,6 +2196,10 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
     - v5 (v0.12.0): a format-2 head (head_v2) and the row-norm caps are read as
       validators read them from protocol v5.1.1's block; a format-2 head is
       accepted here with a warning, since its proofs verify only from that block.
+    - v5.2 (v0.13.0, `v52_block` set): the menu from v5.2's first epoch is the
+      pinned v5.2 seed (menu_state.reseed_state), so the head is checked against
+      it instead of the v4 seed: a head with no row for any seed entry routes
+      nothing from then on.
     """
     from fugal_subnet.head_odds import check_head_bounds
 
@@ -2187,7 +2208,12 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
         from fugal_subnet.head_eval import load_head_v4, v4_head_verdict
 
         rules = protocol >= 5 and _head_v2_format(head_data)
-        why = v4_head_verdict(head_data, menu_state.load_seed(), v2_rules=rules)
+        if v52_block is not None:
+            from fugal_subnet import v5_rules
+            start = menu_state.reseed_state(v5_rules.first_epoch(v52_block))
+        else:
+            start = menu_state.load_seed()
+        why = v4_head_verdict(head_data, start, v2_rules=rules)
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
         _head = load_head_v4(head_data, v2_rules=rules)

@@ -146,8 +146,31 @@ class Menus:
             self.cache[e] = s
         return self.cache[e]
 
-    def order(self) -> list[str]:
-        return sorted(set(self.pre.ids()) | set(self.seed.ids()))
+    def order(self) -> tuple[list[str], int]:
+        """(every id the heads have a row for, how many of them, from the start, are
+        ever a question's right entry): the fixture menu's ids, then the cheaper half of
+        the seed's (by price), then the rest of the seed's. A router that reads the right
+        entry then routes to cheap correct entries, so it beats the bar by a margin that
+        does not depend on the shipped seed's size or prices (with every seed entry
+        answerable, a seed of dear models left the holder's lead over the bar inside the
+        bound: the 28-entry seed of 2026-12-04)."""
+        pre = sorted(self.pre.ids())
+        seed = sorted(self.seed.entries, key=lambda e: (e.price_in + e.price_out, e.id))
+        cheap = [e.id for e in seed[:max(1, len(seed) // 2)]]
+        dear = [e.id for e in seed if e.id not in cheap]
+        return pre + cheap + dear, len(pre) + len(cheap)
+
+
+class Oracle(R12.Oracle):
+    """rehearsal_v012's oracle, the right entry of each question drawn among the first
+    `answerable` ids only (Menus.order)."""
+
+    def __init__(self, order, answerable: int):
+        super().__init__(order)
+        self.m = int(answerable)
+
+    def d(self, i: int) -> int:
+        return R12._h("d", i) % self.m
 
 
 # --- the world --------------------------------------------------------------------------------
@@ -166,8 +189,8 @@ class World:
         self.t, self.validator = t, validator
         self.v51, self.v511, self.v52 = blocks
         self.menus = Menus()
-        order = self.menus.order()
-        self.oracle = R12.Oracle(order)
+        order, answerable = self.menus.order()
+        self.oracle = Oracle(order, answerable)
         self.items = R12.make_pool(self.oracle, POOL_N)
         self.stored = list(self.items.values())
         self.emb = SimpleNamespace(aligned=self.oracle.rows_of_qids,

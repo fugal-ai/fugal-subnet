@@ -55,3 +55,19 @@ def test_the_startup_head_check_reads_the_v5_2_seed_with_the_block():
     with pytest.raises(click.ClickException, match="no row for any entry"):
         miner._startup_head_check(old, 5, mock=True, menu_b_block=None, v52_block=200 * BPE)
     miner._startup_head_check(old, 5, mock=True, menu_b_block=None, v52_block=None)
+
+
+def test_a_head_needs_a_row_for_one_seed_entry_not_for_every_one():
+    """The start-up check refuses a head only when it has no row for ANY entry of the
+    v5.2 seed (head_eval.v4_head_verdict): a head trained on the published menu, with no
+    row for the entries new in the seed, starts; those entries are just never picked."""
+    from neurons import miner
+
+    seed = ms.reseed_state(1)
+    published = {e.id for e in seed.entries if e.pick is not None}
+    new = [i for i in seed.ids() if i not in published]
+    assert new                                                # the shipped seed has some
+    old_only = _head(sorted(published)[:4])
+    miner._startup_head_check(old_only, 5, mock=True, menu_b_block=None, v52_block=200 * BPE)
+    miner._startup_head_check(_head(new[:1]), 5, mock=True, menu_b_block=None,
+                              v52_block=200 * BPE)

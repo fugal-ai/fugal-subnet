@@ -257,6 +257,115 @@ container inside a confidential VM.
 | `--v4-challenge` | `0` | Protocol v4 only [PAID when not 0]: the challenge the TD answers each epoch, 0 (none), 500 or 1000 questions (`FUGAL_V4_CHALLENGE`; below) |
 | `--check` | off | Run the startup checks (chain, protocol, v4 options and files, pool, code sandbox, registration), print the `READY:` line and exit (0 when ready); waits for no provisioning, embeds and serves nothing. Every start logs the same line (under v4: the seed, mix and list found, the published-set seed and the reveal it is observed through, the root's hotkey for the first v4 epoch, your proposal and challenge size, and whether the list the image ships allows your proposal) |
 
+### Moving to v0.13.0 (protocol v5.2, block TBD-v52-block, epoch TBD-v52-epoch)
+
+v0.13.0 is one restart: one new miner image and one switch block. Until the
+block the subnet runs exactly as today. From it, the rules below apply.
+`docs/HOW_IT_WORKS.md` explains them in plain words; `docs/INVARIANTS.md`
+states them exactly.
+
+**What to do.**
+
+1. **Wait for the validators' release.** A validator approves the new image
+   only once it runs v0.13.0 (its approved entries come from the frozen
+   composes in its checkout). The notice says when the release is out.
+2. **Redeploy the new image before the switch.** Deploy the signed
+   `image-v<date>` the notice names with its frozen compose, as for any
+   image ("Only the published image digest is approved", below), and push
+   your head and key as usual. The new image behaves exactly like the old one
+   until the block, so there is no reason to wait for it. **The old image's
+   proofs are refused from the first v5.2 epoch** ("Unapproved application
+   for this epoch"), and an old TD cannot follow the new starting menu
+   either, so a miner still on it earns nothing from the switch.
+3. **Let the first start load the pool.** At start the TD loads the
+   question pool, building it from the pinned public sources (Hugging Face)
+   when it holds no verified copy. This release's pool keeps each question's
+   source row, so the build takes a few minutes and a few GB of downloads.
+   Nothing is embedded at boot (see "The first boot loads the pool"). Your
+   router file needs no change.
+
+**Failed calls: refused calls give no vote.** From the block a failed call
+counts against the model only when it *timed out*: it ran to its deadline
+(600 seconds; 300 seconds per attempt for an entry still provisional on the
+epoch's menu) without an answer. A call that was refused or errored (a 401,
+402 or 403 from your account, a rate limit, a provider's gate) is no vote at
+all: not a wrong answer and no cost. A timeout counts only when at least half
+of the coldkeys that called that model in that epoch also timed out on it
+(one of one, one of two, two of three, two of four); otherwise it is left
+out too. An exam cell is a wrong answer only when every remaining referee
+timed out and those timeouts count.
+
+So **check your provider account settings.** Calls your account cannot make
+are not counted against the model, but they still cost you: a proof with
+more than 34% of its coverage calls failed is not counted that epoch
+(`picks_v4.failure_refusals`; calls to provisional entries are left out, and
+nothing is dropped in an outage epoch, when the median operator failed more
+than 30% of its calls). A miner that cannot make its calls is not a referee
+that epoch. Keep the key unlimited, the balance funded and every host on the
+menu reachable from your account.
+
+**A lean starting menu.** The menu of the first v5.2 epoch is a pinned file
+shipped with the release (`data/menu_v5_2_seed.json`, about two dozen
+entries), whatever the menu before it held. Each entry keeps its id, request,
+token means and pick costs from the last published menu. Your head needs no
+retraining for it: rows for ids not on the menu are ignored, and an entry you
+have no row for is never routed to.
+
+- **Models not on the starting menu come back by proposal** after the switch:
+  automatic proposals (on by default) or `--v4-proposal`, under the usual
+  rules and the 64-entry cap. No model joins in the first v5.2 epoch; a
+  proposal filed for it waits for the next boundary. An entry the starting
+  menu leaves out has no cooldown and may be proposed back at once.
+- **Joining needs one reliable caller.** A provisional entry's "answers"
+  check passes when at least one coldkey made at least 20 calls to it and at
+  least 95% of them were answered. The other join checks are unchanged.
+- **An entry leaves only when nobody can call it.** It is retired as
+  failing only when no coldkey had at least 5 of its calls answered in the
+  window (the last 12 counted epochs), while at least 2 coldkeys called it at
+  least 5 times. "Gone" is unchanged.
+
+**Prices by RouterArena's rule.** Each model is priced the way RouterArena
+prices it, from OpenRouter's public listing: standard tier only, the lab's own
+lowest price when the lab sells the model, otherwise the median over its hosts
+(4-bit hosts left out). Prices move at a refresh (every 20 epochs, at most
+4x up or down a refresh); a newly joined entry starts at its dearer pinned
+host's listed price and moves to the rule price when it becomes full. Your
+scored cost is still the menu price times the tokens your TD attests. Cost
+estimates (token means, pick costs) count a failed call only when it timed
+out.
+
+**The bar, and no pay during the warm-up.** From the block a router is
+measured against *the bar*: one full menu entry, the best by RouterArena's
+score among those with at least 100 grades made since the switch. It takes
+B\*'s place in every seat rule (a take, the holder's update, the fallback,
+pay), and it changes only when another entry is clearly better (a lead of
+about two standard errors), or at once when it leaves the menu or falls
+under 100 grades. Grades made before the switch are not used.
+
+- **Warm-up.** Until the bar is first set, nobody is paid (the whole
+  mechanism-0 miner weight burns) and the seat does not move: the holder and
+  history are kept and no router is compared. The bar is set as soon as
+  every starting-menu entry still on the menu has 100 new grades, or 16
+  epochs (about 19 hours) after the switch, whichever comes first.
+- **Then pay resumes for a router proven against the bar.** Only exams
+  graded against today's bar count toward that proof, so a bar change starts
+  the count again.
+- **A re-committed file with the same picks keeps its count.** A new head of
+  your coldkey whose picks are identical to your earlier head's on every
+  shared exam, over at least 200 such questions, is credited with the earlier
+  head's exam results instead of starting from zero. One exam where they
+  differ ends it.
+- **Empty seats burn.** Pay stays 85/10/5, scaled by 1/2. From the block each
+  seat is paid only its own share: an empty or unpaid seat's share burns
+  instead of going to the holder.
+
+**Our own question wording.** From the block the exam and coverage questions
+are asked in Fugal's own instruction wording instead of RouterArena's
+templates. The questions, their sources, the mix, the answer keys and the
+answer format each dataset asks for are unchanged, and `route_text` (the text
+a router reads) is byte for byte the same, so your router's picks do not
+change and it needs no retraining for the wording.
+
 ### Moving to v0.12.0: new models in about two epochs
 
 <!-- lane: fast joins; the integrator fills the block if it moves off v5.1.1's -->
@@ -908,7 +1017,18 @@ download and 7.5 is uploading ~825 MB to GCS — on a residential connection tha
 upload dominates. **Redeploys are about 4 minutes** once the GCP image exists,
 so the cost is paid once.
 
-### The first boot embeds the whole pool
+### The first boot loads the pool
+
+**From protocol v3 nothing is embedded at boot.** The pool's embeddings ship
+with the image as one pinned file (`data/embeddings/pool_v3.npz`, fetched and
+checked when the image is built), and the miner loads it and refuses any
+other (`neurons/miner.py`, `_load_pinned_embeddings`). Under protocol v5 the
+picks a router is scored on are computed by the validators, not by your TD.
+What a start still does is load the question pool: the TD builds it from the
+pinned Hugging Face revisions when it holds no verified copy, and verifies it
+against the pinned manifests either way. So a start needs Hugging Face unless
+a verified copy is at hand. The embedding pass described further down applies
+to protocol v1 and v2 images only.
 
 Do **not** set `FUGAL_BENCHMARK_POOL` in a production compose. The pool is
 consensus state: the miner loads the same manifest-pinned pool the validators
@@ -927,7 +1047,7 @@ only if it fails. A Hugging Face outage therefore stops only a TD whose volume
 is new: a fresh instance, or one recreated by `dstack-cloud deploy --delete`.
 **Bring your v2 TD up days before the flip**, not at it (see "How to move").
 
-Embedding a full pool can take hours. Historical measurements with the previous
+(Protocol v1 and v2 only.) Embedding a full pool can take hours. Historical measurements with the previous
 profile were about 13 hours on one thread and 7 h 39 m on four threads for
 ~21,500 questions. Those are **not measurements of the new 2048-token profile**.
 Use the [offline mechanism report](decisions/evaluation/success-contract/REPORT.md) and
@@ -1628,6 +1748,15 @@ influence it, and the cost rotates. Do not read a skipped epoch as a signal
 about your head.
 
 ### A failed model call scores as a wrong answer
+
+> **From protocol v5.2 (v0.13.0, block TBD-v52-block) this changes for the
+> calls your TD makes as a referee and for coverage.** A failed call counts
+> against the model only when it timed out and at least half of the coldkeys
+> that called that model that epoch also timed out on it; a refused or
+> errored call is no vote at all. Your account problems below therefore no
+> longer mark a model down, but they still cost you: a proof with more than
+> 34% of its coverage calls failed is not counted that epoch. See "Moving to
+> v0.13.0". The text below describes protocol v2.
 
 Your head is judged on whether the question got answered. A scored question
 whose model call still fails after the proxy's retries is recorded `failed` and

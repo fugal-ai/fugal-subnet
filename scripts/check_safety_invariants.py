@@ -274,8 +274,15 @@ PINNED_MENU_V4_SEED_SHA256 = (
 #                first snapshot's 27 models and the new-entry candidates; every price of
 #                the 21 unchanged). Entries with no published history (`--new`,
 #                data/menu_v5_2_new_entries.json) are added at freeze.
+#   70aa9231...  2026-12-04: 28 entries, the 23 plus five with no published history
+#                (data/menu_v5_2_new_entries.json: qwen/qwen4-35b-a3b@low,
+#                tencent/hy4-flash, google/gemini-3.5-flash-lite@low,
+#                z-ai/glm-5.3-flash@low, amazon/ergo-1.0; 40 measured calls each). It
+#                names the lab and host list serial 3 (93e3252a...), which this release
+#                ships. Built from the root's reveals e26628-e26803 and
+#                openrouter_endpoints_2026-12-04T1850Z.json.
 PINNED_MENU_V5_2_SEED_SHA256 = (
-    "b782526026a4bcde516315a5ced92ddde424828822d460cbd8978f507f7e5646"
+    "70aa923103437d1f7a709ecb74f53c7bd7b23c55ee2cbfe56c6506d050325bfb"
 )
 # Protocol v4's question mix (data/pool_mix_v4.json; identical copy in
 # fugal_subnet/routing_data/): the share of the scored slice and of

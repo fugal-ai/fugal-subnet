@@ -620,7 +620,18 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
     # v0.13.0 (v5.2): which frozen composes stay approved from v5.2's first epoch
     # (validator_setup.ApprovedByEpoch: the compose variable and the compose parser)
     "fugal_subnet.validator_setup": ("V5_2_COMPOSE_VARIABLE", "_COMPOSE_ENV"),
+    # v0.13.0 (v5.2, from its block): the join gate's fewest calls, the rule
+    # listing's reveal events and RouterArena's pricing rule (ra_pricing)
+    "fugal_subnet.menu_state": ("PROPOSAL_MIN_CALLS_V5_2",),
+    "fugal_subnet.menu_publish": ("RULE_LISTING_EVENT", "RULE_PRICE_EVENT"),
+    "fugal_subnet.ra_pricing": ("PICO", "FIRST_PARTY", "LOW_BIT", "MAX_PAGE_BYTES",
+                                "DOCUMENT_FORMAT", "MAX_DOCUMENT_BYTES", "_ENDPOINT_KEYS"),
 }
+# v0.13.0 (v5.2): where the v5.2 seed is read from. Its bytes are pinned
+# (consensus_v5.PINNED_FILES, check_safety_invariants); the path decides nothing.
+NOT_V4.setdefault("fugal_subnet.menu_state", {}).update({
+    "RESEED_PATH": "where the pinned v5.2 seed is read from (v5.2 only): its bytes are in the "
+                   "v5 section's pinned files; the path itself decides nothing"})
 # v0.12.0: head format 2, the row-norm caps and the trial (head_v2; from protocol
 # v5.1.1's block, so v5 only, registered by consensus_v5). A v4 epoch loads no
 # head under these rules (head_eval.load_head_v4's v2_rules stays False there).
@@ -905,11 +916,16 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.logging_setup": ("5589929081090786", "4f53cda18c2baa0c"),
     "fugal_subnet.memo_sync": ("cc229d7269dec539", "4f53cda18c2baa0c"),
     "fugal_subnet.memo_v4": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
-    "fugal_subnet.menu_publish": ("32ae87c52a8e7157", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): RULE_LISTING_EVENT, RULE_PRICE_EVENT (v5 only, consensus_v5)
+    "fugal_subnet.menu_publish": ("e140c9e1c2d3065b", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1, gated): ALLOWLIST_FORMAT_TIERS, a v5-only name (consensus_v5)
     # v0.12.6: HEALTH_HOLD_FIRST_EPOCH, a v5-only name (consensus_v5)
     "fugal_subnet.menu_rules": ("3530fd278b7e8169", "4f53cda18c2baa0c"),
-    "fugal_subnet.menu_state": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): PROPOSAL_MIN_CALLS_V5_2 (v5 only, consensus_v5) and
+    # RESEED_PATH (the seed's path; its bytes pinned by consensus_v5)
+    "fugal_subnet.menu_state": ("8ffd9b59cad16e97", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): RouterArena's pricing rule, v5 only (consensus_v5)
+    "fugal_subnet.ra_pricing": ("df3c43aed7f22b46", "4f53cda18c2baa0c"),
     "fugal_subnet.odds_score": ("0152d266727f25dc", "4f53cda18c2baa0c"),
     "fugal_subnet.payout": ("4f53cda18c2baa0c", "4f53cda18c2baa0c"),
     # 2026-11-26: the protocol schedule (SIGNED_SCHEDULE.md); NOT_V4, registered by
@@ -1564,13 +1580,18 @@ def _data_file_problems(root: Path) -> list[str]:
     package = root / "fugal_subnet"
     listed = {rel for rel, _required in PINNED_FILES.values()}
     listed |= set(V1_V3_DATA)
+    # v0.13.0: a v5-only data file is pinned in the v5 section instead
+    # (consensus_v5.PINNED_FILES: the v5.2 seed), so the v4 digest does not move.
+    from fugal_subnet import consensus_v5
+    listed |= {rel for rel, _required in consensus_v5.PINNED_FILES.values()}
     found = {f"routing_data/{p.name}" for p in (package / "routing_data").glob("*") if p.is_file()}
     found |= {f"signed_lists/{p.relative_to(package / 'signed_lists').as_posix()}"
               for p in (package / "signed_lists").rglob("*")
               if p.is_file() and not p.name.endswith(".sig")}
     for rel in sorted(found - listed):
         out.append(f"fugal_subnet/{rel} is a data file in neither consensus_v4.PINNED_FILES (so "
-                   "in the v4 digest) nor V1_V3_DATA (the v1-v3 files, hashed in the v1-v3 digest)")
+                   "in the v4 digest), consensus_v5.PINNED_FILES (the v5 digest) nor V1_V3_DATA "
+                   "(the v1-v3 files, hashed in the v1-v3 digest)")
     for rel in sorted(set(V1_V3_DATA) - found):
         out.append(f"fugal_subnet/{rel} is listed in V1_V3_DATA and is not there")
     for rel, reason in sorted(V1_V3_DATA.items()):

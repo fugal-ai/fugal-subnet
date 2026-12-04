@@ -258,6 +258,18 @@ PINNED_TOKEN_MANIFEST_V3B_SHA256 = (
 PINNED_MENU_V4_SEED_SHA256 = (
     "a9fc62753beced7d8771ccb4cc5b63960ea240be9919166eb7fa660b31045fdb"
 )
+# Protocol v5.2's starting menu (data/menu_v5_2_seed.json; identical copy in
+# fugal_subnet/routing_data/): the menu of v5.2's first epoch R on every node
+# and TD (menu_state.reseed_state, a reader rule), built by
+# scripts/build_menu_v5_2_seed.py from the root's published menus and an
+# OpenRouter listing snapshot (data/observations/). Also in the v5 digest
+# (consensus_v5.PINNED_FILES). History:
+#   36a5812d...  2026-12-04, DRAFT (lane M): 21 entries, from the root's reveals
+#                e26628-e26803 and openrouter_endpoints_2026-12-04.json. Rebuilt
+#                and re-pinned at freeze (`--release` runs the builder's check).
+PINNED_MENU_V5_2_SEED_SHA256 = (
+    "36a5812d6f108e7e1f83dccb2d4f39ecf04e1b384659bc6f5502766cb227181f"
+)
 # Protocol v4's question mix (data/pool_mix_v4.json; identical copy in
 # fugal_subnet/routing_data/): the share of the scored slice and of
 # exploration each category and each question set gets in a v4 epoch
@@ -1193,6 +1205,7 @@ ROUTING_DATA_REQUIRED = (
     "benchmark_tokens_protocol_v3.json",
     "models_v3b.json", "benchmark_tokens_protocol_v3b.json",
     "menu_v4_seed.json", "pool_mix_v4.json", "published_v4.json",
+    "menu_v5_2_seed.json",
 )
 
 
@@ -1427,6 +1440,81 @@ def check_published_v4_pinned(errors: list[str]) -> None:
         errors.append(f"fugal_subnet/routing_data/published_v4.json does not read as a seed: {e}")
 
 
+def check_v5_2_seed_frozen(errors: list[str], cfg=None, env=None) -> None:
+    """A release that compiles FINNEY_V5_2_BLOCK ships the seed rebuilt at freeze:
+    `scripts/build_menu_v5_2_seed.py build --check` must reproduce both copies from
+    the root's published menus, saved in the directory FUGAL_SEED_MENUS_DIR names
+    (the root's reveals are not in the repository, so the check runs offline only
+    with them), and the listing snapshot the builder pins by default. Also R + 1,
+    the first step under v5.2's clean window, must not be a menu refresh epoch
+    (scripts/set_v5_2_block.py refuses such a block too). A failure at --release
+    (the launch gate), a warning otherwise; nothing while the block is unset."""
+    import importlib.util
+    import io
+    import os
+    from contextlib import redirect_stdout
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    block = getattr(cfg, "FINNEY_V5_2_BLOCK", None)
+    if block is None:
+        return
+    from fugal_subnet import menu_state as ms
+
+    r = int(block) // 360      # finney's epoch (360 blocks), as scripts/set_v5_2_block.py
+    if (r + 1) % ms.MENU_REFRESH_EPOCHS == 0:
+        errors.append(f"FINNEY_V5_2_BLOCK={block}: R + 1 = {r + 1} is a menu refresh epoch; "
+                      "the first refresh after the re-seed would drop every seed pick table")
+    menus = (os.environ if env is None else env).get("FUGAL_SEED_MENUS_DIR", "").strip()
+    if not menus:
+        errors.append("the v5.2 seed is not re-checked at freeze: set FUGAL_SEED_MENUS_DIR to "
+                      "the saved root reveals the seed is built from and rerun --release "
+                      "(scripts/build_menu_v5_2_seed.py build --menus <dir> --epoch R --check)")
+        return
+    spec = importlib.util.spec_from_file_location(
+        "build_menu_v5_2_seed", ROOT / "scripts" / "build_menu_v5_2_seed.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = io.StringIO()
+    try:
+        with redirect_stdout(out):
+            code = mod.main(["build", "--menus", menus, "--epoch", str(r), "--check"])
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+        out.write(f"{e.code}\n")
+    if code != 0:
+        errors.append("scripts/build_menu_v5_2_seed.py build --check does not reproduce the "
+                      f"shipped v5.2 seed from {menus}: {out.getvalue().strip()[-300:]}")
+
+
+def check_menu_v5_2_seed_pinned(errors: list[str]) -> None:
+    """The v5.2 seed (data/menu_v5_2_seed.json, mirrored in routing_data/ and
+    held byte-identical by check_routing_data_mirrors_data) matches its pin, and
+    menu_state.reseed_state reads it as a menu every entry of which is full and
+    passes the compiled caps."""
+    path = ROOT / "data" / "menu_v5_2_seed.json"
+    if not path.exists():
+        errors.append("data/menu_v5_2_seed.json is missing")
+        return
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != PINNED_MENU_V5_2_SEED_SHA256:
+        errors.append(f"data/menu_v5_2_seed.json: hash {actual[:16]}... does not match pin "
+                      f"{PINNED_MENU_V5_2_SEED_SHA256[:16]}... (the seed is the menu of v5.2's "
+                      "first epoch on every node and TD: re-pin it in the same commit)")
+        return
+    try:
+        from fugal_subnet import menu_state as ms
+
+        seed = ms.reseed_state(1)
+        if not seed.entries or any(e.provisional for e in seed.entries):
+            errors.append("data/menu_v5_2_seed.json: the seed must hold full entries only")
+        why = ms.check_caps(seed, ms.READER_PARAMS)
+        if why is not None:
+            errors.append(f"data/menu_v5_2_seed.json: {why}")
+    except Exception as e:  # noqa: BLE001 - reported
+        errors.append(f"data/menu_v5_2_seed.json: {type(e).__name__}: {e}")
+
+
 def check_no_other_v4_menu_ships(errors: list[str], root: Path | None = None) -> None:
     """No menu other than the pinned seed ships in the package (and so in the
     image). From v4 the menu is published state: an epoch's menu is the seed
@@ -1436,9 +1524,12 @@ def check_no_other_v4_menu_ships(errors: list[str], root: Path | None = None) ->
     when it is a JSON object with a menu state's fields. `root` is for the
     tests."""
     root = ROOT if root is None else Path(root)
-    seed = root / "fugal_subnet" / "routing_data" / "menu_v4_seed.json"
+    # v0.13.0: the v5.2 seed (the menu of v5.2's first epoch, hash-pinned:
+    # check_menu_v5_2_seed_pinned) is the one other menu that ships.
+    seeds = {root / "fugal_subnet" / "routing_data" / name
+             for name in ("menu_v4_seed.json", "menu_v5_2_seed.json")}
     for path in sorted((root / "fugal_subnet").rglob("*.json")):
-        if path == seed:
+        if path in seeds:
             continue
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
@@ -3266,6 +3357,7 @@ def main(argv: list[str] | None = None) -> None:
     check_menu_v3_pinned(errors)
     check_menu_v3b_pinned(errors)
     check_menu_v4_seed_pinned(errors)
+    check_menu_v5_2_seed_pinned(errors)
     check_pool_mix_v4_pinned(errors)
     check_published_v4_pinned(errors)
     check_no_other_v4_menu_ships(errors)
@@ -3285,6 +3377,7 @@ def main(argv: list[str] | None = None) -> None:
     check_release_composes_target_v2(errors if args.release else launch_gate)
     check_finney_compose_carries_compiled_blocks(errors)
     check_v5_2_image_approved_from_code(errors if args.release else launch_gate)
+    check_v5_2_seed_frozen(errors if args.release else launch_gate)
     check_protocol_schedule(errors)
     check_v3_release_pins(errors if args.release else launch_gate)
     check_bootstrap_frame_pinned(errors)

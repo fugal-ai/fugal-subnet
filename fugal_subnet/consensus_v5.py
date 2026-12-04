@@ -123,6 +123,14 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     # v0.12.6: the first menu epoch whose step keeps an entry some coldkey still
     # answers (menu_rules.health_hold_params, menu_state.health_held).
     "fugal_subnet.menu_rules": ("ALLOWLIST_FORMAT_TIERS", "HEALTH_HOLD_FIRST_EPOCH"),
+    # v0.13.0 (v5.2): the join gate's fewest calls by one coldkey (menu_state.
+    # answered_by_one), the reveal events naming the rule listing and its prices, and
+    # RouterArena's pricing rule (ra_pricing: the units, the first-party hosts, the
+    # low-bit quantizations, the listing document's format and bounds).
+    "fugal_subnet.menu_state": ("PROPOSAL_MIN_CALLS_V5_2",),
+    "fugal_subnet.menu_publish": ("RULE_LISTING_EVENT", "RULE_PRICE_EVENT"),
+    "fugal_subnet.ra_pricing": ("PICO", "FIRST_PARTY", "LOW_BIT", "MAX_PAGE_BYTES",
+                                "DOCUMENT_FORMAT", "MAX_DOCUMENT_BYTES", "_ENDPOINT_KEYS"),
     "fugal_subnet.v5_epoch": (
         "WINDOW_EPOCHS", "SPEC_LAG", "STANDING_EPOCHS", "Y_SCALE", "BASELINE_MIN_PAIRS",
         "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "IMPLAUSIBLE_VAR_FACTOR_V5_1", "NANO",
@@ -154,6 +162,8 @@ PINNED_FILES: dict[str, tuple[str, bool]] = {
     # v0.13.0 (v5.2): Fugal's own wording and the v5.2 view's manifest
     "fugal_prompts_v5_2": ("benchmarks/fugal_prompts_v5_2.json", True),
     "pool_manifest_v5_2": ("benchmarks/pool_manifest_v5_2.json", True),
+    # v0.13.0 (v5.2): the menu of the first v5.2 epoch (menu_state.reseed_state)
+    "menu_v5_2_seed": ("routing_data/menu_v5_2_seed.json", True),
     "exclusions_routerarena": ("benchmarks/exclusions_routerarena.json", True),
 }
 

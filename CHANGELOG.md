@@ -69,7 +69,10 @@ it every epoch replays exactly as v0.12.x published it (`FINNEY_V5_2_BLOCK`,
 - `scripts/set_v5_2_block.py` sets the block in `config.py`, the miner's
   compose and these notes. The image is built after it is set. The block is
   chosen so that the epoch after it is not a refresh epoch (a multiple of 20),
-  which would drop the seed's pick-cost tables at once.
+  which would drop the seed's pick-cost tables at once: the script refuses such a
+  block, and `check_safety_invariants.py --release` refuses it too and re-runs
+  `scripts/build_menu_v5_2_seed.py build --check` on the saved root reveals
+  named by `FUGAL_SEED_MENUS_DIR`, so the seed is rebuilt at freeze.
 
 ### Validators
 - Upgrade before the block, at least three hours ahead if you can (the root
@@ -77,9 +80,22 @@ it every epoch replays exactly as v0.12.x published it (`FINNEY_V5_2_BLOCK`,
 - The READY line adds `, N of them from v5.2's first epoch e…`; none is NOT
   READY.
 - At the first start, a v5.1 pool file at the default path is moved to
-  `pool_v5.pre-v52.json.gz` and the stored pool is built from the pinned
-  sources (about 4 minutes, about 2.3 GB of RAM). A pool file named by
-  `FUGAL_BENCHMARK_POOL_V5` / `FUGAL_POOL_FILE_V5` is refused with what to do.
+  `pool_v5.pre-v52.json.gz`. The stored pool is then downloaded from its public
+  copy (`FUGAL_POOL_URL_V5`, operational; kept only if it passes the pinned
+  manifests exactly as a built pool does) or, failing that, built from the
+  pinned sources (about 4 minutes, about 2.3 GB of RAM). Either way it is kept
+  at the default path, so later starts neither fetch nor build. A v5.1 pool file
+  named by `FUGAL_BENCHMARK_POOL_V5` / `FUGAL_POOL_FILE_V5` is refused with what
+  to do.
+- A follower that did not run the previous epoch (a restart, a missed epoch)
+  now waits, after collecting, for the root's reveal of that epoch (polled to
+  three quarters of the epoch) and rebuilds from it before scoring, instead of
+  failing at the end of the epoch and missing the next one too. If the reveal
+  does not come in time it says so before doing the work (operational: what is
+  scored is unchanged).
+- A router epoch that fails after its weights deadline now sets mechanism 1's
+  weights for the epoch the chain is in, so they do not go stale while
+  mechanism 0 recovers.
 - Remove old entries from `FUGAL_TEE_MEASUREMENTS`: entries named there are not
   cut at the switch (the validator names them at startup).
 - A validator still on v0.12.x at the block cannot follow the new starting
@@ -102,7 +118,7 @@ it every epoch replays exactly as v0.12.x published it (`FINNEY_V5_2_BLOCK`,
 - The score formula (RouterArena's), the take and update margins, N_MIN, the
   85/10/5 split scaled by 1/2, the menu cap of 64, the router file format and
   its caps, `route_text`, the exam remix, the live exam embeddings, the 34%
-  failure bound on a proof, and mechanism 1.
+  failure bound on a proof, and mechanism 1's scorer.
 - Before the block every epoch, menu, spec and reveal is what v0.12.x computes.
 
 ## [0.12.6] - 2026-12-04

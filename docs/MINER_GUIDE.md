@@ -278,11 +278,16 @@ states them exactly.
    for this epoch"), and an old TD cannot follow the new starting menu
    either, so a miner still on it earns nothing from the switch.
 3. **Let the first start load the pool.** At start the TD loads the
-   question pool, building it from the pinned public sources (Hugging Face)
-   when it holds no verified copy. This release's pool keeps each question's
-   source row, so the build takes a few minutes and a few GB of downloads.
-   Nothing is embedded at boot (see "The first boot loads the pool"). Your
-   router file needs no change.
+   question pool. When it holds no verified copy it first downloads the
+   stored pool's public copy (about 38 MB, `FUGAL_POOL_URL_V5`) and keeps it
+   only if it passes the same pinned-manifest checks as a pool built locally;
+   otherwise it builds it from the pinned public sources (Hugging Face). This
+   release's pool keeps each question's source row, so a build takes a few
+   minutes and a few GB of downloads. Nothing is embedded at boot (see "The
+   first boot loads the pool"). Your router file needs no change, but it must
+   have a row for at least one entry of the starting menu below: with the
+   v5.2 block set, the miner's start-up check reads your head against that
+   menu and refuses a head with no row for any of its entries.
 
 **Failed calls: refused calls give no vote.** From the block a failed call
 counts against the model only when it *timed out*: it ran to its deadline
@@ -1024,10 +1029,12 @@ with the image as one pinned file (`data/embeddings/pool_v3.npz`, fetched and
 checked when the image is built), and the miner loads it and refuses any
 other (`neurons/miner.py`, `_load_pinned_embeddings`). Under protocol v5 the
 picks a router is scored on are computed by the validators, not by your TD.
-What a start still does is load the question pool: the TD builds it from the
-pinned Hugging Face revisions when it holds no verified copy, and verifies it
-against the pinned manifests either way. So a start needs Hugging Face unless
-a verified copy is at hand. The embedding pass described further down applies
+What a start still does is load the question pool: when it holds no verified
+copy, the TD (v0.13.0) first downloads the v5 stored pool's public copy
+(`FUGAL_POOL_URL_V5`) and otherwise builds it from the pinned Hugging Face
+revisions, and it verifies the pool against the pinned manifests either way.
+So a start needs the public copy or Hugging Face unless a verified copy is at
+hand. The embedding pass described further down applies
 to protocol v1 and v2 images only.
 
 Do **not** set `FUGAL_BENCHMARK_POOL` in a production compose. The pool is

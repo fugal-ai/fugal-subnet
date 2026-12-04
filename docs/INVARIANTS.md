@@ -7056,7 +7056,8 @@ entries:
    `BASELINE_MIN_PAIRS_V5` (100) grades in the table; the **top** is the
    eligible entry with the best RouterArena score (ties to the lower id).
 2. **Ready.** With no bar yet, the bar is set to the top at the first epoch
-   at or after R where every entry of the v5.2 starting menu that is still
+   at or after R where every entry of the v5.2 starting menu (the pinned
+   seed's ids, `validator._v52_start_entries`) that is still
    full on the epoch's menu has at least 100 grades, or from R +
    `BAR_READY_MAX_EPOCHS_V5_2` (16), whichever comes first. Entries that
    joined after R are never waited for. The bar is the latch: once set it is
@@ -7148,7 +7149,9 @@ when the holder is not paid does every seat's share burn. Check:
 
 1. **The menu of R is the v5.2 seed**, on every node that knows R:
    `menu_state.reseed_state(R)` reads `routing_data/menu_v5_2_seed.json`
-   (mirrored byte for byte in `data/`, hash-pinned with the v4 seed) and sets
+   (mirrored byte for byte in `data/`; hash-pinned by
+   `check_safety_invariants.PINNED_MENU_V5_2_SEED_SHA256` and in the v5 digest,
+   `consensus_v5.PINNED_FILES`, so the v4 digest does not move) and sets
    every entry full and on the menu from R (`joined_epoch` = `scored_from` =
    R), serial 0. `menu_for_epoch` returns it at R whatever is committed
    (`MenuParams.reseeds`, set by `menu_rules.reseed_params` in the reader
@@ -7268,7 +7271,14 @@ listings, `tests/fixtures/ra_pricing_expected.json`), `tests/test_menu_v52_rules
    `pool_manifest_v5.json`'s, `view_v5_2` is `pool_manifest_v5_2.json`'s. The
    loader verifies all three on every load (`loader._verify_against_manifest_v5`);
    a stored pool whose rows were edited fails the v5.2 hash or the
-   `route_text` check inside `view_v5_2`. `scripts/build_pool_v5.py` writes
+   `route_text` check inside `view_v5_2`. A node with no stored pool first
+   downloads its public copy (`config.POOL_V5_URL`, named by the v5.2 manifest's
+   content hash; operational) and keeps it only when it passes the same three
+   checks and keeps every row; anything else is deleted and the pool is built
+   (`loader._fetch_stored_pool_v5`, `tests/test_pool_download.py`). The
+   validator holds only the views (`validator._v5_inputs_from_pool`: its
+   `pool`, `gold` and exam part are the v5.1 view's, every epoch reads its
+   era's view). `scripts/build_pool_v5.py` writes
    the stored pool and the v5.2 manifest and never rewrites the v5 or v5.1
    manifests or the exclusions.
 3. **`route_text` is identical in every era.** Its field order is frozen in

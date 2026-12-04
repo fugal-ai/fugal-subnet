@@ -278,17 +278,34 @@ published. What the new rules are: "Protocol v5.2" below,
   there are not cut at the switch. The validator names, at startup, any such
   entry whose compose lacks the v5.2 block. You do not need them: the code
   approves the old entries until the switch by itself.
-- **The pool file is rebuilt once.** v5.2 asks every model the same
+- **The pool file is replaced once.** v5.2 asks every model the same
   questions in Fugal's own wording, and renders them from a stored pool
   that keeps each question's source row. At the first start of this
   release, a v5.1 pool file at the default path
   (`data/benchmarks/pool_v5.json.gz`) is moved to
-  `pool_v5.pre-v52.json.gz` and the stored pool is built from the pinned
-  sources: about 4 minutes, about 2.3 GB of RAM, about 3 GB of downloads
-  unless they are cached. A file you name yourself
-  (`FUGAL_BENCHMARK_POOL_V5` or `FUGAL_POOL_FILE_V5`) is refused, with what
-  to do: remove it (and the variable) so the pool is built, or put the
-  stored pool built by `scripts/build_pool_v5.py` there.
+  `pool_v5.pre-v52.json.gz`. The validator then first downloads the stored
+  pool's public copy (`FUGAL_POOL_URL_V5`, by default
+  `https://storage.googleapis.com/fugal-reveals/pools/v5/pool_v5_stored-<content hash>.json.gz`,
+  about 38 MB) and keeps it only if it passes the same pinned-manifest checks
+  as a pool built here; if the download fails or does not verify it is
+  discarded and the stored pool is built from the pinned sources: about
+  4 minutes, about 2.3 GB of RAM, about 3 GB of downloads unless they are
+  cached. Either way the verified stored pool is written to the default path,
+  so later starts read it (and verify it again) instead of fetching or
+  building. A file you name yourself (`FUGAL_BENCHMARK_POOL_V5` or
+  `FUGAL_POOL_FILE_V5`) that holds a v5.1 pool is refused, with what to do:
+  remove it (and the variable) so the pool is fetched or built, or put the
+  stored pool built by `scripts/build_pool_v5.py` there. Set
+  `FUGAL_POOL_URL_V5=` (empty) to never download.
+- **A follower that missed an epoch catches up in the next one.** A follower
+  that did not run epoch E - 1 (a restart, a missed epoch) now waits after
+  collecting E, polling the root's reveals until three quarters of the epoch,
+  logs `Caught up: v5 state rebuilt from the root's reveal of epoch …`, and
+  scores E. If the reveal has not come by then it logs `Catching up: the
+  root's reveal of epoch … did not arrive by block …` and the epoch is not
+  scored here (said before the work, not at its end); it rebuilds at the next
+  epoch. A router epoch that fails after its weights deadline still sets
+  mechanism 1's weights for the epoch the chain is in.
 - **Followers' audit lines.** At the switch epoch the `menu_audit` in your
   reveal says `the re-seed epoch: every node runs on the pinned v5.2 seed`.
   From the next epoch the root prices models by RouterArena's rule and

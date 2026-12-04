@@ -409,7 +409,9 @@ def test_a_v5_1_pool_at_the_default_path_is_moved_aside_for_v5_2(tmp_path, monke
     monkeypatch.setattr(A, "build_pool", lambda fx, v3, report=None, era=None: (pinned, {}, {}))
     got = loader.load_all_v5(v52_block=B52)
     assert got == pinned
-    assert (tmp_path / "pool_v5.pre-v52.json.gz").is_file() and not path.exists()
+    assert (tmp_path / "pool_v5.pre-v52.json.gz").is_file()
+    # v0.13.0: the built stored pool is kept at the default path for the next start
+    assert A.has_rows(loader._read_pool_file(str(path)))
 
 
 def test_the_loader_refuses_a_stored_pool_whose_rows_were_edited(tmp_path, monkeypatch, pinned):

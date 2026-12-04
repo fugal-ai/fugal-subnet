@@ -940,4 +940,9 @@ def load_all_v5(strict: bool = True, v52_block: int | None = None) -> list[dict]
         raise
     if cache:
         _write_pool_cache_v2(pool, cache, protocol=5)
+    elif not path and arena_sets.has_rows(pool):
+        # v0.13.0 (operational): the stored pool just built is kept where the next start
+        # looks for it (verified again there), so it is built once, not at every start.
+        _write_pool_cache_v2(pool, os.getenv("FUGAL_POOL_FILE_V5", "").strip()
+                             or DEFAULT_POOL_FILE_V5, protocol=5)
     return out(pool)

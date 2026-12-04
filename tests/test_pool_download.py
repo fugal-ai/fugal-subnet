@@ -85,7 +85,9 @@ def test_a_download_with_other_content_is_discarded_and_the_pool_built(world, tm
     _serve(tmp_path, monkeypatch, wrong)
     assert loader.load_all_v5(v52_block=B52) == world["stored"]
     assert world["built"] == [A.POOL_STORED]
-    assert not world["default"].exists() and _no_temp_left(world["default"].parent)
+    assert _no_temp_left(world["default"].parent)
+    # the BUILT pool is what is kept at the default path, never the download
+    assert loader._read_pool_file(str(world["default"])) == world["stored"]
 
 
 def test_a_download_whose_rows_were_edited_is_discarded(world, tmp_path, monkeypatch):
@@ -99,7 +101,8 @@ def test_a_download_whose_rows_were_edited_is_discarded(world, tmp_path, monkeyp
 def test_a_v5_1_pool_without_rows_is_not_taken_for_the_stored_pool(world, tmp_path, monkeypatch):
     _serve(tmp_path, monkeypatch, A.view_v5_1(world["stored"]))
     assert loader.load_all_v5(v52_block=None) == A.view_v5_1(world["stored"])
-    assert world["built"] == [A.POOL_STORED] and not world["default"].exists()
+    assert world["built"] == [A.POOL_STORED]
+    assert A.has_rows(loader._read_pool_file(str(world["default"])))
 
 
 @pytest.mark.parametrize("raw", [b"", b"not gzip at all", gzip.compress(b"{\"a\": 1}"),
@@ -108,20 +111,26 @@ def test_corrupt_bytes_are_discarded_and_the_pool_built(world, tmp_path, monkeyp
     _serve(tmp_path, monkeypatch, raw=raw)
     assert loader.load_all_v5(v52_block=B52) == world["stored"]
     assert world["built"] == [A.POOL_STORED]
-    assert not world["default"].exists() and _no_temp_left(world["default"].parent)
+    assert _no_temp_left(world["default"].parent)
+    assert loader._read_pool_file(str(world["default"])) == world["stored"]
 
 
 def test_no_network_or_no_object_is_todays_build(world, tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "POOL_V5_URL",
-                        f"file://{tmp_path}/absent/pool_v5_stored-{{content_hash}}.json.gz")
+    for n, url in enumerate((f"file://{tmp_path}/absent/pool_v5_stored-{{content_hash}}.json.gz",
+                             "http://127.0.0.1:9/pool.json.gz",        # connection refused
+                             ""), start=1):                            # off
+        monkeypatch.setattr(config, "POOL_V5_URL", url)
+        if world["default"].exists():
+            world["default"].unlink()
+        assert loader.load_all_v5(v52_block=B52) == world["stored"]
+        assert world["built"] == [A.POOL_STORED] * n
+
+
+def test_a_built_stored_pool_is_kept_so_the_next_start_builds_nothing(world, monkeypatch):
     assert loader.load_all_v5(v52_block=B52) == world["stored"]
+    assert loader.load_all_v5(v52_block=B52) == world["stored"]
+    assert loader.load_all_v5(v52_block=None) == A.view_v5_1(world["stored"])
     assert world["built"] == [A.POOL_STORED]
-    monkeypatch.setattr(config, "POOL_V5_URL", "http://127.0.0.1:9/pool.json.gz")  # refused
-    assert loader.load_all_v5(v52_block=B52) == world["stored"]
-    assert world["built"] == [A.POOL_STORED] * 2
-    monkeypatch.setattr(config, "POOL_V5_URL", "")                                    # off
-    assert loader.load_all_v5(v52_block=B52) == world["stored"]
-    assert world["built"] == [A.POOL_STORED] * 3 and not world["default"].exists()
 
 
 def test_a_v5_1_file_moved_aside_for_v5_2_is_replaced_by_the_download(world, tmp_path,

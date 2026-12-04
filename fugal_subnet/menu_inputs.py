@@ -381,14 +381,21 @@ def graded_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
 
 
 def ran_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
-              category_of: Mapping[str, str], *, scored: bool) -> tuple[GradedCell, ...]:
+              category_of: Mapping[str, str], *, scored: bool,
+              timeouts_only: bool = False) -> tuple[GradedCell, ...]:
     """v5.1: the epoch's failed calls (`scored` its scored calls, else its
     exploration calls), by entry revision of the epoch's menu `state` and
     category, sorted, each at the tokens it could have produced while it ran
     (honest_cost.ran_tokens: its attested wall time at the floor rate, no more
     than the entry's answer limit; its prompt at the entry's mean). Every
-    failed call counts once, whoever made it: it was billed once."""
-    from fugal_subnet import honest_cost
+    failed call counts once, whoever made it: it was billed once.
+
+    v5.2 (`timeouts_only`): only a failed call that timed out counts
+    (call_outcome.timed_out, at the deadline of the entry as the epoch's menu
+    has it: provisional or full). A call refused or errored returns at once
+    and produced nothing to pay for; counting it as a near-empty call would
+    pull the entry's token means and pick cost down."""
+    from fugal_subnet import call_outcome, honest_cost
 
     entries = {e.id: e for e in state.entries}
     acc: dict[tuple[str, int, str], list[int]] = {}
@@ -401,6 +408,10 @@ def ran_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
             if e is None:
                 raise ValueError(f"a call routed to {r.routed_model!r}, which is not on the "
                                  f"menu of epoch {state.epoch}: the proof was not verified on it")
+            if timeouts_only and not call_outcome.timed_out(
+                    failed=True, not_started=getattr(r, "not_started", None),
+                    latency_ms=getattr(r, "latency_ms", None), provisional=e.provisional):
+                continue
             if r.question_id not in category_of:
                 raise ValueError(f"question {r.question_id!r} has no category")
             t_in, t_out = honest_cost.ran_tokens(int(e.max_tokens), int(e.mean_in),
@@ -414,25 +425,32 @@ def ran_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
 
 def summarize_epoch(epoch: int, state: ms.MenuState, proofs: Iterable[VerifiedProof], *,
                     pooled: Iterable, category_of: Mapping[str, str],
-                    counted_heads: Iterable[str], ran_cost: bool = False) -> EpochSummary:
+                    counted_heads: Iterable[str], ran_cost: bool = False,
+                    timeouts_from: int | None = None) -> EpochSummary:
     """The window record of v4 epoch `epoch`, from its menu `state`, its
     verified proofs, its pooled exploration pairs and the heads that count
     for use. `ran_cost` (v5.1, keyed on `epoch`) adds the epoch's failed
     calls at what they could have produced (`ran_cells`); False is the
-    record as before, byte for byte."""
+    record as before, byte for byte. `timeouts_from` (v5.2: the first epoch
+    of the v5.2 block, keyed on `epoch`) counts there only the failed calls
+    that timed out (`ran_cells`' `timeouts_only`); None, or an epoch before
+    it, is the record as before."""
     ms.validate(state)
     if state.epoch != int(epoch):
         raise ValueError(f"the menu given is the menu of epoch {state.epoch}, not of {epoch}")
     proofs = _sorted_proofs(proofs)
+    timeouts = timeouts_from is not None and int(epoch) >= int(timeouts_from)
     return EpochSummary(epoch=int(epoch), votes=endpoint_vote(proofs),
                         calls=exploration_calls(proofs, state),
                         pairs=pair_cells(pooled, proofs, state, category_of),
                         use=epoch_use(proofs, counted_heads),
                         graded=graded_cells(proofs, state, category_of),
                         provisional=provisional_ids(state),
-                        ran=ran_cells(proofs, state, category_of, scored=False)
+                        ran=ran_cells(proofs, state, category_of, scored=False,
+                                      timeouts_only=timeouts)
                         if ran_cost else (),
-                        ran_graded=ran_cells(proofs, state, category_of, scored=True)
+                        ran_graded=ran_cells(proofs, state, category_of, scored=True,
+                                             timeouts_only=timeouts)
                         if ran_cost else ())
 
 
@@ -718,7 +736,9 @@ def health_stats(state: ms.MenuState, window: Iterable[EpochSummary], *, through
       RETIRE_FAIL_RATE_BP of those calls failed and its failed calls fall in
       at least RETIRE_FAIL_MIN_EPOCHS distinct epochs; `answering` counts the
       coldkeys with at least RETIRE_MIN_CALLS calls answered and at most
-      RETIRE_FAIL_RATE_BP failed (menu_state.health_held, v0.12.6);
+      RETIRE_FAIL_RATE_BP failed (menu_state.health_held, v0.12.6), and
+      `answered` those with at least RETIRE_MIN_CALLS calls answered, with no
+      failure-rate test (menu_state.health_retires_v52, v5.2);
     - `unlisted_epochs` from the votes (`_unlisted_epochs`).
 
     The step retires an entry when at least RETIRE_FAIL_MIN_COLDKEYS are
@@ -756,10 +776,14 @@ def health_stats(state: ms.MenuState, window: Iterable[EpochSummary], *, through
         answering = [a for a in eligible
                      if a[0] - a[1] >= ms.RETIRE_MIN_CALLS
                      and a[1] * ms.BP <= ms.RETIRE_FAIL_RATE_BP * a[0]]
+        # v5.2: coldkeys the entry answered (menu_state.health_retires_v52): at
+        # least RETIRE_MIN_CALLS calls answered, whatever else failed.
+        answered = [a for a in eligible if a[0] - a[1] >= ms.RETIRE_MIN_CALLS]
         out.append(ms.HealthStat(e.id, e.rev, eligible=len(eligible), failing=len(failing),
                                  unlisted_epochs=_unlisted_epochs(e, w, through=through,
                                                                   min_voters=min_voters),
-                                 field=field, answering=len(answering)))
+                                 field=field, answering=len(answering),
+                                 answered=len(answered)))
     return tuple(out)
 
 
@@ -822,7 +846,8 @@ def step_inputs(start: ms.MenuState, epoch_state: ms.MenuState,
                 window: Iterable[EpochSummary], proofs: Iterable[VerifiedProof], *,
                 epoch: int, nonce: bytes, lab_list, params: ms.MenuParams,
                 category_of: Mapping[str, str], device_list=None,
-                lab_list_in_force=None) -> ms.StepInputs:
+                lab_list_in_force=None, rule_prices=None,
+                rule_listing: bytes | None = None) -> ms.StepInputs:
     """`StepInputs` of scored epoch k = `epoch` for the step from `start`,
     MenuState(k + MENU_LAG - 1). `epoch_state` is MenuState(k), the menu the
     epoch's proofs were verified on; `window` the summaries the validator
@@ -830,21 +855,37 @@ def step_inputs(start: ms.MenuState, epoch_state: ms.MenuState,
     k's verified proofs (checked, read for nothing else); `lab_list` /
     `device_list` the signed lists the node holds (menu_rules.
     verify_signed_list's results), and `lab_list_in_force` the one `start`
-    names. Pure. `category_of` is kept for the one signature."""
+    names. Pure. `category_of` is kept for the one signature.
+
+    v5.2 (`params.v52` of the menu the step writes, k + menu_lag): the window
+    holds no summary of an epoch before the first v5.2 epoch R
+    (`MenuParamsV51.v52_from`). Those summaries count failures under the old
+    meaning, and the menu itself starts again at R (menu_state.reseed_state),
+    so the step from R reads only what was measured on it. The step for
+    k = R - 1 then has no summary at all: it reads no endpoint vote and no
+    window, and changes nothing but what the lists and `rule_prices` change.
+
+    `rule_prices` / `rule_listing` (v5.2: ra_pricing.read_rule_prices on the
+    root, or the root's published document in a follower's audit) are handed
+    through to the step (`StepInputs.rule_prices`)."""
     k = int(epoch)
     if start.epoch != k + params.menu_lag - 1 or epoch_state.epoch != k:
         raise ValueError(f"the step for scored epoch {k} starts from the menu of epoch "
                          f"{k + params.menu_lag - 1}, with the proofs of the menu of epoch {k}")
     w = _window(window, k)
+    clean = params.v52(k + params.menu_lag)
+    first = getattr(params, "v52_from", ms.MAX_INT)
+    if clean:
+        w = [s for s in w if s.epoch >= first]
     this = [s for s in w if s.epoch == k]
-    if not this:
+    if not this and not (clean and k < first):
         raise ValueError(f"the window holds no summary of the scored epoch {k}")
     _sorted_proofs(proofs)
     use, use_total = entry_use(w, through=k)
     return ms.StepInputs(
         epoch=k, nonce=bytes(nonce), lab_list=lab_list, lab_list_in_force=lab_list_in_force,
-        device_list=device_list,
-        host_reads=this[0].votes,
+        device_list=device_list, rule_prices=rule_prices, rule_listing=rule_listing,
+        host_reads=this[0].votes if this else (),
         token_stats=token_stats(start, w, through=k),
         explore_counts=explore_counts(start, w, through=k),
         pick_stats=pick_stats(start, w, through=k),

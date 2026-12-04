@@ -72,6 +72,10 @@ REVEAL_NEXT, REVEAL_NEXT_HASH, REVEAL_EVENTS, REVEAL_LISTS, REVEAL_AUDIT = MENU_
 REVEAL_SUMMARY = MENU_SUMMARY_FIELD
 
 LIST_KINDS = (mr.KIND_MENU_ALLOWLIST, mr.KIND_DEVICE_LIST)
+# v5.2: the events of the root's reveal that name the rule prices its step
+# used (StepInputs.rule_prices) and the listing document they come from
+# (ra_pricing.rule_document), put in the store under `listing_object`.
+RULE_LISTING_EVENT, RULE_PRICE_EVENT = "rule_listing", "rule_price"
 # One publication's uploads and read-backs together, in seconds: past it the
 # hash stays out of the commitment and the menu carries. Every single call is
 # bounded by the store's own timeout as well.
@@ -432,7 +436,9 @@ def _named_lists(previous: ms.MenuState, raw: bytes | None, lists: ListBook):
 class MenuRead:
     """What a node holds for one epoch.
 
-    status: "seed" (the first v4 epoch), "carried" (no commitment for the
+    status: "seed" (the first v4 epoch), "reseed" (the first v5.2 epoch: the
+    pinned v5.2 seed, menu_state.reseed_state, whatever is committed, and no
+    joins), "carried" (no commitment for the
     epoch), "committed" (the committed menu, changed or not), "refused" (a
     committed menu every node refuses: the carried one runs, with an alarm),
     "unavailable" (no menu: the node cannot check the committed one, or
@@ -475,6 +481,12 @@ def with_joins(base: MenuRead, join, menu_bytes: Callable[[str], bytes | None],
     out = dataclasses.replace(base, base=base.state, join=join)
     if base.state is None or join is None or join.delta_hash is None:
         return out
+    if base.status == "reseed":
+        # v5.2: no join is admitted for the re-seed epoch (chain_proposals.admit
+        # admits none there either); a pointer naming a delta is not read.
+        logger.warning("The root's join pointer for %s names a delta; the re-seed epoch takes "
+                       "no joins", epoch_id_for_block(base.epoch))
+        return out
     try:
         raw = menu_bytes(join.delta_hash)
     except Exception:  # noqa: BLE001 - a source that fails offers nothing
@@ -515,10 +527,30 @@ def read_epoch_menu(epoch: int, previous: ms.MenuState, committed_hash: str | No
                       join_bytes or menu_bytes, lists, params)
 
 
+def reseed_read(epoch: int, committed_hash: str | None = None) -> MenuRead:
+    """The read of the first v5.2 epoch: the pinned v5.2 seed at `epoch`
+    (menu_state.reseed_state), status "reseed". A commitment for it that is
+    not the seed's hash is logged and not followed: every node that knows
+    the epoch runs on the seed. A seed this node cannot load is no menu
+    ("unavailable"). Never raises."""
+    try:
+        seed = ms.reseed_state(int(epoch))
+    except Exception as e:  # noqa: BLE001 - no seed, no menu: this node verifies nothing
+        return MenuRead(int(epoch), None, "unavailable", committed_hash,
+                        f"the v5.2 seed could not be loaded ({type(e).__name__}: {e})")
+    if committed_hash is not None and committed_hash != ms.menu_hash(seed):
+        logger.warning("The root committed menu %s for the re-seed epoch %s; every v5.2 node runs "
+                       "on the pinned seed %s", committed_hash[:16], epoch_id_for_block(epoch),
+                       ms.menu_hash(seed)[:16])
+    return MenuRead(int(epoch), seed, "reseed", committed_hash)
+
+
 def _read_base_menu(epoch: int, previous: ms.MenuState, committed_hash: str | None, *,
                     menu_bytes: Callable[[str], bytes | None], lists: ListBook,
                     params: ms.MenuParams | None = None) -> MenuRead:
     epoch = int(epoch)
+    if params is not None and params.reseeds(epoch):
+        return reseed_read(epoch, committed_hash)
     try:
         carried = ms.carry(previous)
         raw = None
@@ -948,14 +980,65 @@ def menu_from_field(field, epoch_id: str, menu_bytes: Callable[[str], bytes | No
     return rebuilt
 
 
+def listing_object(netuid: int, sha256: str) -> str:
+    """The store name of a rule listing document (v5.2), by its sha256."""
+    return f"{int(netuid)}/rule_listings/{ms._hex64(sha256, 'the listing hash')}.json"
+
+
+def fetch_rule_listing(sha256: str, *, bucket: str | None, netuid: int, mirrors=None,
+                       timeout: float = reveal_sync.REQUEST_TIMEOUT_S, opener=None) -> bytes | None:
+    """The root's rule listing document with `sha256`, checked against it, from
+    the root's bucket or a mirror; None when none serves it."""
+    from fugal_subnet import ra_pricing
+
+    return reveal_sync.fetch_object(listing_object(netuid, sha256), bucket=bucket,
+                                    mirrors=mirrors, limit=ra_pricing.MAX_DOCUMENT_BYTES,
+                                    timeout=timeout, opener=opener,
+                                    check=lambda b: hashlib.sha256(b).hexdigest() == sha256)
+
+
+def rule_events(inputs: ms.StepInputs | None) -> list[list[str]]:
+    """The reveal events naming the rule prices a step was given (v5.2): one
+    `rule_listing` event with the sha256 of the listing document and how many
+    models it prices, then one `rule_price` event a model ("in/out",
+    picodollars per token). [] when it was given none."""
+    if inputs is None or inputs.rule_prices is None or inputs.rule_listing is None:
+        return []
+    h = hashlib.sha256(bytes(inputs.rule_listing)).hexdigest()
+    return ([[RULE_LISTING_EVENT, h, f"{len(inputs.rule_prices)} models"]]
+            + [[RULE_PRICE_EVENT, m, f"{p[0]}/{p[1]}"]
+               for m, p in sorted(inputs.rule_prices.items())])
+
+
+def rule_listing_of_events(events) -> str | None:
+    """The sha256 of the rule listing document a root reveal's menu events
+    name, or None."""
+    for e in events if isinstance(events, list) else ():
+        if isinstance(e, list) and len(e) == 3 and e[0] == RULE_LISTING_EVENT:
+            try:
+                return ms._hex64(e[1], "the listing hash")
+            except ValueError:
+                return None
+    return None
+
+
+def rule_listing_of_reveal(reveal) -> str | None:
+    """`rule_listing_of_events` of a root reveal's menu events."""
+    return rule_listing_of_events(reveal.get(REVEAL_EVENTS) if isinstance(reveal, Mapping)
+                                  else None)
+
+
 def root_reveal_fields(ran_on: ms.MenuState, result: ms.StepResult, start: ms.MenuState,
-                       lists: ListBook, source: tuple[int, str]) -> dict:
+                       lists: ListBook, source: tuple[int, str],
+                       inputs: ms.StepInputs | None = None) -> dict:
     """What the root adds to reveal k: the menu epoch k ran on, `menu_next`
     (MenuState(k + MENU_LAG) as its canonical document, ASCII, exactly the
     bytes that are hashed and committed), its hash, the step's events in the
     step's order, and every signed list the new menu names that `start`
     (the menu it was stepped from) did not, with its bytes and signature, so
-    the reveal is one more source for them."""
+    the reveal is one more source for them. v5.2: the rule prices the step
+    was given (`inputs`), named by events after the step's (`rule_events`).
+    """
     raw = ms.canonical_json(result.state)
     named = []
     for kind, new, old in ((mr.KIND_MENU_ALLOWLIST, result.state.labs, start.labs),
@@ -971,7 +1054,8 @@ def root_reveal_fields(ran_on: ms.MenuState, result: ms.StepResult, start: ms.Me
         MENU_FIELD: menu_field(ran_on, source),
         REVEAL_NEXT: raw.decode("ascii"),
         REVEAL_NEXT_HASH: hashlib.sha256(raw).hexdigest(),
-        REVEAL_EVENTS: [[e.kind, e.subject, e.detail] for e in result.events],
+        REVEAL_EVENTS: [[e.kind, e.subject, e.detail] for e in result.events]
+        + rule_events(inputs),
         REVEAL_LISTS: named,
     }
 
@@ -1106,8 +1190,12 @@ class MenuPublisher:
 
     def __init__(self, *, netuid: int, store, held: Callable[[int], ms.MenuState | None],
                  lists: ListBook, params: ms.MenuParams | None = None,
-                 budget_s: float = PUBLISH_BUDGET_S, clock: Callable[[], float] = time.monotonic):
+                 budget_s: float = PUBLISH_BUDGET_S, clock: Callable[[], float] = time.monotonic,
+                 listing_bytes: Callable[[str], bytes | None] | None = None):
         self.netuid, self.store, self.held, self.lists = int(netuid), store, held, lists
+        # v5.2: the bytes of a rule listing document the reveal names, by its
+        # sha256 (MenuBook.bytes_of: MenuNode.root_step keeps them).
+        self.listing_bytes = listing_bytes
         self.params, self.budget_s, self.clock = params, float(budget_s), clock
         self._sources_put: set[str] = set()
 
@@ -1175,7 +1263,7 @@ class MenuPublisher:
             return None
         got = read_epoch_menu(k + lag, previous, menu_hash, menu_bytes=lambda _h: raw,
                               lists=self.lists, params=self.params)
-        if got.status != "committed" or got.menu_hash != menu_hash:
+        if got.status not in ("committed", "reseed") or got.menu_hash != menu_hash:
             logger.error("Menu of reveal %s not committed: it does not follow the menu the chain "
                          "gave %s (%s: %s)", epoch_id, epoch_id_for_block(k + lag - 1),
                          got.status, got.detail)
@@ -1188,6 +1276,17 @@ class MenuPublisher:
         # valid signature for the same list serves that one, and readers
         # verify whatever signature they get, so any that verifies will do.
         objects = [(reveal_sync.menu_object(self.netuid, menu_hash), raw, same(raw))]
+        listing = rule_listing_of_events(reveal.get(REVEAL_EVENTS))
+        if listing is not None:
+            # v5.2: the listing the step's rule prices came from, so a
+            # follower's audit recomputes them. Published before the commit
+            # like the menu: a menu whose inputs cannot be had is not committed.
+            doc = self.listing_bytes(listing) if self.listing_bytes is not None else None
+            if doc is None or hashlib.sha256(doc).hexdigest() != listing:
+                logger.error("Menu of reveal %s not committed: this node does not hold the rule "
+                             "listing %s its step priced from", epoch_id, listing[:16])
+                return None
+            objects.append((listing_object(self.netuid, listing), doc, same(doc)))
         for kind, new, old in ((mr.KIND_MENU_ALLOWLIST, state.labs, previous.labs),
                                (mr.KIND_DEVICE_LIST, state.devices, previous.devices)):
             if new == old or new.serial == 0:
@@ -1264,10 +1363,26 @@ class MenuNode:
         # delta's bytes from the store or a mirror (reveal_sync.fetch_join_bytes).
         self.read_join, self.fetch_join = read_join, fetch_join
         self.step_params, self.reader_params = step_params, reader_params
+        # v5.2: the epoch whose menu is the pinned v5.2 seed, a reader rule
+        # (menu_rules.reseed_params on `reader_params`); the step's parameters
+        # must name the same epoch or none.
+        self.reseed_at = ms.reseed_epoch(reader_params)
+        stepped = ms.reseed_epoch(step_params)
+        if stepped is not None and stepped != self.reseed_at:
+            raise ValueError(f"the step re-seeds the menu at epoch {stepped} and the reader at "
+                             f"{self.reseed_at}: both read the one v5.2 block")
         self.max_links = int(max_links)
         self.lag = (reader_params or ms.READER_PARAMS).menu_lag
         self._inputs: dict[int, Inputs] = {}
         self._rebuilt: dict[int, tuple[int, ...]] = {}
+        # v5.2: (k, the StepInputs) of the root's newest step, for its reveal's
+        # rule events; and, on a follower, the sha256 of the rule listing the
+        # root's reveal k names (`root_rule_listing(k)`, rule_listing_of_reveal)
+        # and where its bytes come from (`fetch_listing(sha256)`,
+        # fetch_rule_listing), read by `audit`.
+        self.root_inputs: tuple[int, ms.StepInputs] | None = None
+        self.root_rule_listing: Callable[[int], str | None] | None = None
+        self.fetch_listing: Callable[[str], bytes | None] | None = None
         # (k, menu hash[, source epoch, source hash]) of the newest root reveal
         # verified at an epoch's boundary (read_root_anchor), or None: where a
         # walk that met a pruned link re-anchors (`_anchor`). None: never.
@@ -1307,7 +1422,12 @@ class MenuNode:
         if previous is not None:
             return previous, ""
         start = self.book.newest_held(epoch - 1)
-        if start is None or start.epoch < self.first_epoch:
+        r = self.reseed_at
+        if r is not None and r <= epoch - 1 and (start is None or start.epoch < r):
+            # v5.2: nothing before the re-seed epoch is needed past it.
+            start = ms.reseed_state(r)
+            self.book.hold(start)
+        elif start is None or start.epoch < self.first_epoch:
             start = ms.seed_state(self.first_epoch)
             self.book.hold(start)
         if start.epoch == epoch - 1:
@@ -1376,7 +1496,10 @@ class MenuNode:
                     rebased = dataclasses.replace(base, epoch=k)
                     state = rebased if ms.menu_hash(rebased) == menu_hash else None
             if state is None:
-                for held in (self.book.newest_held(k), ms.seed_state(self.first_epoch)):
+                seeds = [ms.seed_state(self.first_epoch)]
+                if self.reseed_at is not None and self.reseed_at <= k:
+                    seeds.insert(0, ms.reseed_state(self.reseed_at))
+                for held in (self.book.newest_held(k), *seeds):
                     if held is not None and held.epoch <= k:
                         rebased = dataclasses.replace(held, epoch=k)
                         if ms.menu_hash(rebased) == menu_hash:
@@ -1409,6 +1532,14 @@ class MenuNode:
             seed = ms.seed_state(epoch)
             self.book.hold(seed)
             return MenuRead(epoch, seed, "seed")
+        if epoch == self.reseed_at:
+            # v5.2: the pinned seed, needing no menu before it and no chain read.
+            got = reseed_read(epoch)
+            if got.state is not None:
+                self.book.hold(got.state)
+            else:
+                logger.error("NO MENU for %s: %s", epoch_id_for_block(epoch), got.detail)
+            return got
         previous, why = self._menu_before(epoch)
         if previous is None:
             got = MenuRead(epoch, None, "unavailable", None, why)
@@ -1441,10 +1572,16 @@ class MenuNode:
         The menu the step derives is read back against the chain's own menu
         before it is committed (MenuPublisher, 2), so a prediction the chain
         did not bear out costs the menu change, never a refused menu."""
-        state = self.book.held(k)
+        r = self.reseed_at
+        if r is not None and k < r < k + self.lag:
+            # v5.2: the walk passes the re-seed epoch, whose menu is the seed
+            # whatever came before it.
+            state, first = ms.reseed_state(r), r + 1
+        else:
+            state, first = self.book.held(k), k + 1
         if state is None:
             return None
-        for epoch in range(k + 1, k + self.lag):
+        for epoch in range(first, k + self.lag):
             got = read_epoch_menu(epoch, state, committed_menu_of(epoch - self.lag),
                                   menu_bytes=self.menu_bytes, lists=self.lists,
                                   params=self.reader_params,
@@ -1464,16 +1601,36 @@ class MenuNode:
         """The root's step for scored epoch k, and the menu it started from;
         None (logged) when there is no step this epoch: the commitment of
         reveal k then names no menu and the menu carries."""
+        if self.reseed_at is not None and k + self.lag == self.reseed_at:
+            # v5.2: the menu of the re-seed epoch is the pinned seed. The root
+            # commits it (MenuPublisher reads it back as every node does), so
+            # its bytes are in the store for any reader.
+            try:
+                seed = ms.reseed_state(self.reseed_at)
+            except Exception as e:  # noqa: BLE001 - no seed: nothing is committed for it
+                logger.error("The v5.2 seed could not be loaded (%s); no menu is published for %s",
+                             e, epoch_id_for_block(self.reseed_at))
+                return None
+            self.book.keep_bytes(ms.canonical_json(seed))
+            start = self.predict_start(k, committed_menu_of, committed_join_of)
+            return (ms.StepResult(seed, (ms.Event("reseed", epoch_id_for_block(self.reseed_at),
+                                                  ms.menu_hash(seed)),)),
+                    start if start is not None else seed)
         start = self.predict_start(k, committed_menu_of, committed_join_of)
         if start is None:
             return None
         try:
-            result = ms.step_detail(start, _inputs_for(inputs, start), self.step_params)
+            given = _inputs_for(inputs, start)
+            result = ms.step_detail(start, given, self.step_params)
         except Exception as e:  # noqa: BLE001 - no step this epoch, never a failed epoch
             logger.error("The menu step for %s failed (%s); no menu change is published with "
                          "it", epoch_id_for_block(k), e)
             return None
         self.book.keep_bytes(ms.canonical_json(result.state))
+        if given.rule_listing is not None and given.rule_prices is not None:
+            # v5.2: kept for the publisher, which puts it in the store with the menu.
+            self.book.keep_bytes(bytes(given.rule_listing))
+        self.root_inputs = (int(k), given)
         return result, start
 
     # Every other validator ------------------------------------------------------
@@ -1491,6 +1648,42 @@ class MenuNode:
         for old in [e for e in self._inputs if e < int(k) - self.lag - 1]:
             del self._inputs[old]
             self._rebuilt.pop(old, None)
+
+    def _with_root_rule_prices(self, given: ms.StepInputs, k: int, epoch: int,
+                               out: dict) -> ms.StepInputs:
+        """v5.2: this validator's step inputs for scored epoch k with the rule
+        prices the root's step used, recomputed here (ra_pricing.
+        prices_from_document) from the listing document the root's reveal k
+        names (`root_rule_listing`), its bytes from this node's copy or
+        `fetch_listing`, checked against that sha256. A live listing cannot
+        be read again as the root read it; its document can. Without one the
+        step runs with no rule prices, as the root's did when it named none,
+        and the audit says why (`rule_listing`)."""
+        from fugal_subnet import ra_pricing
+
+        params = self.step_params
+        if (given.rule_prices is not None or params is None or not params.v52(epoch)
+                or self.root_rule_listing is None):
+            return given
+        try:
+            h = self.root_rule_listing(k)
+            if h is None:
+                return given
+            raw = self.book.bytes_of(h)
+            if raw is None and self.fetch_listing is not None:
+                got = self.fetch_listing(h)
+                if got is not None and hashlib.sha256(got).hexdigest() == h:
+                    raw = got
+                    self.book.keep_bytes(got)
+        except Exception as e:  # noqa: BLE001 - no listing: audited without rule prices
+            out["rule_listing"] = f"not read ({type(e).__name__}); audited with no rule prices"
+            return given
+        if raw is None:
+            out["rule_listing"] = f"{h}: no bytes; audited with no rule prices"
+            return given
+        out["rule_listing"] = h
+        return dataclasses.replace(given, rule_prices=ra_pricing.prices_from_document(raw),
+                                   rule_listing=raw)
 
     def audit(self, read: MenuRead) -> dict:
         """`menu_audit` for the epoch `read` is of: this validator's own step
@@ -1512,6 +1705,18 @@ class MenuNode:
         out = {"scored_epoch": epoch_id_for_block(k) if k >= 0 else None,
                "menu_epoch": epoch_id_for_block(epoch), "root": read.committed_hash,
                "status": read.status}
+        if epoch == self.reseed_at:
+            # v5.2: no step writes the re-seed epoch's menu; it is the seed.
+            out["why"] = "the re-seed epoch: every node runs on the pinned v5.2 seed"
+            try:
+                own = ms.reseed_state(epoch)
+            except Exception as e:  # noqa: BLE001 - an audit that cannot run decides nothing
+                out.update(differences=None, why=f"the v5.2 seed could not be loaded ({e})")
+                return out
+            out["own"] = ms.menu_hash(own)
+            out["differences"] = (None if read.state is None
+                                  else menu_differences(own, read.state))
+            return out
         inputs, start = self._inputs.get(k), self.book.held(epoch - 1)
         if inputs is None or start is None:
             out["differences"] = None
@@ -1519,7 +1724,8 @@ class MenuNode:
                           if inputs is None else "this validator held no menu for the epoch before")
             return out
         try:
-            own = ms.step_detail(start, _inputs_for(inputs, start), self.step_params).state
+            given = self._with_root_rule_prices(_inputs_for(inputs, start), k, epoch, out)
+            own = ms.step_detail(start, given, self.step_params).state
         except Exception as e:  # noqa: BLE001 - an audit that cannot run decides nothing
             out.update(differences=None, why=f"this validator's own step failed ({e})")
             return out
@@ -1597,7 +1803,9 @@ def epoch_reveal_fields(node: MenuNode, read: MenuRead, *, k: int, inputs: Input
                    if inputs is not None else None)
             if got is None:
                 return plain
-            out = root_reveal_fields(read.state, got[0], got[1], node.lists, source)
+            given = node.root_inputs
+            out = root_reveal_fields(read.state, got[0], got[1], node.lists, source,
+                                     inputs=given[1] if given and given[0] == k else None)
             if summary is not None:
                 out[REVEAL_SUMMARY] = summary
             return out

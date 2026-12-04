@@ -299,3 +299,99 @@ def test_followers_of_either_version_and_the_td_run_the_roots_menu(world, tmp_pa
         assert ["retire_waits", TWO, ms.REASON_FAILING] in reveal[mp.REVEAL_EVENTS]
     from fugal_subnet import v2_sync
     assert mp.REVEAL_EVENTS in v2_sync.PER_VALIDATOR_FIELDS
+
+
+# --- v5.2: an entry leaves only when no coldkey answers it (menu_state.health_retires_v52) ----
+
+V52 = mr.v52_step_params(HOLD, NEW)             # the step writing NEW is under v5.2
+V52_LATER = mr.v52_step_params(HOLD, NEW + 1)
+
+
+def test_v52_keeps_an_entry_one_coldkey_answers_whatever_the_others_fail():
+    # Five eligible, all five failing by the old rule's rate test, one of
+    # them with five calls answered: kept, with no event.
+    h = ms.HealthStat(TWO, 1, eligible=5, failing=5, field=7, answering=0, answered=1)
+    out = step(V52, h)
+    assert TWO in out.state.ids() and out.state == ms.carry(prev_menu())
+    assert not [e for e in out.events if e.subject == TWO]
+    # The v0.12.6 rule and today's retire it.
+    for params in (STEP, HOLD, V52_LATER):
+        assert TWO not in step(params, h).state.ids()
+
+
+def test_v52_retires_an_entry_nobody_answers_once_two_coldkeys_are_eligible():
+    for eligible in (2, 3, 9):
+        h = ms.HealthStat(TWO, 1, eligible=eligible, failing=0, field=9, answering=0, answered=0)
+        out = step(V52, h).state
+        assert TWO not in out.ids()
+        assert out.retired == (ms.Retired(TWO, NEW, ms.REASON_FAILING,
+                                          NEW + ms.PROPOSAL_COOLDOWN_EPOCHS),)
+    # One eligible coldkey retires nothing, and a stat with no count never fails.
+    for h in (ms.HealthStat(TWO, 1, eligible=1, failing=1, field=1, answering=0, answered=0),
+              ms.HealthStat(TWO, 1, eligible=5, failing=5, field=5, answering=0)):
+        assert TWO in step(V52, h).state.ids()
+
+
+def test_v52_gone_is_unchanged():
+    gone = ms.HealthStat(TWO, 1, eligible=5, answered=3, unlisted_epochs=ms.RETIRE_GONE_EPOCHS)
+    out = step(V52, gone).state
+    assert TWO not in out.ids() and out.retired[0].reason == ms.REASON_GONE
+    short = dataclasses.replace(gone, unlisted_epochs=ms.RETIRE_GONE_EPOCHS - 1)
+    assert TWO in step(V52, short).state.ids()
+
+
+def test_v52_retirements_keep_the_bound_and_the_floor():
+    # Three entries nobody answers on a menu of eleven: two a step (the bound).
+    nobody = [ms.HealthStat(eid, 1, eligible=4, failing=4, answering=0, answered=0)
+              for eid in (TWO, FILLER, "lab-d/filler-1")]
+    out = step(V52, *nobody)
+    assert len(out.state.retired) == 2
+    assert [e.kind for e in out.events].count("retire_waits") == 1
+
+
+def test_v52_unset_is_byte_for_byte_todays():
+    assert mr.v52_step_params(HOLD, None) is HOLD and mr.reseed_params(HOLD, None) is HOLD
+    cases = [(LIVE,), (dataclasses.replace(LIVE, answered=0),),
+             (ms.HealthStat(TWO, 1, eligible=4, failing=4, answering=0, answered=0),
+              ms.HealthStat(FILLER, 1, eligible=2, unlisted_epochs=6, answering=0, answered=2)),
+             (ms.HealthStat(TWO, 1, eligible=5, failing=5, answering=0, answered=1),)]
+    for health in cases:
+        for base in (STEP, HOLD, BEFORE):
+            today = step(base, *health)
+            for params in (mr.v52_step_params(base, None), mr.v52_step_params(base, NEW + 1),
+                           mr.reseed_params(base, NEW)):
+                got = step(params, *health)
+                assert ms.canonical_json(got.state) == ms.canonical_json(today.state)
+                assert got.events == today.events
+
+
+def test_v52_answered_counts_that_contradict_themselves_are_refused():
+    for bad in (dict(answered=6), dict(answered=-1), dict(answered=True)):
+        with pytest.raises(ValueError, match="health"):
+            step(V52, dataclasses.replace(LIVE, **bad))
+
+
+@pytest.mark.parametrize("calls, failed, answered", [
+    (5, 0, 1), (4, 0, 0), (8, 3, 1), (20, 15, 1), (9, 5, 0), (6, 2, 0)])
+def test_health_stats_count_the_coldkeys_with_five_calls_answered(calls, failed, answered):
+    state = fx.wide_state(fillers=8, epoch=112)
+    window = []
+    for i, epoch in enumerate(range(100, 112)):
+        per = {"ck-a": (1, 1), "ck-b": (1, 1), "ck-c": (1, 1), "ck-d": (1, 1),
+               "ck-x": (calls, failed) if i == 0 else (0, 0)}
+        window.append(_summary(epoch, per))
+    h = health_of(window, state)
+    assert h.answered == answered and h.answered <= h.eligible
+    # The v0.12.6 count keeps its rate test.
+    assert h.answering == int(answered and failed * ms.BP <= ms.RETIRE_FAIL_RATE_BP * calls)
+
+
+def test_v52_live_window_keeps_the_entry_two_coldkeys_answer():
+    state = fx.wide_state(fillers=8, epoch=112)
+    h = health_of(live_window(), state)
+    assert (h.eligible, h.failing, h.answered) == (5, 3, 2)
+    assert ms.health_retires_v52(h, V52) is None
+    nobody = health_of([_summary(e, {"ck-a": (1, 1), "ck-b": (1, 1), "ck-c": (1, 1)})
+                        for e in range(100, 112)], state)
+    assert (nobody.eligible, nobody.answered) == (3, 0)
+    assert ms.health_retires_v52(nobody, V52) == ms.REASON_FAILING

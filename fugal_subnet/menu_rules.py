@@ -1117,3 +1117,42 @@ def health_hold_params(params, first_epoch: int | None = HEALTH_HOLD_FIRST_EPOCH
     if first_epoch is None:
         return params
     return menu_state.with_v51(params, health_hold_from=int(first_epoch))
+
+
+# --- v5.2: the step's rules from the v5.2 block, and the menu re-seeded at it -----------------
+#
+# R is the first epoch of the v5.2 block (v5_rules.first_epoch of it). Two
+# parameter sets read it, each built from the parameters a node already uses:
+#
+# - every node, reader and step alike (`reseed_params`): the menu of epoch R
+#   is the pinned v5.2 seed (menu_state.reseed_state), and no join is
+#   admitted for R;
+# - the root's step and a follower's audit of it (`v52_step_params`), as for
+#   the health hold above: from the menu of R + 1 on, v5.2's health rule,
+#   answered gate, clean summary window and rule prices.
+#
+# None (the block unset) gives the parameters as they were, so every menu is
+# derived and read exactly as before.
+
+
+def reseed_params(params, first_epoch: int | None):
+    """`params` (a menu_state.MenuParams) re-seeding the menu at epoch
+    `first_epoch` (menu_state.MenuParams.reseeds); `params` itself when
+    `first_epoch` is None."""
+    from fugal_subnet import menu_state
+
+    if first_epoch is None:
+        return params
+    return menu_state.with_v51(params, reseed_at=int(first_epoch))
+
+
+def v52_step_params(params, first_epoch: int | None):
+    """The step's `params` with v5.2's step rules from the menu of epoch
+    `first_epoch` + 1 (menu_state.MenuParams.v52) and the re-seed at
+    `first_epoch` (`reseed_params`); `params` itself when `first_epoch` is
+    None."""
+    from fugal_subnet import menu_state
+
+    if first_epoch is None:
+        return params
+    return menu_state.with_v51(params, reseed_at=int(first_epoch), v52_from=int(first_epoch))

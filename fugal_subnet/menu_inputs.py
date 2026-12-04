@@ -718,7 +718,9 @@ def health_stats(state: ms.MenuState, window: Iterable[EpochSummary], *, through
       RETIRE_FAIL_RATE_BP of those calls failed and its failed calls fall in
       at least RETIRE_FAIL_MIN_EPOCHS distinct epochs; `answering` counts the
       coldkeys with at least RETIRE_MIN_CALLS calls answered and at most
-      RETIRE_FAIL_RATE_BP failed (menu_state.health_held, v0.12.6);
+      RETIRE_FAIL_RATE_BP failed (menu_state.health_held, v0.12.6), and
+      `answered` those with at least RETIRE_MIN_CALLS calls answered, with no
+      failure-rate test (menu_state.health_retires_v52, v5.2);
     - `unlisted_epochs` from the votes (`_unlisted_epochs`).
 
     The step retires an entry when at least RETIRE_FAIL_MIN_COLDKEYS are
@@ -756,10 +758,14 @@ def health_stats(state: ms.MenuState, window: Iterable[EpochSummary], *, through
         answering = [a for a in eligible
                      if a[0] - a[1] >= ms.RETIRE_MIN_CALLS
                      and a[1] * ms.BP <= ms.RETIRE_FAIL_RATE_BP * a[0]]
+        # v5.2: coldkeys the entry answered (menu_state.health_retires_v52): at
+        # least RETIRE_MIN_CALLS calls answered, whatever else failed.
+        answered = [a for a in eligible if a[0] - a[1] >= ms.RETIRE_MIN_CALLS]
         out.append(ms.HealthStat(e.id, e.rev, eligible=len(eligible), failing=len(failing),
                                  unlisted_epochs=_unlisted_epochs(e, w, through=through,
                                                                   min_voters=min_voters),
-                                 field=field, answering=len(answering)))
+                                 field=field, answering=len(answering),
+                                 answered=len(answered)))
     return tuple(out)
 
 

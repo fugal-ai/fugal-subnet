@@ -318,6 +318,21 @@ class MenuParams:
         `health_held`). Never on MenuParams itself."""
         return int(epoch) >= getattr(self, "health_hold_from", MAX_INT)
 
+    def v52(self, epoch: int) -> bool:
+        """Whether the step that writes the menu of `epoch` applies v5.2's step
+        rules (`MenuParamsV51.v52_from`, menu_rules.v52_step_params): the
+        health rule of `health_retires_v52`, the answered gate of
+        `answered_by_one`, the clean summary window
+        (menu_inputs.step_inputs) and the rule prices
+        (`StepInputs.rule_prices`). Never on MenuParams itself."""
+        return int(epoch) >= getattr(self, "v52_from", MAX_INT)
+
+    def reseeds(self, epoch: int) -> bool:
+        """Whether the menu of `epoch` is the v5.2 seed (`reseed_state`): the
+        first v5.2 epoch (`MenuParamsV51.reseed_at`, menu_rules.reseed_params).
+        Never on MenuParams itself."""
+        return int(epoch) == getattr(self, "reseed_at", MAX_INT)
+
     def __post_init__(self):
         cats = [c for c, _ in self.mix]
         if (not self.mix or cats != sorted(set(cats))
@@ -1038,6 +1053,19 @@ class MenuParamsV51(MenuParams):
     # that some eligible coldkey still answers (`health_held`;
     # menu_rules.health_hold_params).
     health_hold_from: int = MAX_INT
+    # v5.2: the first epoch whose menu the step writes under v5.2's step
+    # rules (`MenuParams.v52`; menu_rules.v52_step_params), the root's step
+    # and a follower's audit of it; never read by a reader of a menu.
+    v52_from: int = MAX_INT
+    # v5.2: the epoch whose menu is the v5.2 seed (`reseed_state`), on every
+    # node (menu_rules.reseed_params): the first v5.2 epoch.
+    reseed_at: int = MAX_INT
+
+
+def reseed_epoch(params: MenuParams | None) -> int | None:
+    """The epoch `params` re-seed the menu at (`MenuParams.reseeds`), or None."""
+    got = getattr(params, "reseed_at", MAX_INT) if params is not None else MAX_INT
+    return None if got == MAX_INT else int(got)
 
 
 def with_v51(params: MenuParams, **gates) -> MenuParamsV51:
@@ -1922,7 +1950,9 @@ class HealthStat:
     none of its pinned hosts. `answering` (v0.12.6) is how many coldkeys
     had at least RETIRE_MIN_CALLS of those calls answered with at most
     RETIRE_FAIL_RATE_BP of them failed: each one is eligible and not
-    failing (`health_held`)."""
+    failing (`health_held`). `answered` (v5.2) is how many coldkeys had at
+    least RETIRE_MIN_CALLS of those calls answered, whatever failed besides:
+    each one is eligible (`health_retires_v52`)."""
 
     entry_id: str
     rev: int
@@ -1934,6 +1964,9 @@ class HealthStat:
     field: int | None = None
     # None: not counted, and nothing is held for it (`health_held`).
     answering: int | None = None
+    # v5.2. None: not counted, and the entry never retires as failing under
+    # v5.2's rule (`health_retires_v52`).
+    answered: int | None = None
 
 
 def is_full(entry: Entry) -> bool:
@@ -1993,6 +2026,22 @@ def health_held(h: HealthStat, new_epoch: int, params: MenuParams) -> bool:
     "gone" is unchanged."""
     return (params.health_hold(new_epoch) and h.answering is not None
             and h.answering >= 1)
+
+
+def health_retires_v52(h: HealthStat, params: MenuParams) -> str | None:
+    """The health reason `h` retires its entry for under v5.2 (`params.v52`),
+    or None. An entry leaves only when no miner can call it: failing when no
+    coldkey answered it (`HealthStat.answered` == 0: none had
+    RETIRE_MIN_CALLS of its window calls answered) while at least
+    RETIRE_MIN_FLOOR coldkeys are eligible on it; any failed call counts as
+    failed here, a refusal too. Calls are made inside attested TDs, so one
+    coldkey whose calls are answered shows the model answers; calls that fail
+    for other coldkeys are their accounts' trouble. "Gone" is unchanged."""
+    if h.answered is not None and h.answered == 0 and h.eligible >= RETIRE_MIN_FLOOR:
+        return REASON_FAILING
+    if h.unlisted_epochs >= params.retire_gone_epochs:
+        return REASON_GONE
+    return None
 
 
 @dataclass(frozen=True)
@@ -2403,11 +2452,20 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
             if h.answering > h.eligible - h.failing:
                 raise ValueError(f"health {eid}: more coldkeys answering than eligible and "
                                  "not failing")
+        if h.answered is not None:
+            _int(h.answered, f"health {eid}: answered")
+            if h.answered > h.eligible:
+                raise ValueError(f"health {eid}: more coldkeys answered than eligible")
         e = entries.get(eid)
         if e is None or h.rev != e.rev or e.provisional:
             continue
-        reason = health_retires(h, params)
-        if reason == REASON_FAILING and health_held(h, new_epoch, params):
+        if params.v52(new_epoch):
+            # v5.2: it leaves only when no coldkey answers it.
+            reason = health_retires_v52(h, params)
+        else:
+            reason = health_retires(h, params)
+        if reason == REASON_FAILING and not params.v52(new_epoch) and health_held(
+                h, new_epoch, params):
             # v0.12.6: some coldkey still answers it. It waits, as an entry
             # over the bound does; gone still applies.
             reason = REASON_GONE if h.unlisted_epochs >= params.retire_gone_epochs else None

@@ -13,8 +13,12 @@ from __future__ import annotations
 
 import dataclasses
 
+import pytest
+
 from fugal_subnet import call_outcome, honest_cost
 from fugal_subnet import menu_inputs as mi
+from fugal_subnet import menu_rules as mr
+from fugal_subnet import menu_state as ms
 from fugal_subnet.tee.proof import BenchmarkProof, QuestionResult
 from tests import menu_fixtures as fx
 
@@ -104,3 +108,65 @@ def test_a_provisional_entry_times_out_at_its_own_deadline():
     s = mi.summarize_epoch(101, state, [_vp("hk1", "ck1", results)], pooled=(), category_of=CATS,
                            counted_heads=(), ran_cost=True, timeouts_from=0)
     assert [c.cells for c in s.ran] == [1]
+
+
+# --- part 3: the answered gate passes when one coldkey calls the entry reliably ------------
+
+PID = "lab-c/model-new@high"
+GATE_V52 = mr.v52_step_params(fx.PARAMS, 102)        # the step writing 102 is under v5.2
+
+
+def _gated(params, coldkeys):
+    start = ms.carry(fx.provisional(fx.state(epoch=100)))         # joined at 100, menu of 101
+    inputs = fx.inputs(epoch=100, gates=(fx.gate(PID, coldkeys=coldkeys),))
+    return ms.step_detail(start, inputs, params)
+
+
+def _verdict(params, coldkeys):
+    out = _gated(params, coldkeys)
+    if PID in out.state.ids():
+        assert not out.state.entry(PID).provisional
+        return "full"
+    return {r.id: r.reason for r in out.state.retired}[PID]
+
+
+# The live shape of a model some accounts are refused: two coldkeys fail
+# nearly every call, one answers all of them.
+REFUSED_BY_TWO = (("ck-1", 48, 48), ("ck-2", 48, 47), ("ck-3", 48, 0))
+
+
+def test_one_coldkey_answering_reliably_passes_the_answered_gate_from_the_block():
+    assert _verdict(GATE_V52, REFUSED_BY_TWO) == "full"
+    assert _verdict(fx.PARAMS, REFUSED_BY_TWO) == ms.REASON_GATE_ANSWERED
+    assert _verdict(mr.v52_step_params(fx.PARAMS, 103), REFUSED_BY_TWO) == ms.REASON_GATE_ANSWERED
+
+
+@pytest.mark.parametrize("coldkeys, verdict", [
+    ((("ck-1", 20, 1),), "full"),                         # 95% of twenty
+    ((("ck-1", 20, 2),), ms.REASON_GATE_ANSWERED),        # 90%
+    ((("ck-1", 19, 0),), ms.REASON_GATE_ANSWERED),        # too few calls to say
+    ((("ck-1", 19, 0), ("ck-2", 19, 0), ("ck-3", 19, 0)), ms.REASON_GATE_ANSWERED),
+    ((("ck-1", 300, 15), ("ck-2", 5, 5)), "full"),
+    ((), ms.REASON_GATE_ANSWERED),
+])
+def test_enough_calls_is_twenty_at_ninety_five_percent(coldkeys, verdict):
+    assert ms.PROPOSAL_MIN_CALLS_V5_2 == 20
+    assert _verdict(GATE_V52, coldkeys) == verdict
+
+
+def test_the_other_gates_are_unchanged_and_a_failed_gate_still_cools_its_coldkey():
+    start = ms.carry(fx.provisional(fx.state(epoch=100)))
+    bad = fx.gate(PID, coldkeys=REFUSED_BY_TWO, correct=0)      # every label wrong
+    out = ms.step(start, fx.inputs(epoch=100, gates=(bad,)), GATE_V52)
+    assert {r.id: r.reason for r in out.retired}[PID] == ms.REASON_GATE_CATEGORY
+    assert out.cooldowns() == {fx.COLDKEY: 102 + ms.PROPOSAL_COOLDOWN_EPOCHS}
+
+
+def test_the_gate_unset_is_byte_for_byte_todays():
+    for coldkeys in (REFUSED_BY_TWO, (("ck-1", 20, 1),), (("ck-1", 60, 0),) * 1):
+        today = _gated(fx.PARAMS, coldkeys)
+        for params in (mr.v52_step_params(fx.PARAMS, None), mr.reseed_params(fx.PARAMS, 102),
+                       mr.v52_step_params(fx.PARAMS, 103)):
+            got = _gated(params, coldkeys)
+            assert ms.canonical_json(got.state) == ms.canonical_json(today.state)
+            assert got.events == today.events

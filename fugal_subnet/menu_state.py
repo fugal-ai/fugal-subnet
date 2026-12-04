@@ -136,6 +136,14 @@ MENU_PRICE_STEP = 4
 #   no more a call is clearly better (its lower bound above the entry's upper);
 # - cost: its measured call costs something at its price.
 PROPOSAL_MIN_ANSWERED_BP = 9500    # the median coldkey's answered share, at least
+# v5.2 (`answered_by_one`): the answered gate passes when one coldkey with at
+# least this many calls to the entry answered PROPOSAL_MIN_ANSWERED_BP of them.
+# Twenty is the fewest calls at which 95% answered allows a failure (19 of
+# 20), so it says "reliably" and not merely "a few calls went through"; and
+# in its join epoch every box's coverage is aimed at a provisional entry,
+# about 48 calls per hotkey, so any coldkey that served that epoch clears it,
+# while one that only met the entry by chance (a few calls) cannot admit it.
+PROPOSAL_MIN_CALLS_V5_2 = 20
 PROPOSAL_MIN_CATEGORY_GRADED = 20  # labels the category gate needs
 PROPOSAL_USEFUL_MIN_PAIRS = 100    # labels an entry needs before a new entry is compared with it
 # - sibling: one model takes one place per setting only when the settings
@@ -2500,7 +2508,8 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
         g = gates.get(eid)
         if g is not None and g.rev != e.rev:
             g = None
-        reason = _gate_verdict(e, g, entries=entries, accuracy=accuracy, params=params)
+        reason = _gate_verdict(e, g, entries=entries, accuracy=accuracy, params=params,
+                               v52=params.v52(new_epoch))
         if reason is not None:
             retire_entry(eid, reason)
             coldkeys[rec.coldkey] = max(cooldown_until, coldkeys.get(rec.coldkey, 0))
@@ -2611,11 +2620,23 @@ def median_answered(g: GateStat | None) -> Fraction:
     return shares[mid] if len(shares) % 2 else (shares[mid - 1] + shares[mid]) / 2
 
 
+def answered_by_one(g: GateStat | None, params: MenuParams) -> bool:
+    """v5.2's answered gate: some coldkey made at least
+    PROPOSAL_MIN_CALLS_V5_2 calls to the entry and had at least
+    `min_answered_bp` of them answered. Calls are made inside attested TDs,
+    so one coldkey that calls the model reliably shows the model answers;
+    others' refused calls are their accounts' trouble."""
+    return any(c.calls >= PROPOSAL_MIN_CALLS_V5_2
+               and (c.calls - c.failed) * BP >= params.min_answered_bp * c.calls
+               for c in (g.coldkeys if g else ()))
+
+
 def _gate_verdict(e: Entry, g: GateStat | None, *, entries: Mapping[str, Entry],
-                  accuracy: Mapping[str, AccuracyStat], params: MenuParams) -> str | None:
+                  accuracy: Mapping[str, AccuracyStat], params: MenuParams,
+                  v52: bool = False) -> str | None:
     """The gate a provisional entry fails on its labels, or None (it becomes
     full). In order: answered (the median coldkey's answered share, at least
-    `min_answered_bp`); cost (its measured call costs something at its
+    `min_answered_bp`; v5.2, `v52`: one coldkey's, `answered_by_one`); cost (its measured call costs something at its
     price); category (some category with `min_category_graded` labels at the
     accuracy floor); useful (no full entry with `useful_min_pairs` labels,
     costing no more a call, whose lower bound is above this entry's upper);
@@ -2623,7 +2644,10 @@ def _gate_verdict(e: Entry, g: GateStat | None, *, entries: Mapping[str, Entry],
     whose accuracy is inside this entry's interval widened by
     SIBLING_MARGIN_PPM, unless this entry is cheaper a call by more than
     SIBLING_CHEAPER_BP)."""
-    if median_answered(g) * BP < params.min_answered_bp:
+    if v52:
+        if not answered_by_one(g, params):
+            return REASON_GATE_ANSWERED
+    elif median_answered(g) * BP < params.min_answered_bp:
         return REASON_GATE_ANSWERED
     mean_in, mean_out, pairs = weighted_token_means(_token_cells(g.cells), params.mix)
     if not pairs:

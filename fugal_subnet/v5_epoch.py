@@ -546,6 +546,7 @@ def bar_step(bar: str | None, table: Mapping[str, dict], *, epoch: int, first: i
       (a_t(1 - a_t)/n_t + a_b(1 - a_b)/n_b), a the table accuracy. Exact
       Fractions; no float."""
     full = set(full)
+    table = {e: t for e, t in table.items() if e in full}
     top = _top(table)
     doc: dict = {"before": bar, "top": top or None}
 

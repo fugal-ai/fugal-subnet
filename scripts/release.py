@@ -61,12 +61,13 @@ COMPOSE_IMAGE_RE = re.compile(r"^(    image: )ghcr\.io/fugal-ai/fugal-miner@sha2
 # The compiled blocks a release may set with this tool, and the setter that
 # writes each everywhere it is written (config.py, the finney compose, docs).
 SETTERS = {"v4": "set_v4_activation_block.py", "v5": "set_v5_activation_block.py",
-           "v5_1": "set_v5_1_block.py", "v5_1_1": "set_v5_1_1_block.py"}
+           "v5_1": "set_v5_1_block.py", "v5_1_1": "set_v5_1_1_block.py",
+           "v5_2": "set_v5_2_block.py"}
 COMPILED = (("v2", "FINNEY_V2_ACTIVATION_BLOCK"), ("v3", "FINNEY_V3_ACTIVATION_BLOCK"),
             ("odds_seat", "FINNEY_ODDS_SEAT_BLOCK"), ("menu_b", "FINNEY_MENU_B_BLOCK"),
             ("v4", "FINNEY_V4_ACTIVATION_BLOCK"), ("v5", "FINNEY_V5_ACTIVATION_BLOCK"),
             ("v5_commit_fix", "FINNEY_V5_COMMIT_FIX_BLOCK"), ("v5_1", "FINNEY_V5_1_BLOCK"),
-            ("v5_1_1", "FINNEY_V5_1_1_BLOCK"),
+            ("v5_1_1", "FINNEY_V5_1_1_BLOCK"), ("v5_2", "FINNEY_V5_2_BLOCK"),
             ("schedule_from", "FINNEY_SCHEDULE_FROM_BLOCK"))
 
 

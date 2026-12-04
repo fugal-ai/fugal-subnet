@@ -273,7 +273,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
             "--head-path is required unless --await-provisioning is set"
         )
     if head_data is not None:
-        _startup_head_check(head_data, protocol, mock=mock, menu_b_block=menu_b_block)
+        _startup_head_check(head_data, protocol, mock=mock, menu_b_block=menu_b_block,
+                            v52_block=_v5_2_block(genesis) if protocol >= 5 else None)
     weights_hash = hashlib.sha256(head_data or b"").hexdigest()
 
     # The pool is consensus state: the slice is drawn from it, so the miner and
@@ -441,6 +442,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
                     "a epoch; the --v4-challenge options are not used from then on",
                     int(v5_block), int(v5_block) // blocks_per_epoch,
                     _td_v5_coverage_calls())
+        v52_block = _v5_2_block(genesis)
+        if v52_block is not None:
+            logger.info("Protocol v5.2 (v0.13.0): from the first epoch whose boundary is at or "
+                        "after block %d (epoch %d)", v52_block, v52_block // blocks_per_epoch)
 
     # The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): the TD folds
     # the root's schedule pointer at every boundary, as validators do, and
@@ -1210,10 +1215,26 @@ def _v4_session(subtensor, *, netuid: int, pool, first_epoch: int, blocks_per_ep
                                                  e * blocks_per_epoch),
         join_bytes=lambda h: reveal_sync.fetch_join_bytes(h, bucket=bucket, netuid=netuid),
         # v0.11.1: the gated menu rules (request updates, host tiers) from the
-        # v5.1.1 block, as every validator reads them (never without v5.1).
-        menu_params=mr.menu_params_v51(
-            ms.READER_PARAMS,
-            cfg.v5_1_1_block(genesis) if cfg.v5_1_block(genesis) is not None else None))
+        # v5.1.1 block, as every validator reads them (never without v5.1);
+        # v0.13.0: and the re-seed at v5.2's first epoch (menu_rules.reseed_params:
+        # the menu of R is the pinned v5.2 seed, with no joins).
+        menu_params=_v4_reader_params(genesis))
+
+
+def _v4_reader_params(genesis):
+    """The menu reader's params of the TD on this chain, as every validator's:
+    v5.1.1's gated rules from its block, and the v5.2 re-seed at its first epoch."""
+    from fugal_subnet import config as cfg
+    from fugal_subnet import menu_rules as mr
+    from fugal_subnet import menu_state as ms
+    from fugal_subnet import v5_rules
+
+    v52 = _v5_2_block(genesis)
+    return mr.reseed_params(
+        mr.menu_params_v51(ms.READER_PARAMS,
+                           cfg.v5_1_1_block(genesis) if cfg.v5_1_block(genesis) is not None
+                           else None),
+        v5_rules.first_epoch(v52) if v52 is not None else None)
 
 
 def _schedule_tracker(subtensor, *, netuid: int, genesis, blocks_per_epoch: int, state_dir):
@@ -1326,11 +1347,17 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
                                     blocks_per_epoch=blocks_per_epoch,
                                     fetch_reveal=_kept_reveals(fetch_reveal))
     policy = td_v5.ExamPolicy(first_epoch=first_epoch, hotkey=hotkey, read_spec=read_spec)
+    # v0.13.0: protocol v5.2's block (None: off). With it the pool is the stored
+    # pool (every templated item keeps its row) and the calls from the block read
+    # its v5.2 view: the same questions in Fugal's own wording.
+    v52_block = _v5_2_block(genesis)
     if pool is None:
         from fugal_subnet.benchmarks.loader import load_pool
-        pool = load_pool(5)
+        pool = load_pool(5, v52_block=v52_block)
         logger.info("Protocol v5 pool: %d questions (pool_manifest_v5_1 and the v5 view's "
-                    "pool_manifest_v5 content hashes verified)", len(pool))
+                    "pool_manifest_v5 content hashes verified%s)", len(pool),
+                    "" if v52_block is None else "; the stored pool's v5.2 view against "
+                    "pool_manifest_v5_2")
     # v0.11.0: each epoch's calls read the pool of its era (the v5 view
     # before the v5.1 block, td_v5.V5Session.pool_for).
     return td_v5.V5Session(v4_session=v4_session, exam=policy, first_epoch=first_epoch,
@@ -1339,7 +1366,21 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
                            v51_block=cfg.v5_1_block(genesis),
                            # v0.12.0: the head rules (format 2, row caps) from v5.1.1's block
                            v511_block=(cfg.v5_1_1_block(genesis)
-                                       if cfg.v5_1_block(genesis) is not None else None))
+                                       if cfg.v5_1_block(genesis) is not None else None),
+                           v52_block=v52_block)
+
+
+def _v5_2_block(genesis):
+    """Protocol v5.2's block on this chain (config.v5_2_block), or None: off. Read
+    only with a v5.1.1 block (itself only with a v5.1 block), as validators read it."""
+    from fugal_subnet import config as cfg
+
+    if cfg.v5_1_block(genesis) is None or cfg.v5_1_1_block(genesis) is None:
+        return None
+    try:
+        return cfg.v5_2_block(genesis)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
 
 
 def _protocol_of_boundary(genesis):
@@ -2139,7 +2180,7 @@ def _is_unroutable(ip: str) -> bool:
     return addr.is_loopback or addr.is_unspecified
 
 
-def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
+def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=None):
     """Validate the head against the protocol this image serves, before any
     epoch's inference bill: better refused here than by every validator.
 
@@ -2155,6 +2196,10 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
     - v5 (v0.12.0): a format-2 head (head_v2) and the row-norm caps are read as
       validators read them from protocol v5.1.1's block; a format-2 head is
       accepted here with a warning, since its proofs verify only from that block.
+    - v5.2 (v0.13.0, `v52_block` set): the menu from v5.2's first epoch is the
+      pinned v5.2 seed (menu_state.reseed_state), so the head is checked against
+      it instead of the v4 seed: a head with no row for any seed entry routes
+      nothing from then on.
     """
     from fugal_subnet.head_odds import check_head_bounds
 
@@ -2163,7 +2208,12 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block):
         from fugal_subnet.head_eval import load_head_v4, v4_head_verdict
 
         rules = protocol >= 5 and _head_v2_format(head_data)
-        why = v4_head_verdict(head_data, menu_state.load_seed(), v2_rules=rules)
+        if v52_block is not None:
+            from fugal_subnet import v5_rules
+            start = menu_state.reseed_state(v5_rules.first_epoch(v52_block))
+        else:
+            start = menu_state.load_seed()
+        why = v4_head_verdict(head_data, start, v2_rules=rules)
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
         _head = load_head_v4(head_data, v2_rules=rules)

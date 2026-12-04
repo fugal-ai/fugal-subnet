@@ -93,12 +93,16 @@ def test_the_shipped_signers_are_the_release_signers_with_the_list_namespace():
 
 def test_the_release_ships_the_signed_list_and_no_draft():
     """The owner's signed lab and host list ships with its signature (serial 1
-    from v0.7.0, serial 2 from v0.12.2: + flex tier and four hosts), verifies
+    from v0.7.0, serial 2 from v0.12.2: + flex tier and four hosts, serial 3
+    from v0.13.0: + Amazon's own Bedrock hosts and three labs' own), verifies
     under the pinned signers, and the draft is gone; no device list ships."""
     allow = mr.shipped_list(mr.KIND_MENU_ALLOWLIST)
-    assert allow.serial == 2 and allow.signer is not None
+    assert allow.serial == 3 and allow.signer is not None
     assert allow.tiers == frozenset({"google-ai-studio/flex"})
     assert {"minimax", "fireworks", "together", "parasail"} <= allow.hosts
+    assert {"amazon-bedrock/global", "amazon-bedrock/us", "deepseek", "moonshotai",
+            "z-ai"} <= allow.hosts
+    assert {"amazon-bedrock/global", "amazon-bedrock/us"} <= allow.first_party_of("amazon")
     assert not (ROOT / "data" / "menu_allowlist.draft.json").exists()
     with pytest.raises(FileNotFoundError):
         mr.shipped_list(mr.KIND_DEVICE_LIST)

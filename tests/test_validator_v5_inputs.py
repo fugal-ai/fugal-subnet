@@ -30,7 +30,7 @@ def v(monkeypatch):
     from fugal_subnet.benchmarks import loader
     from neurons import validator
     pool = _pool()
-    monkeypatch.setattr(loader, "load_pool", lambda version, strict=True: pool if version == 5
+    monkeypatch.setattr(loader, "load_pool", lambda version, strict=True, v52_block=None: pool if version == 5
                         else pytest.fail("only the v5 pool is loaded here"))
     monkeypatch.setattr(validator_setup, "ensure_embeddings", lambda path, pin, url: "ok")
     monkeypatch.setattr(validator.Embeddings, "load",

@@ -199,8 +199,8 @@ def _score(monkeypatch, *, v511_block, tmp_path):
     decision = SimpleNamespace(holder=None, fallback=None, history=(), payable=(), event="empty",
                                state=seat_v5.SeatStateV5())
     monkeypatch.setattr(v5_epoch, "score_epoch", lambda **kw: SimpleNamespace(
-        decision=decision, heads={}, baseline="m/full", reveal={"x": 1}, uids=[0],
-        weights=[1.0]))
+        decision=decision, heads={}, baseline="m/full", spec_baseline="m/full",
+        reveal={"x": 1}, uids=[0], weights=[1.0]))
     node = v5_node.V5Node(str(tmp_path / "v5"), root=True)
     inputs = validator._V5Inputs(pool=[], gold={}, embeddings=None, exam_by_dataset={},
                                  weights_ppm={})

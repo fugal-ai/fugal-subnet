@@ -431,7 +431,7 @@ class World:
             head_hashes={m.uid: m.head for m in served},
             coldkey_of={m.uid: m.coldkey for m in served},
             commit_blocks={m.uid: m.commit_block for m in served}, raw_commit_blocks=True,
-            v51_block=v51, v511_block=v511, boundary_hash_of=_boundary_hash,
+            v51_block=v51, v511_block=v511, v52_block=None, boundary_hash_of=_boundary_hash,
             head_fetch=self.root.head_bytes.get, epoch_embedder=embedder,
             v5_inputs=self.inputs, burn_uid=0, pooled=(), published=None)
         early = dict(scored.reveal)
@@ -702,7 +702,8 @@ def section_menu_read_fails(t: Table, w: World):
             head_hashes={m.uid: m.head for m in served},
             coldkey_of={m.uid: m.coldkey for m in served},
             commit_blocks={m.uid: m.commit_block for m in served}, raw_commit_blocks=True,
-            v51_block=B_BLOCK, v511_block=B_BLOCK, boundary_hash_of=_boundary_hash,
+            v51_block=B_BLOCK, v511_block=B_BLOCK, v52_block=None,
+            boundary_hash_of=_boundary_hash,
             head_fetch=w.root.head_bytes.get, epoch_embedder=w.embedder(False),
             v5_inputs=w.inputs, burn_uid=0, pooled=(), published=None)
         if scored.finish_spec is not None:

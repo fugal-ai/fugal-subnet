@@ -19,6 +19,13 @@ RouterArena's scripts/process_datasets/prep_datasets.py does, and graded by grad
 4. CODE. RouterArena's LiveCodeBench share is filled from the v3 pool's calibrated code sets
    (graded by the pinned sandbox in graders_code.py), never from LiveCodeBench itself.
 
+Protocol v5.2 (from the v5.2 block; v5_rules.first_epoch / active on that block): the same
+questions, golds and route_text as the v5.1 pool, prompted with Fugal's own instruction
+wording (fugal_prompts_v5_2.json) instead of RouterArena's templates. Every item of the pool
+as built keeps what renders it (metadata.mc for multiple choice, metadata.row otherwise), so
+each era's pool is a view of one stored pool: view_v5_1 (rows dropped: the pinned v5.1 pool),
+view_v5 (its v5 cut) and view_v5_2 (prompts re-rendered in the v5.2 wording).
+
 Gaps (reported in the manifest): ArcMMLU (RouterArena uses an English translation that is not
 published; the source is Chinese) is not in the pool and its share is spread over the rest.
 OpenTDB is not on Hugging Face as such; OpenTriviaQA (the same kind of four-option trivia,
@@ -78,6 +85,11 @@ CAP_FLOOR = 300             # ... and at least this many when the source has the
 CAP_TOTAL_V5_1 = 150_000
 ERA_V5 = "v5"
 ERA_V5_1 = "v5.1"
+# Protocol v5.2 (the v5.2 block): the v5.1 pool's questions and golds in Fugal's own wording.
+ERA_V5_2 = "v5.2"
+# build_pool's stored form: the v5.1 pool plus, on every item that is not multiple choice and
+# not code, the row it is rendered from (metadata.row). Every era's pool is a view of it.
+POOL_STORED = "stored"
 SHINGLE_WORDS = 12
 SHINGLE_DATASETS = frozenset({     # long questions: also excluded by any shared 12-word shingle
     "MMLUPro", "MMLU", "MedMCQA", "PubMedQA", "OpenTDB", "QANTA", "NarrativeQA", "GeoBench",
@@ -176,6 +188,7 @@ _PROMPTS: dict | None = None
 
 
 def prompts() -> dict:
+    """RouterArena's templates (arena_prompts.json): the wording of the v5 and v5.1 eras."""
     global _PROMPTS
     if _PROMPTS is None:
         with open(str(files("fugal_subnet.benchmarks") / "arena_prompts.json"), encoding="utf-8") as f:
@@ -183,13 +196,46 @@ def prompts() -> dict:
     return _PROMPTS
 
 
-def format_prompt(row: dict) -> str:
-    """prep_datasets.build_formatted_prompts_from_router_eval_benchmark, for one row."""
+PROMPTS_V5_2_NAME = "fugal_prompts_v5_2.json"
+_PROMPTS_V5_2: dict | None = None
+
+
+def prompts_v5_2() -> dict:
+    """Fugal's own templates (fugal_prompts_v5_2.json): the wording of the v5.2 era. One entry
+    per RouterArena dataset key with the same placeholders as RouterArena's template for that
+    key; `prompt_no_context` (where present) is used when the row's context is empty."""
+    global _PROMPTS_V5_2
+    if _PROMPTS_V5_2 is None:
+        with open(str(files("fugal_subnet.benchmarks") / PROMPTS_V5_2_NAME),
+                  encoding="utf-8") as f:
+            _PROMPTS_V5_2 = json.load(f)["prompts"]
+    return _PROMPTS_V5_2
+
+
+# The wording each era prompts with. v5 and v5.1 use RouterArena's templates; v5.2 Fugal's.
+WORDING_ARENA = "arena"
+WORDING_V5_2 = "v5.2"
+WORDING_OF_ERA = {ERA_V5: WORDING_ARENA, ERA_V5_1: WORDING_ARENA, ERA_V5_2: WORDING_V5_2}
+
+
+def _options_str(options) -> str:
+    return "".join(f"{_LETTERS[i] if i < 26 else '-'}. {o}\n" for i, o in enumerate(options))
+
+
+def format_prompt(row: dict, era: str = ERA_V5_1) -> str:
+    """The prompt a model answers for `row`, in the wording of pool era `era` (v5 and v5.1:
+    RouterArena's templates, rendered as prep_datasets.build_formatted_prompts_from_router_
+    eval_benchmark does; v5.2: fugal_prompts_v5_2.json, _format_prompt_v5_2)."""
+    wording = WORDING_OF_ERA.get(era)
+    if wording is None:
+        raise ValueError(f"unknown v5 pool era {era!r}")
+    if wording == WORDING_V5_2:
+        return _format_prompt_v5_2(row)
     name, options = row["ra_name"], row["Options"]
     tmpl = prompts()[_template_key(name, bool(options))]["prompt"]
     context = row["Context"]
     ctx = context if context != "" else "None"
-    options_str = "".join(f"{_LETTERS[i] if i < 26 else '-'}. {o}\n" for i, o in enumerate(options))
+    options_str = _options_str(options)
     base = _template_key(name, bool(options))
     if base == "SuperGLUE-RC":
         p = _fmt(tmpl, Question=row["Question"], Answer="")
@@ -202,36 +248,67 @@ def format_prompt(row: dict) -> str:
     return _cut(p)
 
 
+def _format_prompt_v5_2(row: dict) -> str:
+    """v5.2's prompt: the same row values as RouterArena's rendering (the question and context
+    as they are, the options lettered "A. ..." one per line, the RC template's Answer empty, the
+    same length cut), in Fugal's own template for the dataset. An empty context leaves out the
+    context block (`prompt_no_context`) instead of printing "None"."""
+    name, options = row["ra_name"], row["Options"]
+    key = _template_key(name, bool(options))
+    entry = prompts_v5_2()[key]
+    context = row["Context"]
+    tmpl = entry["prompt"]
+    if context == "" and "prompt_no_context" in entry:
+        tmpl = entry["prompt_no_context"]
+    if tmpl is None:
+        raise ValueError(f"the {key} items keep their own prompt (no template)")
+    return _cut(_fmt(tmpl, Context=context, Question=row["Question"],
+                     Options=_options_str(options).rstrip("\n"), Answer=""))
+
+
 def _cut(text: str) -> str:
     """prep_datasets' length cut: the first and last 5,000 characters of a longer text."""
     return f"{text[:5000]}...{text[-5000:]}" if len(text) > 10000 else text
 
 
+# What route_text reads, per template key, in this order: the placeholders of RouterArena's
+# template for the key (arena_prompts.json), in their first-use order. Frozen here so the text
+# routers embed does not depend on any template file: it is the same in every pool era
+# (tests/test_pool_v5_2.py holds it equal to the order arena_prompts.json gives).
+_ROUTE_FIELDS: dict[str, tuple[str, ...]] = {
+    **{k: ("Context", "Question") for k in (
+        "AIME", "AsDiv", "ChessInstruct", "FinQA", "GSM8K", "GeoGraphyData", "MATH",
+        "NarrativeQA", "QANTA", "SuperGLUE-QA", "SuperGLUE-Wic")},
+    **{k: ("Context", "Question", "Options") for k in (
+        "ArcMMLU", "ChessInstruct_mcq", "Ethics_commonsense", "Ethics_deontology",
+        "Ethics_justice", "Ethics_virtue", "GPQA", "GeoBench", "MMLU", "MMLUPro", "MathQA",
+        "MedMCQA", "MusicTheoryBench", "OpenTDB", "PubMedQA", "SocialiQA",
+        "SuperGLUE-CausalReasoning")},
+    "SuperGLUE-ClozeTest": ("Question", "Options"),
+    "SuperGLUE-Entailment": ("Question",),
+    "SuperGLUE-RC": ("Question", "Answer"),
+    "SuperGLUE-Wsc": ("Question",),
+    **{f"WMT19-{p}": ("Question",) for p in _WMT_PAIRS},
+}
+
+
 def route_text(row: dict) -> str:
-    """What a router sees: the row's own content, never RouterArena's instruction template.
+    """What a router sees: the row's own content, never an instruction template.
 
     RouterArena forbids routing on the instruction text its harness wraps around each question
     (it names the dataset and the answer format), and a real user sends no such template. So the
-    text routers embed is the values the template inserts, in the template's own order, joined by
-    a blank line: Context (only when non-empty; the template's "None" filler is not content),
-    Question, and Options exactly as the template lists them ("A. ...", one per line). Every
-    template sentence, label and format instruction is left out. The answering model still gets
-    the full templated prompt (format_prompt), which grading needs. Deterministic: a pure
-    function of the row and the pinned templates."""
-    import string
-
+    text routers embed is the row's values in the order of _ROUTE_FIELDS (RouterArena's
+    template order for the key, frozen), joined by a blank line: Context (only when non-empty;
+    the template's "None" filler is not content), Question, and Options lettered as the
+    template lists them ("A. ...", one per line). Every template sentence, label and format
+    instruction is left out. The answering model still gets the full templated prompt
+    (format_prompt), which grading needs. Deterministic: a pure function of the row; the same
+    in every pool era, whatever wording the era prompts with."""
     name, options = row["ra_name"], row["Options"]
-    tmpl = prompts()[_template_key(name, bool(options))]["prompt"]
+    fields = _ROUTE_FIELDS[_template_key(name, bool(options))]
     values = {"Context": row["Context"], "Question": row["Question"],
-              "Options": "".join(f"{_LETTERS[i] if i < 26 else '-'}. {o}\n"
-                                 for i, o in enumerate(options)).rstrip("\n"),
-              "Answer": ""}
-    parts, seen = [], set()
-    for _lit, field, _spec, _conv in string.Formatter().parse(tmpl):
-        if field in values and field not in seen:
-            seen.add(field)
-            if values[field].strip():
-                parts.append(values[field].strip("\n"))
+              "Options": _options_str(options).rstrip("\n"), "Answer": ""}
+    parts = [values[f].strip("\n") for f in fields if values[f].strip()]
     return _cut("\n\n".join(parts))
 
 
@@ -618,10 +695,15 @@ def to_item(row) -> dict:
             "source_id": row["source_id"]}
     if row["Metadata"]:
         meta["ra_metadata"] = row["Metadata"]
+    stored = {"context": row["Context"], "question": row["Question"],
+              "options": [str(o) for o in row["Options"]]}
     if _remixable_row(row):
         # What remix_item re-renders a remixed item from (the v5.1 pool; view_v5 drops it).
-        meta["mc"] = {"context": row["Context"], "question": row["Question"],
-                      "options": [str(o) for o in row["Options"]]}
+        meta["mc"] = stored
+    else:
+        # v5.2: what view_v5_2 renders any other item from (the stored pool only; view_v5_1
+        # and view_v5 drop it, so the v5.1 and v5 pools are what they were).
+        meta["row"] = stored
     return {"question_id": question_id(row), "benchmark": f"arena_{key}",
             "prompt": format_prompt(row), "route_text": route_text(row), "gold": row["Answer"],
             "grader_id": "arena", "metadata": meta}
@@ -690,11 +772,13 @@ def remix_perm(key: bytes, question_id: str, n: int) -> tuple[int, ...]:
     raise RuntimeError("no non-identity order in 64 rounds")    # probability < 2^-64
 
 
-def remix_item(item: dict, perm) -> dict:
+def remix_item(item: dict, perm, era: str | None = None) -> dict:
     """`item` asked with its options in the order `perm` (remix_perm): the prompt and route
     text re-rendered from the stored row (format_prompt, route_text) and the gold remapped to
-    the same option in its dataset's written form. Pure; the identity order gives back the
-    item's own prompt, route text and gold."""
+    the same option in its dataset's written form. The prompt is in the wording of pool era
+    `era`; None reads it from the item (an item of the v5.2 view carries metadata.wording,
+    wording_era), so a node remixes in the wording of the pool it holds. Pure; the identity
+    order gives back the item's own prompt, route text and gold."""
     if not remixable(item):
         raise ValueError(f"{item.get('question_id')} carries no multiple-choice structure")
     meta = item["metadata"]
@@ -706,8 +790,20 @@ def remix_item(item: dict, perm) -> dict:
     old = _gold_index(key, item["gold"])
     row = {"ra_name": meta["ra_name"], "Context": mc["context"], "Question": mc["question"],
            "Options": [opts[i] for i in perm], "Answer": "", "Metadata": {}}
-    return {**item, "prompt": format_prompt(row), "route_text": route_text(row),
+    era = wording_era(item) if era is None else era
+    return {**item, "prompt": format_prompt(row, era), "route_text": route_text(row),
             "gold": _gold_of(key, perm.index(old))}
+
+
+def wording_era(item: dict) -> str:
+    """The era whose wording `item`'s prompt is in: ERA_V5_2 for an item of the v5.2 view
+    (metadata.wording), else ERA_V5_1 (RouterArena's templates, as v5 and v5.1)."""
+    w = (item.get("metadata") or {}).get("wording")
+    if w is None:
+        return ERA_V5_1
+    if w != WORDING_V5_2:
+        raise ValueError(f"{item.get('question_id')}: unknown wording {w!r}")
+    return ERA_V5_2
 
 
 def code_items(v3_pool: list[dict]) -> list[dict]:
@@ -739,9 +835,10 @@ def caps_for(weights: dict[str, int], cap_total: int) -> dict[str, int]:
 def build_pool(fx: Fetcher, v3_pool: list[dict], report: dict | None = None, *,
                era: str = ERA_V5_1):
     """(pool, exclusions, weights) of `era` (ERA_V5_1: CAP_TOTAL_V5_1's caps and the source
-    Ethics_justice gold; ERA_V5: the v5 pool as pinned, view_v5 of the v5.1 one).
+    Ethics_justice gold; ERA_V5: the v5 pool as pinned, view_v5 of the v5.1 one; ERA_V5_2:
+    view_v5_2; POOL_STORED: the stored pool every era's pool is a view of, era_view).
     Deterministic given the pinned inputs. The exclusions do not depend on the era."""
-    if era not in (ERA_V5, ERA_V5_1):
+    if era not in (ERA_V5, ERA_V5_1, ERA_V5_2, POOL_STORED):
         raise ValueError(f"unknown v5 pool era {era!r}")
     ra = routerarena_rows(fx)
     weights = shares(ra)
@@ -787,6 +884,8 @@ def build_pool(fx: Fetcher, v3_pool: list[dict], report: dict | None = None, *,
     if era == ERA_V5:
         pool = view_v5(pool, weights)
         kept = dict(sorted(Counter(dataset_key(q) for q in pool).items()))
+    elif era != POOL_STORED:
+        pool = era_view(pool, era)
     if report is not None:
         report.update({"loaded": dict(loaded), "excluded": {k: len(v) for k, v in excluded.items()},
                        "duplicates": dict(dup), "kept": kept})
@@ -805,12 +904,83 @@ def _justice_gold_v5(item: dict) -> dict:
     return {**item, "gold": "1" if gold == "0" else "0"}
 
 
-def _without_mc(item: dict) -> dict:
-    """`item` without the v5.1 remix's stored row (v5's pool has none)."""
+def _without(item: dict, keys: frozenset) -> dict:
+    """`item` without the metadata `keys` (the same object when it carries none of them)."""
     meta = item.get("metadata") or {}
-    if "mc" not in meta:
+    if not keys & meta.keys():
         return item
-    return {**item, "metadata": {k: v for k, v in meta.items() if k != "mc"}}
+    return {**item, "metadata": {k: v for k, v in meta.items() if k not in keys}}
+
+
+def _without_mc(item: dict) -> dict:
+    """`item` without the v5.1 remix's stored row or v5.2's (v5's pool has neither)."""
+    return _without(item, frozenset({"mc", "row"}))
+
+
+def stored_row(item: dict) -> dict | None:
+    """The row `item` is rendered from, in RouterArena's row form (ra_name, Context,
+    Question, Options), from metadata.mc or metadata.row; None for an item that keeps its own
+    prompt (code) or carries neither (a pool from before v5.2)."""
+    meta = item.get("metadata") or {}
+    st = meta.get("mc") if isinstance(meta.get("mc"), dict) else meta.get("row")
+    if not isinstance(st, dict):
+        return None
+    return {"ra_name": meta["ra_name"], "Context": st["context"], "Question": st["question"],
+            "Options": list(st["options"]), "Answer": "", "Metadata": {}}
+
+
+def _renders(item: dict) -> bool:
+    """True for an item whose prompt a template renders (every dataset but code)."""
+    return dataset_key(item) != "LiveCodeBench"
+
+
+def has_rows(pool) -> bool:
+    """True when every templated item of `pool` keeps the row it is rendered from (the stored
+    pool, POOL_STORED): the pool v5.2's view can be built from. A v5.1 pool file from before
+    v5.2 has rows only on its multiple-choice items."""
+    return all(stored_row(q) is not None for q in pool if _renders(q))
+
+
+def view_v5_1(pool: list[dict]) -> list[dict]:
+    """The v5.1 pool from the stored pool: the same items without metadata.row. Pure; equals
+    pool_manifest_v5_1.json's pool for the pinned stored pool, and gives a v5.1 pool back
+    item for item (same objects)."""
+    return [_without(q, frozenset({"row"})) for q in pool]
+
+
+def view_v5_2(pool: list[dict]) -> list[dict]:
+    """The v5.2 pool from the stored pool: every item of the v5.1 pool with the same question
+    id, gold, grader, benchmark, route_text and metadata (metadata.row dropped), its prompt
+    re-rendered in the v5.2 wording (format_prompt(row, ERA_V5_2)) from its stored row, and
+    metadata.wording = WORDING_V5_2 (remix_item reads it). Code items keep their prompt.
+    Raises when an item has no stored row, or when its route_text is not the one its row gives
+    (route_text is the same in every era). Pure."""
+    out = []
+    for q in pool:
+        item = _without(q, frozenset({"row"}))
+        meta = dict(item.get("metadata") or {})
+        meta["wording"] = WORDING_V5_2
+        if _renders(q):
+            row = stored_row(q)
+            if row is None:
+                raise ValueError(f"{q.get('question_id')}: no stored row, so no v5.2 prompt "
+                                 "(a pool from before v5.2: rebuild it, scripts/build_pool_v5.py)")
+            if route_text(row) != q["route_text"]:
+                raise ValueError(f"{q.get('question_id')}: its route_text is not its row's")
+            item = {**item, "prompt": format_prompt(row, ERA_V5_2)}
+        out.append({**item, "metadata": meta})
+    return out
+
+
+def era_view(pool: list[dict], era: str) -> list[dict]:
+    """Pool era `era`'s pool from the stored pool (or a v5.1 pool, for ERA_V5 and ERA_V5_1)."""
+    if era == ERA_V5_1:
+        return view_v5_1(pool)
+    if era == ERA_V5:
+        return view_v5(view_v5_1(pool))
+    if era == ERA_V5_2:
+        return view_v5_2(pool)
+    raise ValueError(f"unknown v5 pool era {era!r}")
 
 
 def view_v5(pool: list[dict], weights: dict[str, int] | None = None) -> list[dict]:
@@ -830,24 +1000,33 @@ def view_v5(pool: list[dict], weights: dict[str, int] | None = None) -> list[dic
     return out
 
 
-def era_of(epoch: int, v51_block: int | None) -> str:
+def era_of(epoch: int, v51_block: int | None, v52_block: int | None = None) -> str:
     """The pool era of epoch `epoch` (the epoch whose calls are made and graded on it):
-    ERA_V5_1 from the v5.1 block (v5_rules.active), else ERA_V5."""
+    ERA_V5_2 from the v5.2 block (v5_rules.active on it), else ERA_V5_1 from the v5.1 block,
+    else ERA_V5. With v52_block None, exactly v5.1's rule."""
     from fugal_subnet import v5_rules
+    if v5_rules.active(epoch, v52_block):
+        return ERA_V5_2
     return ERA_V5_1 if v5_rules.active(epoch, v51_block) else ERA_V5
 
 
 class EraPools:
-    """The v5.1 pool and its v5 view, served by era (era_of): every epoch's calls, coverage
-    draw, exam reserve and gold read the pool of their own epoch's era, so a node on this
-    release agrees with one on v5's before the v5.1 block."""
+    """The v5.1 pool, its v5 view and (with a v5.2 block) its v5.2 view, served by era
+    (era_of): every epoch's calls, coverage draw, exam reserve and gold read the pool of their
+    own epoch's era, so a node on this release agrees with one on v5's before the v5.1 block
+    and with one on v5.1's before the v5.2 block. `pool` is the stored pool (loader.load_pool(5,
+    v52_block=...)) or, without a v5.2 block, the v5.1 pool."""
 
-    def __init__(self, pool_v5_1: list[dict], v51_block: int | None):
+    def __init__(self, pool: list[dict], v51_block: int | None, v52_block: int | None = None):
         self.v51_block = v51_block
-        self.pools = {ERA_V5_1: list(pool_v5_1), ERA_V5: view_v5(pool_v5_1)}
+        self.v52_block = v52_block
+        pool_v5_1 = view_v5_1(pool)
+        self.pools = {ERA_V5_1: pool_v5_1, ERA_V5: view_v5(pool_v5_1)}
+        if v52_block is not None:
+            self.pools[ERA_V5_2] = view_v5_2(pool)
 
     def era(self, epoch: int) -> str:
-        return era_of(epoch, self.v51_block)
+        return era_of(epoch, self.v51_block, self.v52_block)
 
     def pool(self, epoch: int) -> list[dict]:
         return self.pools[self.era(epoch)]
@@ -890,6 +1069,21 @@ def manifest_v5_1() -> dict:
                   encoding="utf-8") as f:
             _MANIFEST_V5_1 = json.load(f)
     return _MANIFEST_V5_1
+
+
+MANIFEST_NAME_V5_2 = "pool_manifest_v5_2.json"
+_MANIFEST_V5_2: dict | None = None
+
+
+def manifest_v5_2() -> dict:
+    """The v5.2 pool manifest (pool_manifest_v5_2.json): the v5.2 view's count and content
+    hash, the sha256 of the wording file, and the v5.1 and v5 views it was checked against."""
+    global _MANIFEST_V5_2
+    if _MANIFEST_V5_2 is None:
+        with open(str(files("fugal_subnet.benchmarks") / MANIFEST_NAME_V5_2),
+                  encoding="utf-8") as f:
+            _MANIFEST_V5_2 = json.load(f)
+    return _MANIFEST_V5_2
 
 
 def weights_ppm() -> dict[str, int]:
@@ -940,7 +1134,9 @@ def content_hash(pool: list[dict]) -> str:
                              json.dumps(meta.get("checker"), sort_keys=True, default=str)]
                             # v5.1: the remix's stored row, only on items that carry one (v5's
                             # pool has none, so its hash is what it was)
-                            + ([json.dumps(meta["mc"], sort_keys=True)] if "mc" in meta else []),
+                            + ([json.dumps(meta["mc"], sort_keys=True)] if "mc" in meta else [])
+                            # v5.2: the wording, only on items that carry one (the v5.2 view)
+                            + ([str(meta["wording"])] if "wording" in meta else []),
                             separators=(",", ":"), sort_keys=True).encode("utf-8"))
         h.update(b"\n")
     return h.hexdigest()

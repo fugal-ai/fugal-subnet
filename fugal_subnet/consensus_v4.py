@@ -583,6 +583,7 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         "FINNEY_V5_1_BLOCK", "V5_1_BLOCK_ENV", "V5_1_BLOCK_MALFORMED",
         "FINNEY_V5_1_1_BLOCK", "V5_1_1_BLOCK_ENV", "V5_1_1_BLOCK_MALFORMED",
+        "FINNEY_V5_2_BLOCK", "V5_2_BLOCK_ENV", "V5_2_BLOCK_MALFORMED",
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         "IMPLAUSIBLE_VAR_FACTOR_V5_1",
         "ARENA_A_REF_V5", "EXAM_QUESTIONS_V5", "EXAM_BASELINE_QUESTIONS_V5", "EXAM_VOTES_V5",
@@ -593,6 +594,9 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "BASELINE_MIN_PAIRS_V5", "FRESH_RESERVE_EPOCHS_V5", "COVERAGE_PARTITION_V5",
         "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL",
         "EMBEDDINGS_V5_1_SHA256", "EMBEDDINGS_V5_1_URL",
+        # v0.13.0: where the stored v5 pool is downloaded from (operational; verified
+        # against the pinned manifests like a built pool)
+        "POOL_V5_URL",
         # v5's own env lists: kept out of CONSENSUS_ENV_INPUTS / OPERATIONAL_ENV_VARS
         # (registered above) so the v4 digest stays the v0.7.0 value.
         "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"),
@@ -611,7 +615,23 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "HEAD_LAM_MAX", "Y_SCALE", "FAILED_CELL_MIN_VOTERS", "_NO_PICK"),
     # v0.11.0: v5.1's dense coverage (dense_coverage; INVARIANTS.md)
     "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
+    # v0.13.0 (v5.2): a failed call's outcome (call_outcome; from the v5.2 block)
+    "fugal_subnet.call_outcome": ("TIMEOUT_SLACK_MS_V5_2", "PROVISIONAL_CALL_DEADLINE_S_V5_2"),
+    # v0.13.0 (v5.2): which frozen composes stay approved from v5.2's first epoch
+    # (validator_setup.ApprovedByEpoch: the compose variable and the compose parser)
+    "fugal_subnet.validator_setup": ("V5_2_COMPOSE_VARIABLE", "_COMPOSE_ENV"),
+    # v0.13.0 (v5.2, from its block): the join gate's fewest calls, the rule
+    # listing's reveal events and RouterArena's pricing rule (ra_pricing)
+    "fugal_subnet.menu_state": ("PROPOSAL_MIN_CALLS_V5_2",),
+    "fugal_subnet.menu_publish": ("RULE_LISTING_EVENT", "RULE_PRICE_EVENT"),
+    "fugal_subnet.ra_pricing": ("PICO", "FIRST_PARTY", "LOW_BIT", "MAX_PAGE_BYTES",
+                                "DOCUMENT_FORMAT", "MAX_DOCUMENT_BYTES", "_ENDPOINT_KEYS"),
 }
+# v0.13.0 (v5.2): where the v5.2 seed is read from. Its bytes are pinned
+# (consensus_v5.PINNED_FILES, check_safety_invariants); the path decides nothing.
+NOT_V4.setdefault("fugal_subnet.menu_state", {}).update({
+    "RESEED_PATH": "where the pinned v5.2 seed is read from (v5.2 only): its bytes are in the "
+                   "v5 section's pinned files; the path itself decides nothing"})
 # v0.12.0: head format 2, the row-norm caps and the trial (head_v2; from protocol
 # v5.1.1's block, so v5 only, registered by consensus_v5). A v4 epoch loads no
 # head under these rules (head_eval.load_head_v4's v2_rules stays False there).
@@ -811,6 +831,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.benchmarks.mmlu": ("35614e83f6cc1105", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.v2_sets": ("688a22339353c2e5", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.v3_sets": ("9aff5afe74f4321e", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): a failed call's outcome; its two constants are v5 only
+    # (NOT_V4), registered by consensus_v5.
+    "fugal_subnet.call_outcome": ("f9f65e3638639aaa", "4f53cda18c2baa0c"),
     "fugal_subnet.chain_proposals": ("5eff42c0edb6c03c", "4f53cda18c2baa0c"),
     "fugal_subnet.champion": ("1ce6bc87921a5bf0", "4f53cda18c2baa0c"),
     "fugal_subnet.code_gate": ("2745c98ee9a82e5e", "4f53cda18c2baa0c"),
@@ -836,6 +859,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # mechanism 1 only, in no digest)
     # and (v0.11.0) FINNEY_V5_1_BLOCK, V5_1_BLOCK_ENV, V5_1_BLOCK_MALFORMED
     # and (v0.11.1) FINNEY_V5_1_1_BLOCK, V5_1_1_BLOCK_ENV, V5_1_1_BLOCK_MALFORMED
+    # and (v0.13.0) FINNEY_V5_2_BLOCK, V5_2_BLOCK_ENV, V5_2_BLOCK_MALFORMED
     # (protocol v5.1's block: v5 only, registered by consensus_v5)
     # and (v0.11.0, v5.1's seat) N_MIN_V5_1, SEAT_REVERTED_MAX_V5_1 (v5 only)
     # and (v5.1) IMPLAUSIBLE_VAR_FACTOR_V5_1 (the plausibility test's noise
@@ -847,7 +871,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and (v0.12.0) HEAD_ROW_NORM_CAP_LINEAR, HEAD_ROW_NORM_CAP_HIDDEN,
     # HEAD_V2_TRIAL_EPOCHS (head format 2's caps and trial: v5 only, from the
     # v5.1.1 block, registered by consensus_v5)
-    "fugal_subnet.config": ("ca20373360625c11", "2b9b61905b4c5c4f"),
+    # and (v0.13.0) POOL_V5_URL (where the stored v5 pool is downloaded from:
+    # operational, verified against the pinned manifests; v5 only)
+    "fugal_subnet.config": ("37668b148b762df5", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
@@ -890,11 +916,16 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.logging_setup": ("5589929081090786", "4f53cda18c2baa0c"),
     "fugal_subnet.memo_sync": ("cc229d7269dec539", "4f53cda18c2baa0c"),
     "fugal_subnet.memo_v4": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
-    "fugal_subnet.menu_publish": ("32ae87c52a8e7157", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): RULE_LISTING_EVENT, RULE_PRICE_EVENT (v5 only, consensus_v5)
+    "fugal_subnet.menu_publish": ("e140c9e1c2d3065b", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1, gated): ALLOWLIST_FORMAT_TIERS, a v5-only name (consensus_v5)
     # v0.12.6: HEALTH_HOLD_FIRST_EPOCH, a v5-only name (consensus_v5)
     "fugal_subnet.menu_rules": ("3530fd278b7e8169", "4f53cda18c2baa0c"),
-    "fugal_subnet.menu_state": ("619b58eb22d883b1", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): PROPOSAL_MIN_CALLS_V5_2 (v5 only, consensus_v5) and
+    # RESEED_PATH (the seed's path; its bytes pinned by consensus_v5)
+    "fugal_subnet.menu_state": ("8ffd9b59cad16e97", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): RouterArena's pricing rule, v5 only (consensus_v5)
+    "fugal_subnet.ra_pricing": ("df3c43aed7f22b46", "4f53cda18c2baa0c"),
     "fugal_subnet.odds_score": ("0152d266727f25dc", "4f53cda18c2baa0c"),
     "fugal_subnet.payout": ("4f53cda18c2baa0c", "4f53cda18c2baa0c"),
     # 2026-11-26: the protocol schedule (SIGNED_SCHEDULE.md); NOT_V4, registered by
@@ -924,7 +955,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.v2_rebuild": ("4f53cda18c2baa0c", "ff22ecff3f39a026"),
     "fugal_subnet.v2_sync": ("4f53cda18c2baa0c", "4acf1e1289ad1865"),
     "fugal_subnet.v4_replay": ("4acd41d1fd7315e3", "4f53cda18c2baa0c"),
-    "fugal_subnet.validator_setup": ("9af859d9fe09d19f", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): V5_2_COMPOSE_VARIABLE and _COMPOSE_ENV, v5-only names
+    # (NOT_V4), registered by consensus_v5 (the approved set by epoch).
+    "fugal_subnet.validator_setup": ("3e6af21cac727189", "4f53cda18c2baa0c"),
     "neurons.miner": ("cd54bd02c0ef3108", "4f53cda18c2baa0c"),
     # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
     # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,
@@ -1547,13 +1580,18 @@ def _data_file_problems(root: Path) -> list[str]:
     package = root / "fugal_subnet"
     listed = {rel for rel, _required in PINNED_FILES.values()}
     listed |= set(V1_V3_DATA)
+    # v0.13.0: a v5-only data file is pinned in the v5 section instead
+    # (consensus_v5.PINNED_FILES: the v5.2 seed), so the v4 digest does not move.
+    from fugal_subnet import consensus_v5
+    listed |= {rel for rel, _required in consensus_v5.PINNED_FILES.values()}
     found = {f"routing_data/{p.name}" for p in (package / "routing_data").glob("*") if p.is_file()}
     found |= {f"signed_lists/{p.relative_to(package / 'signed_lists').as_posix()}"
               for p in (package / "signed_lists").rglob("*")
               if p.is_file() and not p.name.endswith(".sig")}
     for rel in sorted(found - listed):
         out.append(f"fugal_subnet/{rel} is a data file in neither consensus_v4.PINNED_FILES (so "
-                   "in the v4 digest) nor V1_V3_DATA (the v1-v3 files, hashed in the v1-v3 digest)")
+                   "in the v4 digest), consensus_v5.PINNED_FILES (the v5 digest) nor V1_V3_DATA "
+                   "(the v1-v3 files, hashed in the v1-v3 digest)")
     for rel in sorted(set(V1_V3_DATA) - found):
         out.append(f"fugal_subnet/{rel} is listed in V1_V3_DATA and is not there")
     for rel, reason in sorted(V1_V3_DATA.items()):

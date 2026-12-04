@@ -67,6 +67,9 @@ BP = 10_000                   # a rate of 1.0 in basis points
 MAX_INT = 2**53 - 1           # every integer in a state: exact in any JSON reader
 MAX_STRING = 256
 SEED_PATH = Path(__file__).resolve().parent / "routing_data" / "menu_v4_seed.json"
+# v5.2: the menu of the first v5.2 epoch (`reseed_state`), built by
+# scripts/build_menu_v5_2_seed.py.
+RESEED_PATH = Path(__file__).resolve().parent / "routing_data" / "menu_v5_2_seed.json"
 
 # The design's constants (docs/decisions/LIVE_MENU_V4.md, sections 3-9), each
 # defined here once. They are compiled, change by release only, and are the
@@ -136,6 +139,14 @@ MENU_PRICE_STEP = 4
 #   no more a call is clearly better (its lower bound above the entry's upper);
 # - cost: its measured call costs something at its price.
 PROPOSAL_MIN_ANSWERED_BP = 9500    # the median coldkey's answered share, at least
+# v5.2 (`answered_by_one`): the answered gate passes when one coldkey with at
+# least this many calls to the entry answered PROPOSAL_MIN_ANSWERED_BP of them.
+# Twenty is the fewest calls at which 95% answered allows a failure (19 of
+# 20), so it says "reliably" and not merely "a few calls went through"; and
+# in its join epoch every box's coverage is aimed at a provisional entry,
+# about 48 calls per hotkey, so any coldkey that served that epoch clears it,
+# while one that only met the entry by chance (a few calls) cannot admit it.
+PROPOSAL_MIN_CALLS_V5_2 = 20
 PROPOSAL_MIN_CATEGORY_GRADED = 20  # labels the category gate needs
 PROPOSAL_USEFUL_MIN_PAIRS = 100    # labels an entry needs before a new entry is compared with it
 # - sibling: one model takes one place per setting only when the settings
@@ -317,6 +328,21 @@ class MenuParams:
         failing (v0.12.6: `MenuParamsV51`, menu_rules.health_hold_params;
         `health_held`). Never on MenuParams itself."""
         return int(epoch) >= getattr(self, "health_hold_from", MAX_INT)
+
+    def v52(self, epoch: int) -> bool:
+        """Whether the step that writes the menu of `epoch` applies v5.2's step
+        rules (`MenuParamsV51.v52_from`, menu_rules.v52_step_params): the
+        health rule of `health_retires_v52`, the answered gate of
+        `answered_by_one`, the clean summary window
+        (menu_inputs.step_inputs) and the rule prices
+        (`StepInputs.rule_prices`). Never on MenuParams itself."""
+        return int(epoch) >= getattr(self, "v52_from", MAX_INT)
+
+    def reseeds(self, epoch: int) -> bool:
+        """Whether the menu of `epoch` is the v5.2 seed (`reseed_state`): the
+        first v5.2 epoch (`MenuParamsV51.reseed_at`, menu_rules.reseed_params).
+        Never on MenuParams itself."""
+        return int(epoch) == getattr(self, "reseed_at", MAX_INT)
 
     def __post_init__(self):
         cats = [c for c, _ in self.mix]
@@ -1009,6 +1035,44 @@ def seed_state(first_epoch: int) -> MenuState:
     return dataclasses.replace(load_seed(), epoch=_int(first_epoch, "first v4 epoch"))
 
 
+def load_reseed() -> MenuState:
+    """The pinned v5.2 seed (`routing_data/menu_v5_2_seed.json`, built by
+    scripts/build_menu_v5_2_seed.py), as written: epoch 0, serial 0, every
+    entry full with joined_epoch = scored_from = 0. ValueError when it is
+    missing or not a menu state document."""
+    try:
+        doc = json.loads(RESEED_PATH.read_text(encoding="ascii"), parse_float=_no_float,
+                         parse_constant=_no_float, object_pairs_hook=_no_repeat)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ValueError(f"{RESEED_PATH.name} is not a menu state document: {e}") from None
+    return from_dict(doc)
+
+
+def reseed_state(epoch: int) -> MenuState:
+    """The menu of the first v5.2 epoch R (`MenuParams.reseeds`): the pinned
+    v5.2 seed at R, every entry full and on the menu from R (joined_epoch =
+    scored_from = R, so no label, pair or call from before R is read for it).
+
+    It replaces the menu, whatever the previous one was, on every node that
+    knows R (a reader rule: `menu_for_epoch`, menu_publish's walks, the TD's
+    `epoch_menu`); no join is admitted for R. Its entries' requests, token
+    means and pick tables are each id's newest published entry, its prices
+    RouterArena's rule from a pinned listing snapshot, its `retired` records
+    the newest published menu's less the seeded ids, and its lists the signed
+    lists in force; an entry the newest menu held and the seed does not left
+    with no record, so it may be proposed back at once. Its serial is 0,
+    which no menu that follows another can have (`_check_committed`), so a
+    reader that does not know R refuses it and carries the menu it holds."""
+    seed = load_reseed()
+    r = _int(epoch, "the re-seed epoch")
+    out = dataclasses.replace(seed, epoch=r, entries=tuple(
+        dataclasses.replace(e, joined_epoch=r, scored_from=r) for e in seed.entries))
+    validate(out)
+    if out.provisional or any(e.provisional for e in out.entries):
+        raise ValueError(f"{RESEED_PATH.name}: a seed entry is never provisional")
+    return out
+
+
 def carry(state: MenuState) -> MenuState:
     """The same menu one epoch later: nothing changes but `epoch`."""
     return dataclasses.replace(state, epoch=state.epoch + 1)
@@ -1038,6 +1102,19 @@ class MenuParamsV51(MenuParams):
     # that some eligible coldkey still answers (`health_held`;
     # menu_rules.health_hold_params).
     health_hold_from: int = MAX_INT
+    # v5.2: the first epoch whose menu the step writes under v5.2's step
+    # rules (`MenuParams.v52`; menu_rules.v52_step_params), the root's step
+    # and a follower's audit of it; never read by a reader of a menu.
+    v52_from: int = MAX_INT
+    # v5.2: the epoch whose menu is the v5.2 seed (`reseed_state`), on every
+    # node (menu_rules.reseed_params): the first v5.2 epoch.
+    reseed_at: int = MAX_INT
+
+
+def reseed_epoch(params: MenuParams | None) -> int | None:
+    """The epoch `params` re-seed the menu at (`MenuParams.reseeds`), or None."""
+    got = getattr(params, "reseed_at", MAX_INT) if params is not None else MAX_INT
+    return None if got == MAX_INT else int(got)
 
 
 def with_v51(params: MenuParams, **gates) -> MenuParamsV51:
@@ -1074,6 +1151,9 @@ def menu_for_epoch(previous: MenuState, committed_hash: str | None,
     `menu_rules.verify_signed_list` returned it. `params` are the step's
     constants (default: the compiled ones, `READER_PARAMS`).
 
+    - v5.2: the first v5.2 epoch (`params.reseeds`): the pinned v5.2 seed
+      (`reseed_state`), whatever is committed. Its joins are none.
+
     - No commitment: the menu is carried, and the changes wait.
     - A commitment to the carried menu: the carried menu. It needs no bytes
       and no list, since nothing in it is new.
@@ -1097,6 +1177,10 @@ def menu_for_epoch(previous: MenuState, committed_hash: str | None,
     ValueError: the caller's mistake, never a verdict on the menu.
     """
     params = READER_PARAMS if params is None else params
+    if params.reseeds(previous.epoch + 1):
+        # v5.2: the first v5.2 epoch's menu is the pinned seed on every node
+        # that knows the epoch, whatever is committed for it.
+        return reseed_state(previous.epoch + 1)
     carried = carry(previous)
     if committed_hash is None:
         return carried
@@ -1922,7 +2006,9 @@ class HealthStat:
     none of its pinned hosts. `answering` (v0.12.6) is how many coldkeys
     had at least RETIRE_MIN_CALLS of those calls answered with at most
     RETIRE_FAIL_RATE_BP of them failed: each one is eligible and not
-    failing (`health_held`)."""
+    failing (`health_held`). `answered` (v5.2) is how many coldkeys had at
+    least RETIRE_MIN_CALLS of those calls answered, whatever failed besides:
+    each one is eligible (`health_retires_v52`)."""
 
     entry_id: str
     rev: int
@@ -1934,6 +2020,9 @@ class HealthStat:
     field: int | None = None
     # None: not counted, and nothing is held for it (`health_held`).
     answering: int | None = None
+    # v5.2. None: not counted, and the entry never retires as failing under
+    # v5.2's rule (`health_retires_v52`).
+    answered: int | None = None
 
 
 def is_full(entry: Entry) -> bool:
@@ -1993,6 +2082,22 @@ def health_held(h: HealthStat, new_epoch: int, params: MenuParams) -> bool:
     "gone" is unchanged."""
     return (params.health_hold(new_epoch) and h.answering is not None
             and h.answering >= 1)
+
+
+def health_retires_v52(h: HealthStat, params: MenuParams) -> str | None:
+    """The health reason `h` retires its entry for under v5.2 (`params.v52`),
+    or None. An entry leaves only when no miner can call it: failing when no
+    coldkey answered it (`HealthStat.answered` == 0: none had
+    RETIRE_MIN_CALLS of its window calls answered) while at least
+    RETIRE_MIN_FLOOR coldkeys are eligible on it; any failed call counts as
+    failed here, a refusal too. Calls are made inside attested TDs, so one
+    coldkey whose calls are answered shows the model answers; calls that fail
+    for other coldkeys are their accounts' trouble. "Gone" is unchanged."""
+    if h.answered is not None and h.answered == 0 and h.eligible >= RETIRE_MIN_FLOOR:
+        return REASON_FAILING
+    if h.unlisted_epochs >= params.retire_gone_epochs:
+        return REASON_GONE
+    return None
 
 
 @dataclass(frozen=True)
@@ -2077,6 +2182,15 @@ class StepInputs:
     use_total: int = 0                           # all counted picks: the denominator of use
     # What the gates read of each provisional entry the step decides.
     gates: tuple[GateStat, ...] = ()
+    # v5.2 (`MenuParams.v52`; root only): {model: (price_in, price_out)} by
+    # RouterArena's pricing rule (ra_pricing), an entry's target price at a
+    # refresh and when it becomes full, in place of its dearer pinned host's.
+    # None: none read (each entry is priced from the endpoint votes, as before).
+    rule_prices: Mapping[str, tuple[int, int]] | None = None
+    # The canonical listing document those prices were computed from
+    # (ra_pricing.RuleRead.document), which the root publishes by its sha256
+    # for the followers' audit. Never read by the step.
+    rule_listing: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -2108,7 +2222,8 @@ def _keyed(items, key, what: str) -> dict:
 
 
 def _price_and_limit(req: Entry, reads: Mapping[tuple[str, str], HostRead], *,
-                     min_voters: int) -> tuple[int, int, int] | None:
+                     min_voters: int, rule: tuple[int, int] | None = None
+                     ) -> tuple[int, int, int] | None:
     """(price_in, price_out, max_tokens) of a request already in the state
     from its hosts' voted reads, or None for "no change": the price of the
     dearer pinned host (the higher input price and the higher output price
@@ -2116,7 +2231,17 @@ def _price_and_limit(req: Entry, reads: Mapping[tuple[str, str], HostRead], *,
     answer limit over the listed ones (`menu_rules.answer_limit(on_menu=True)`). Every pinned host needs a read
     with enough voters. A host the reads show as no longer listed is skipped,
     provided another is listed; with none listed nothing changes, and the
-    health rule retires the entry if that lasts."""
+    health rule retires the entry if that lasts.
+
+    v5.2 (`rule`, the model's price by RouterArena's rule: `StepInputs.
+    rule_prices`): the price is the rule price, within the price step, a 0
+    keeping the price it has; the answer limit is the reads' as above, or the
+    entry's own when the reads do not decide it."""
+    if rule is not None:
+        got = _price_and_limit(req, reads, min_voters=min_voters)
+        return (price_step(rule[0] or req.price_in, req.price_in),
+                price_step(rule[1] or req.price_out, req.price_out),
+                req.max_tokens if got is None else got[2])
     got = []
     for host in req.provider_order:
         r = reads.get((req.model, host))
@@ -2133,6 +2258,37 @@ def _price_and_limit(req: Entry, reads: Mapping[tuple[str, str], HostRead], *,
     return (price_in, price_out,
             menu_rules.answer_limit(req.provider_order, {r.host: r.limit for r in listed},
                                     on_menu=True))
+
+
+def _rule_prices(inputs: StepInputs, params: MenuParams, new_epoch: int
+                 ) -> dict[str, tuple[int, int]]:
+    """{model: (price_in, price_out)} the step prices by: the inputs' rule
+    prices (v5.2, `params.v52(new_epoch)`), checked; {} otherwise, and then
+    every price comes from the endpoint votes as before."""
+    got = inputs.rule_prices
+    if got is None or not params.v52(new_epoch):
+        return {}
+    if not isinstance(got, Mapping):
+        raise ValueError("step inputs: rule prices are {model: (price_in, price_out)}")
+    out = {}
+    for model in sorted(got):
+        _str(model, "rule price model")
+        p = got[model]
+        if not isinstance(p, (tuple, list)) or len(p) != 2:
+            raise ValueError(f"rule price of {model}: (price_in, price_out)")
+        out[model] = (_int(p[0], f"rule price of {model}: in"),
+                      _int(p[1], f"rule price of {model}: out"))
+    return out
+
+
+def rule_prices_needed(start: MenuState, k: int, params: MenuParams) -> bool:
+    """Whether the step for scored epoch `k` from `start` reads rule prices
+    (v5.2): it is under v5.2 and it refreshes, or decides a provisional
+    entry (which then takes its rule price, `_made_full`). The root reads the
+    listing only then (ra_pricing.read_rule_prices)."""
+    new_epoch = start.epoch + 1
+    return params.v52(new_epoch) and (refresh_due(new_epoch, params) or any(
+        e.provisional and e.joined_epoch <= int(k) for e in start.entries))
 
 
 def price_step(new: int, old: int) -> int:
@@ -2308,13 +2464,16 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
             raise ValueError(f"the step needs the device list in force (serial {devices.serial}, "
                              f"{devices.sha256[:16]}) or a newer one, not serial {new.serial}")
 
-    # 2. Prices and answer limits, for every entry.
+    # 2. Prices and answer limits, for every entry. v5.2: the model's rule
+    # price when the root read one (`_rule_prices`).
     for r in inputs.host_reads:
         _check_read(r)
     reads = _keyed(inputs.host_reads, lambda r: (r.model, r.host), "host read")
+    rules = _rule_prices(inputs, params, new_epoch)
     for key in sorted(entries) if refresh else ():
         x = entries[key]
-        got = _price_and_limit(x, reads, min_voters=params.endpoint_min_voters)
+        got = _price_and_limit(x, reads, min_voters=params.endpoint_min_voters,
+                               rule=rules.get(x.model))
         if got is None or got == (x.price_in, x.price_out, x.max_tokens):
             continue
         if menu_rules.check_price(got[0], got[1]) is not None:
@@ -2403,11 +2562,20 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
             if h.answering > h.eligible - h.failing:
                 raise ValueError(f"health {eid}: more coldkeys answering than eligible and "
                                  "not failing")
+        if h.answered is not None:
+            _int(h.answered, f"health {eid}: answered")
+            if h.answered > h.eligible:
+                raise ValueError(f"health {eid}: more coldkeys answered than eligible")
         e = entries.get(eid)
         if e is None or h.rev != e.rev or e.provisional:
             continue
-        reason = health_retires(h, params)
-        if reason == REASON_FAILING and health_held(h, new_epoch, params):
+        if params.v52(new_epoch):
+            # v5.2: it leaves only when no coldkey answers it.
+            reason = health_retires_v52(h, params)
+        else:
+            reason = health_retires(h, params)
+        if reason == REASON_FAILING and not params.v52(new_epoch) and health_held(
+                h, new_epoch, params):
             # v0.12.6: some coldkey still answers it. It waits, as an entry
             # over the bound does; gone still applies.
             reason = REASON_GONE if h.unlisted_epochs >= params.retire_gone_epochs else None
@@ -2442,7 +2610,8 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
         g = gates.get(eid)
         if g is not None and g.rev != e.rev:
             g = None
-        reason = _gate_verdict(e, g, entries=entries, accuracy=accuracy, params=params)
+        reason = _gate_verdict(e, g, entries=entries, accuracy=accuracy, params=params,
+                               v52=params.v52(new_epoch))
         if reason is not None:
             retire_entry(eid, reason)
             coldkeys[rec.coldkey] = max(cooldown_until, coldkeys.get(rec.coldkey, 0))
@@ -2450,7 +2619,7 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
             continue
         del records[eid]
         entries[eid] = _made_full(e, g, reads, new_epoch=new_epoch, params=params,
-                                  priced=refresh)
+                                  priced=refresh, rule=rules.get(e.model))
         events.append(Event("full", eid, f"scored from {new_epoch}"))
 
     # 6. A place kept free for a join: when the menu is at its cap, the
@@ -2553,11 +2722,23 @@ def median_answered(g: GateStat | None) -> Fraction:
     return shares[mid] if len(shares) % 2 else (shares[mid - 1] + shares[mid]) / 2
 
 
+def answered_by_one(g: GateStat | None, params: MenuParams) -> bool:
+    """v5.2's answered gate: some coldkey made at least
+    PROPOSAL_MIN_CALLS_V5_2 calls to the entry and had at least
+    `min_answered_bp` of them answered. Calls are made inside attested TDs,
+    so one coldkey that calls the model reliably shows the model answers;
+    others' refused calls are their accounts' trouble."""
+    return any(c.calls >= PROPOSAL_MIN_CALLS_V5_2
+               and (c.calls - c.failed) * BP >= params.min_answered_bp * c.calls
+               for c in (g.coldkeys if g else ()))
+
+
 def _gate_verdict(e: Entry, g: GateStat | None, *, entries: Mapping[str, Entry],
-                  accuracy: Mapping[str, AccuracyStat], params: MenuParams) -> str | None:
+                  accuracy: Mapping[str, AccuracyStat], params: MenuParams,
+                  v52: bool = False) -> str | None:
     """The gate a provisional entry fails on its labels, or None (it becomes
     full). In order: answered (the median coldkey's answered share, at least
-    `min_answered_bp`); cost (its measured call costs something at its
+    `min_answered_bp`; v5.2, `v52`: one coldkey's, `answered_by_one`); cost (its measured call costs something at its
     price); category (some category with `min_category_graded` labels at the
     accuracy floor); useful (no full entry with `useful_min_pairs` labels,
     costing no more a call, whose lower bound is above this entry's upper);
@@ -2565,7 +2746,10 @@ def _gate_verdict(e: Entry, g: GateStat | None, *, entries: Mapping[str, Entry],
     whose accuracy is inside this entry's interval widened by
     SIBLING_MARGIN_PPM, unless this entry is cheaper a call by more than
     SIBLING_CHEAPER_BP)."""
-    if median_answered(g) * BP < params.min_answered_bp:
+    if v52:
+        if not answered_by_one(g, params):
+            return REASON_GATE_ANSWERED
+    elif median_answered(g) * BP < params.min_answered_bp:
         return REASON_GATE_ANSWERED
     mean_in, mean_out, pairs = weighted_token_means(_token_cells(g.cells), params.mix)
     if not pairs:
@@ -2594,20 +2778,24 @@ def _gate_verdict(e: Entry, g: GateStat | None, *, entries: Mapping[str, Entry],
 
 
 def _made_full(e: Entry, g: GateStat, reads: Mapping[tuple[str, str], HostRead], *,
-               new_epoch: int, params: MenuParams, priced: bool = False) -> Entry:
+               new_epoch: int, params: MenuParams, priced: bool = False,
+               rule: tuple[int, int] | None = None) -> Entry:
     """A provisional entry the gates passed, as a full entry: scored from
     `new_epoch`; its measured rate (k + 1) / (n + 2) over its labels; its
     token means from its labels when they rest on `token_min_pairs` (else
     the join's); its price and answer limit from the epoch's voted reads when
     every pinned host was voted on (each price within the price step), unless
     the step's refresh has just priced it (`priced`). Its picks are priced at
-    its call cost (no pick table) until the next refresh epoch."""
+    its call cost (no pick table) until the next refresh epoch. v5.2 (`rule`):
+    it takes its model's rule price (`_price_and_limit`), still within the
+    price step of the price it joined at, its listed dearer pinned host's."""
     rate = measured_rate(sum(c.correct for c in g.cells), sum(c.answered for c in g.cells))
     out = dataclasses.replace(e, scored_from=new_epoch, measured_rate=rate, pick=None)
     mean_in, mean_out, pairs = weighted_token_means(_token_cells(g.cells), params.mix)
     if pairs >= params.token_min_pairs and _cost(e.price_in, e.price_out, mean_in, mean_out) > 0:
         out = dataclasses.replace(out, mean_in=mean_in, mean_out=mean_out, token_pairs=pairs)
-    got = None if priced else _price_and_limit(out, reads, min_voters=params.endpoint_min_voters)
+    got = None if priced else _price_and_limit(out, reads, min_voters=params.endpoint_min_voters,
+                                               rule=rule)
     if got is not None and menu_rules.check_price(got[0], got[1]) is None:
         # (A voted price above the ceiling is not taken here; the next
         # refresh retires the entry for it, `step_detail` step 2.)

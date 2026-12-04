@@ -2,6 +2,127 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] - 2026-12-04
+
+### Upgrade before block 9,653,400 (epoch e00026815): protocol v5.2
+One restart (the owner's decisions of 2026-12-04, `docs/decisions/OWNER_DECISIONS.md`).
+Each part of the subnet does one job: the menu holds the models worth routing
+to, the labels say whether a model answered, the score ranks routers as
+RouterArena does, pay goes to the best router, and the questions look like
+RouterArena's within its rules. Every rule below applies from the block; before
+it every epoch replays exactly as v0.12.x published it (`FINNEY_V5_2_BLOCK`,
+`fugal_subnet/v5_rules.py`). Exact rules: `docs/INVARIANTS.md`, the v5.2 sections.
+
+- **Only a timeout counts against a model.** A failed call counts only when it
+  ran to its deadline (600 s for a full entry, 300 s per attempt for a
+  provisional one, less one second; `call_outcome.timed_out`, from the proof's
+  attested wall time). A refused or errored call is no vote: not a wrong
+  answer, not a cost. A timeout counts only when at least half of the coldkeys
+  with a vote on that entry in that epoch (exam and coverage together) timed
+  out on it too. The reveal's vote rows keep their form.
+- **A clean window.** From the block the seat, B\* and the menu step read only
+  what was recorded from the block on. Earlier grades are not reused; the seat
+  state (holder, history, fallback) is kept.
+- **The bar.** The seat measures every router against one menu entry, the bar
+  (`seat_v5.state.bar`, `baseline_v5.bar`). It is set once every starting
+  entry still on the menu has 100 grades, or 16 epochs after the block, and
+  then moves only to a clearly better entry (its lead d over the bar with
+  d² > 4 × the sum of the two accuracies' variances: about two standard
+  errors), or at once when the bar leaves the menu or falls under 100 grades.
+  Only exams built against today's bar count against it, so a bar change
+  restarts the counts.
+- **Warm-up.** Until the bar is set nobody is paid and the seat does not move
+  (event `warmup`): about a day without miner pay after the switch, counting
+  the time a router then needs to be proven against the bar.
+- **Same-picks files.** A new router file of the same coldkey whose picks are
+  identical to an older file's on every shared exam, over at least 200
+  questions, keeps the older file's count. One difference ends it.
+- **Empty seats burn.** Pay is still 85/10/5, scaled by 1/2, but a seat that is
+  empty or not payable burns its own share instead of giving it to the holder
+  (`payout.seat_weights(empty_to_champion=False)`).
+- **Menu health.** An entry leaves as failing only when no coldkey answers it
+  (none has 5 answered calls in the window); "gone" is unchanged.
+- **Cost estimates** (token means, pick costs) count a failed call only when it
+  timed out.
+- **Join gate.** A provisional entry passes the answered gate when one coldkey
+  made at least 20 calls to it and had 95% of them answered. The other gates
+  are unchanged.
+- **A new starting menu at the block.** The menu of the first v5.2 epoch is the
+  pinned `routing_data/menu_v5_2_seed.json` (about two dozen entries, each
+  copied from its last published entry, or for a model never on a published
+  menu built as a proposal's request with token means measured for the
+  release) on every node, whatever is committed,
+  and no join is admitted for that epoch. Entries it leaves out may be proposed
+  back at once. The menu cap stays 64.
+- **Prices by RouterArena's rule.** From the menu after the block the root
+  prices a model as RouterArena does (standard tier, active endpoints, listed
+  prices, the lab's lowest price, else the median over hosts without 4-bit
+  quantizations; `fugal_subnet/ra_pricing.py`), at a refresh and when an entry
+  becomes full. It publishes the listing document by its sha256 and names it in
+  its reveal; followers' audits recompute the prices from it.
+- **Fugal's own instruction wording.** Exam and coverage calls ask the same
+  questions in Fugal's own words (`benchmarks/fugal_prompts_v5_2.json`, pool
+  manifest `pool_manifest_v5_2.json`). Questions, sources, mix, golds, graders
+  and each dataset's answer format are unchanged, and so is the text routers
+  see (`route_text`), so routers need no retraining for it.
+- **Images are approved by epoch.** An entry whose frozen compose does not set
+  `FUGAL_V5_2_BLOCK` is approved only for epochs before the block
+  (`validator_setup.ApprovedByEpoch`, `docs/APPROVED_ENTRY_ROTATION.md`).
+- `scripts/set_v5_2_block.py` sets the block in `config.py`, the miner's
+  compose and these notes. The image is built after it is set. The block is
+  chosen so that the epoch after it is not a refresh epoch (a multiple of 20),
+  which would drop the seed's pick-cost tables at once: the script refuses such a
+  block, and `check_safety_invariants.py --release` refuses it too and re-runs
+  `scripts/build_menu_v5_2_seed.py build --check` on the saved root reveals
+  named by `FUGAL_SEED_MENUS_DIR`, so the seed is rebuilt at freeze.
+
+### Validators
+- Upgrade before the block, at least three hours ahead if you can (the root
+  commits the starting menu two epochs ahead). No new variable.
+- The READY line adds `, N of them from v5.2's first epoch e…`; none is NOT
+  READY.
+- At the first start, a v5.1 pool file at the default path is moved to
+  `pool_v5.pre-v52.json.gz`. The stored pool is then downloaded from its public
+  copy (`FUGAL_POOL_URL_V5`, operational; kept only if it passes the pinned
+  manifests exactly as a built pool does) or, failing that, built from the
+  pinned sources (about 4 minutes, about 2.3 GB of RAM). Either way it is kept
+  at the default path, so later starts neither fetch nor build. A v5.1 pool file
+  named by `FUGAL_BENCHMARK_POOL_V5` / `FUGAL_POOL_FILE_V5` is refused with what
+  to do.
+- A follower that did not run the previous epoch (a restart, a missed epoch)
+  now waits, after collecting, for the root's reveal of that epoch (polled to
+  three quarters of the epoch) and rebuilds from it before scoring, instead of
+  failing at the end of the epoch and missing the next one too. If the reveal
+  does not come in time it says so before doing the work (operational: what is
+  scored is unchanged).
+- A router epoch that fails after its weights deadline now sets mechanism 1's
+  weights for the epoch the chain is in, so they do not go stale while
+  mechanism 0 recovers.
+- Remove old entries from `FUGAL_TEE_MEASUREMENTS`: entries named there are not
+  cut at the switch (the validator names them at startup).
+- A validator still on v0.12.x at the block cannot follow the new starting
+  menu: it carries its old menu with an `ALARM`, refuses the miners' proofs and
+  its weights stop following the root's. See `docs/VALIDATOR_GUIDE.md`, "v0.13.0".
+
+### Miners
+- **Redeploy on the signed v0.13.0 image** once validators have upgraded, and
+  before the block. It behaves exactly like the current image until the block.
+  From the block the current image is no longer approved, and it cannot follow
+  the new starting menu either.
+- Check your provider account: a call your account cannot make no longer counts
+  against the model, but a proof with more than 34% of its coverage calls
+  failed is still not counted that epoch.
+- The starting menu is lean. Propose more models as before (automatic proposals
+  stay on by default; `--v4-proposal`); joins resume at the epoch after the
+  block. See `docs/MINER_GUIDE.md`, "Moving to v0.13.0".
+
+### What does not change
+- The score formula (RouterArena's), the take and update margins, N_MIN, the
+  85/10/5 split scaled by 1/2, the menu cap of 64, the router file format and
+  its caps, `route_text`, the exam remix, the live exam embeddings, the 34%
+  failure bound on a proof, and mechanism 1's scorer.
+- Before the block every epoch, menu, spec and reveal is what v0.12.x computes.
+
 ## [0.12.6] - 2026-12-04
 
 ### Root validator: the menu keeps an entry that some miner still answers

@@ -38,6 +38,26 @@ reveal published an outcome on it, the chain-driven view every node holds):
   between the draw and the exam) and makes the rule exact rather than a
   statistical refusal: v4's per-head memorisation verdict is not needed.
 
+PROTOCOL v5.2 (from the v5.2 block; R is its first epoch; v5_rules):
+
+- **A failed call is a vote only when it timed out** (`votes_from_proof`,
+  keyed on the vote's epoch; call_outcome.timed_out), and a timed-out vote
+  counts only when corroborated (exam_v5.timeouts_that_count, applied once
+  per record by `counted` for both B*'s table and the exam's cells).
+- **Clean window** (`score_epoch`, deciding epochs from R): only records of
+  epochs at or after R are read. Earlier records stay held (the used
+  questions, the replay); the seat state is kept.
+- **The bar** (`bar_step`): the seat's single-entry baseline, set once the
+  starting menu has its grades (or after BAR_READY_MAX_EPOCHS_V5_2 epochs),
+  then moved only to a clearly better entry, or at once when it is no longer
+  eligible. Items against B* are read only on specs whose baseline is the
+  bar (`item_sources`), and the next spec's baseline is the bar (the best
+  entry while there is none: `V5Result.baseline`).
+- **Same-picks file** (`twins`): heads of one coldkey whose picks are
+  identical on every window spec holding both, over at least
+  IDENTICAL_MIN_QUESTIONS_V5_2 questions, share their picks on the specs
+  where one of them is absent.
+
 DETERMINISM. Integers and Fractions only; sorted orders; the reveal fields
 are canonical JSON-able values.
 """
@@ -72,6 +92,14 @@ IMPLAUSIBLE_MIN_SAMPLES = int(config.EXPLORE_PRIVATE_MIN_SAMPLES_V4)
 IMPLAUSIBLE_VAR_FACTOR_V5_1 = Fraction(config.IMPLAUSIBLE_VAR_FACTOR_V5_1)
 NANO = 1_000_000_000
 PICO = 1_000_000_000_000
+# v5.2: the bar moves to a better entry only when its lead d satisfies
+# d^2 > BAR_SWITCH_Z2 x (a_t(1 - a_t)/n_t + a_b(1 - a_b)/n_b) (about two
+# standard errors); it is first set at the latest this many epochs after R;
+# two heads of one coldkey are the same file over at least this many shared
+# exam questions with identical picks.
+BAR_SWITCH_Z2 = 4
+BAR_READY_MAX_EPOCHS_V5_2 = 16
+IDENTICAL_MIN_QUESTIONS_V5_2 = 200
 
 # Reveal keys.
 SPEC_KEY = "exam_spec_v5"          # {"epoch", "spec", "spec_hash"}: the spec of E + SPEC_LAG
@@ -141,18 +169,36 @@ def _failed_cost_nd(result, prices, ran) -> int | None:
 
 def votes_from_proof(epoch: int, proof, coldkey: str, *,
                      prices: Mapping[str, tuple[int, int]] | None = None,
-                     ran: Mapping[str, tuple[int, int]] | None = None
+                     ran: Mapping[str, tuple[int, int]] | None = None,
+                     v52_block: int | None = None,
+                     provisional: Iterable[str] = ()
                      ) -> tuple[list[Vote], list[Vote]]:
     """(exam votes, coverage votes) of one verified v5 proof. `prices`
     (v5.1: the epoch's menu prices, `menu_prices`) prices each call from its
     attested tokens; None is v5 (`_cost_nd`). `ran` (v5.1, `menu_ran`) prices
     a FAILED call at the tokens it could have produced while it ran
-    (honest_cost) instead of its unmetered 0; None keeps v5.1's reading."""
+    (honest_cost) instead of its unmetered 0; None keeps v5.1's reading.
+
+    v5.2 (`epoch`, the votes' epoch, at or after `v52_block`'s first epoch): a
+    failed call that did not time out (call_outcome.timed_out; a call with no
+    attested wall time did not) gives no vote at all; a timed-out one gives
+    the failed vote it gives today. `provisional` is the entry ids that are
+    provisional on the epoch's menu (their calls have the provisional
+    deadline). The vote row is unchanged."""
+    from fugal_subnet import call_outcome
+
     exam: list[Vote] = []
     cover: list[Vote] = []
     hk = str(getattr(proof, "hotkey", ""))
+    v52 = v5_rules.active(int(epoch), v52_block)
+    prov = frozenset(str(e) for e in provisional) if v52 else frozenset()
     for r in proof.results:
         if r.exam is None:
+            continue
+        if v52 and r.failed and not call_outcome.timed_out(
+                failed=True, not_started=bool(getattr(r, "not_started", None)),
+                latency_ms=getattr(r, "latency_ms", None),
+                provisional=str(r.routed_model) in prov):
             continue
         y = int(r.y) if r.y is not None else 0
         cost = None
@@ -260,9 +306,15 @@ class WindowRules:
     # v0.11.1: protocol v5.1.1's block (config.v5_1_1_block): dense coverage's
     # reading of B*'s votes (dense_coverage.active); None: off.
     v511_block: int | None = None
+    # Protocol v5.2's block: a record of an epoch from it has its timed-out
+    # votes corroborated (`counted`); None: off.
+    v52_block: int | None = None
 
     def v51(self, epoch: int) -> bool:
         return v5_rules.active(int(epoch), self.v51_block)
+
+    def v52(self, epoch: int) -> bool:
+        return v5_rules.active(int(epoch), self.v52_block)
 
     def keep_old(self, v: Vote) -> bool:
         """Whether a vote of a record survives the deciding epoch's reading
@@ -351,6 +403,22 @@ class EpochRecord:
                    void=doc.get("void"))
 
 
+def counted(record: EpochRecord, rules: WindowRules | None = None
+            ) -> tuple[list[Vote], list[Vote]]:
+    """(exam votes, coverage votes) of a record that count under `rules`
+    (`EpochRecord.counted_votes` / `counted_coverage`), and, for a record of
+    a v5.2 epoch (`rules.v52`, the record's epoch), without the timed-out
+    votes that are not corroborated (exam_v5.timeouts_that_count over both
+    lists together). The one place v5.2's corroboration is applied: B*'s
+    table and the exam's cells both read their votes from here."""
+    exam, cover = record.counted_votes(rules), record.counted_coverage(rules)
+    if rules is None or not rules.v52(record.epoch):
+        return exam, cover
+    counting = exam_v5.timeouts_that_count([*exam, *cover])
+    return (exam_v5.drop_lone_timeouts(exam, counting, rules.v52),
+            exam_v5.drop_lone_timeouts(cover, counting, rules.v52))
+
+
 def window_of(records: Iterable[EpochRecord], epoch: int) -> list[EpochRecord]:
     """The records of the WINDOW_EPOCHS epochs up to and including `epoch`,
     oldest first (one per epoch: a repeated epoch is refused)."""
@@ -389,7 +457,11 @@ def baseline_table(records: Sequence[EpochRecord], full: Iterable[str],
     given: from `rules.v511_block`, protocol v5.1.1's block, v0.11.1): one vote per (epoch, question, entry), the
     median label and median cost of its coldkeys' votes: a dense coverage
     cell counts once however many operators answered it, so correlated
-    repeats never inflate n."""
+    repeats never inflate n.
+
+    v5.2 (`rules.v52_block`, the vote's epoch): a failed vote is a timed-out
+    call and counts only when corroborated (`counted`); one that is not is
+    left out (neither a wrong answer nor a cost)."""
     from fugal_subnet import dense_coverage as _dense
 
     full = set(full)
@@ -397,7 +469,7 @@ def baseline_table(records: Sequence[EpochRecord], full: Iterable[str],
     acc: dict[str, list] = {}
     cell: dict[tuple, list[Vote]] = {}
     for r in records:
-        for v in r.counted_coverage(rules):
+        for v in counted(r, rules)[1]:
             if v.entry not in full:
                 continue
             if v.failed and not (rules is not None and rules.v51(v.epoch)):
@@ -439,6 +511,75 @@ def baseline_entry(records: Sequence[EpochRecord], full: Iterable[str],
     table = baseline_table(records, full, rules)
     ok = [(-t["arena"], e) for e, t in table.items() if t["n"] >= BASELINE_MIN_PAIRS]
     return (min(ok)[1] if ok else ""), table
+
+
+# --- v5.2: the bar ---------------------------------------------------------------------------
+
+
+def _top(table: Mapping[str, dict]) -> str:
+    """The best eligible entry of a B* table (n >= BASELINE_MIN_PAIRS; the
+    highest RouterArena score, ties to the lower id), or ""."""
+    ok = [(-t["arena"], e) for e, t in table.items() if t["n"] >= BASELINE_MIN_PAIRS]
+    return min(ok)[1] if ok else ""
+
+
+def bar_step(bar: str | None, table: Mapping[str, dict], *, epoch: int, first: int,
+             start_entries: Iterable[str], full: Iterable[str]) -> tuple[str | None, dict]:
+    """(the bar of deciding epoch `epoch`, its evidence) under v5.2.
+
+    `bar` is the seat state's bar before this epoch; `table` the clean
+    window's B* table (`baseline_table`, over the epoch's FULL entries);
+    `first` is R, the first v5.2 epoch; `start_entries` the entry ids of the
+    v5.2 starting menu; `full` the full entries on the epoch's menu. Eligible
+    entries are those of the table with n >= BASELINE_MIN_PAIRS; the top is
+    the best of them by arena score (ties to the lower id).
+
+    - No bar yet (warm-up): the bar is set to the top (if there is one) at
+      the first epoch where every starting entry still full on the epoch's
+      menu has n >= BASELINE_MIN_PAIRS, or from epoch first +
+      BAR_READY_MAX_EPOCHS_V5_2, whichever comes first. Entries that joined
+      after R are never waited for.
+    - A bar that is no longer eligible is replaced by the top at once (kept
+      when no entry is eligible, so a set bar is never unset).
+    - Otherwise the bar moves to a different top only when its lead
+      d = arena_top - arena_bar is > 0 and d^2 > BAR_SWITCH_Z2 x
+      (a_t(1 - a_t)/n_t + a_b(1 - a_b)/n_b), a the table accuracy. Exact
+      Fractions; no float."""
+    full = set(full)
+    table = {e: t for e, t in table.items() if e in full}
+    top = _top(table)
+    doc: dict = {"before": bar, "top": top or None}
+
+    def n_of(e: str) -> int:
+        t = table.get(e)
+        return int(t["n"]) if t is not None else 0
+
+    if bar is None:
+        waiting = sorted(e for e in set(start_entries) if e in full
+                         and n_of(e) < BASELINE_MIN_PAIRS)
+        timed = int(epoch) >= int(first) + BAR_READY_MAX_EPOCHS_V5_2
+        doc["waiting"] = waiting
+        if (not waiting or timed) and top:
+            doc.update(bar=top, event="set")
+            return top, doc
+        doc.update(bar=None, event="warmup")
+        return None, doc
+    eligible = n_of(bar) >= BASELINE_MIN_PAIRS and bar in full
+    if not eligible:
+        new = top or bar
+        doc.update(bar=new, event="left" if top else "kept: nothing eligible")
+        return new, doc
+    if not top or top == bar:
+        doc.update(bar=bar, event="keep")
+        return bar, doc
+    t, b = table[top], table[bar]
+    d = Fraction(t["arena"]) - Fraction(b["arena"])
+    at, ab = Fraction(t["accuracy"]), Fraction(b["accuracy"])
+    var = at * (1 - at) / int(t["n"]) + ab * (1 - ab) / int(b["n"])
+    switch = d > 0 and d * d > BAR_SWITCH_Z2 * var
+    doc.update(lead=str(d), lead_sq=str(d * d), need=str(BAR_SWITCH_Z2 * var),
+               bar=top if switch else bar, event="switch" if switch else "keep")
+    return (top if switch else bar), doc
 
 
 # --- heads -----------------------------------------------------------------------------------
@@ -679,23 +820,122 @@ def _baseline_cost(records: Sequence[EpochRecord]) -> dict[str, int]:
     return out
 
 
+def _head_order(f: HeadFacts) -> tuple:
+    return (int(f.first_commit_block), f.tie or "", f.head)
+
+
+def twins(specs: Sequence[ExamSpec], heads: Mapping[str, HeadFacts]) -> dict[str, tuple[str, ...]]:
+    """v5.2's same-picks file: {head: its group, oldest first} for every head
+    with a twin. Two heads of the book are twins when they have the same
+    owner coldkey and, on every spec of `specs` holding both, identical picks,
+    over at least IDENTICAL_MIN_QUESTIONS_V5_2 such questions; a group is a
+    connected set of twins. Read afresh from the window every epoch, so one
+    spec where they differ ends it while that spec is in the window."""
+    present: dict[str, list[ExamSpec]] = {}
+    for sp in specs:
+        for h in sp.picks:
+            if h in heads:
+                present.setdefault(h, []).append(sp)
+    by_ck: dict[str, list[str]] = {}
+    for h in sorted(present, key=lambda h: _head_order(heads[h])):
+        by_ck.setdefault(heads[h].coldkey, []).append(h)
+    parent = {h: h for h in present}
+
+    def root(h: str) -> str:
+        while parent[h] != h:
+            parent[h] = parent[parent[h]]
+            h = parent[h]
+        return h
+
+    for hs in by_ck.values():
+        for i, x in enumerate(hs):
+            for t in hs[i + 1:]:
+                shared = [sp for sp in present[x] if t in sp.picks]
+                if sum(len(sp.questions) for sp in shared) < IDENTICAL_MIN_QUESTIONS_V5_2:
+                    continue
+                if all(tuple(sp.picks[x]) == tuple(sp.picks[t]) for sp in shared):
+                    a, b = root(x), root(t)
+                    if a != b:
+                        parent[max(a, b)] = min(a, b)
+    groups: dict[str, list[str]] = {}
+    for h in present:
+        groups.setdefault(root(h), []).append(h)
+    out: dict[str, tuple[str, ...]] = {}
+    for g in groups.values():
+        if len(g) >= 2:
+            members = tuple(sorted(g, key=lambda h: _head_order(heads[h])))
+            for h in members:
+                out[h] = members
+    return out
+
+
+def alias_specs(specs: Sequence[ExamSpec], groups: Mapping[str, Sequence[str]]
+                ) -> tuple[list[ExamSpec], dict[tuple[int, str], str]]:
+    """(the specs with each grouped head's picks added where it is absent,
+    {(spec epoch, head): the head whose picks it was given}): on a spec
+    without head h, h takes the picks of the oldest member of its group
+    (`twins`) the spec holds. Specs nothing is added to are returned as
+    they are."""
+    import dataclasses
+
+    out: list[ExamSpec] = []
+    author: dict[tuple[int, str], str] = {}
+    for sp in specs:
+        add = {}
+        for h in sorted(groups):
+            if h in sp.picks:
+                continue
+            src = next((m for m in groups[h] if m in sp.picks), None)
+            if src is not None:
+                add[h] = sp.picks[src]
+                author[(int(sp.epoch), h)] = src
+        out.append(dataclasses.replace(sp, picks={**sp.picks, **add}) if add else sp)
+    return out, author
+
+
 def item_sources(records: Sequence[EpochRecord], heads: Mapping[str, HeadFacts],
                  stratum_of: Callable[[str], str],
                  first_published: Callable[[str], int | None],
                  epoch_of: Callable[[int], int] = commit_epoch,
-                 rules: WindowRules | None = None):
+                 rules: WindowRules | None = None, *, v52: bool = False,
+                 bar: str | None = None):
     """(items(x, y), baseline_items(x)) for seat_v5.decide over the window,
     each on the questions eligible for that comparison (`eligible_after`).
     `rules` (v5.1): the deciding epoch's reading of the records and the
-    exam epochs under v5.1's all-failed rule; None is v5."""
-    specs = [r.spec for r in records if r.spec is not None]
-    votes = [v for r in records for v in r.counted_votes(rules)]
+    exam epochs under v5.1's all-failed rule; None is v5. The votes are each
+    record's `counted` votes (v5.2's corroboration for a v5.2 record).
+
+    v5.2 (`v52`, the deciding epoch under v5.2):
+    - `baseline_items(x)` reads only the specs whose baseline is `bar`, the
+      seat's bar (exam_v5.baseline_items(only_baseline=); with no bar, none);
+    - same-picks files (`twins`, `alias_specs`): a head without picks on a
+      spec takes its group's picks there, and that spec's memorisation rule
+      is the one of the head whose picks it took (they were committed then);
+      its mean pick cost is read over the same specs."""
+    if v52:
+        groups = twins([r.spec for r in records if r.spec is not None], heads)
+        aliased, author = alias_specs([r.spec for r in records if r.spec is not None], groups)
+        it = iter(aliased)
+        pairs = [(next(it), r.costs_nd) for r in records if r.spec is not None]
+    else:
+        author = {}
+        pairs = [(r.spec, r.costs_nd) for r in records if r.spec is not None]
+    specs = [sp for sp, _c in pairs]
+    votes = [v for r in records for v in counted(r, rules)[0]]
     v51_epoch = rules.v51 if rules is not None and rules.v51_block is not None else None
     costs: dict[str, int] = {}
 
     def mean(h: str) -> int:
         if h not in costs:
-            costs[h] = _mean_cost(records, h)
+            if v52:
+                total, n = 0, 0
+                for sp, c in pairs:
+                    for e in sp.picks.get(h, ()):
+                        total += int(c.get(e, 0)) if e else 0
+                        n += 1
+                costs[h] = total // n if n else 0
+            else:
+                costs[h] = _mean_cost(records, h)
         return costs[h]
 
     base_cost = _baseline_cost(records)
@@ -703,17 +943,28 @@ def item_sources(records: Sequence[EpochRecord], heads: Mapping[str, HeadFacts],
     def committed(h: str) -> int:
         return epoch_of(heads[h].first_commit_block)
 
+    def per_spec(*hs: str):
+        if not v52:
+            return None
+
+        def of(sp: ExamSpec):
+            return eligible_after(first_published, max(
+                committed(author.get((int(sp.epoch), h), h)) for h in hs))
+        return of
+
     def items(x: str, y: str):
         ex = frozenset({heads[x].coldkey, heads[y].coldkey})
         ok = eligible_after(first_published, max(committed(x), committed(y)))
         return exam_v5.comparison_items(specs, votes, x, y, ex, {x: mean(x), y: mean(y)},
-                                        stratum_of, ok, v51_epoch)
+                                        stratum_of, ok, v51_epoch, eligible_of=per_spec(x, y))
 
     def base(x: str):
         ex = frozenset({heads[x].coldkey})
         ok = eligible_after(first_published, committed(x))
         return exam_v5.baseline_items(specs, votes, x, ex, {x: mean(x), **base_cost},
-                                      stratum_of, ok, v51_epoch)
+                                      stratum_of, ok, v51_epoch,
+                                      only_baseline=(bar or "") if v52 else None,
+                                      eligible_of=per_spec(x))
 
     return items, base
 
@@ -727,8 +978,13 @@ class V5Result:
     uids: list[int]
     weights: list[float]
     heads: dict[str, HeadFacts]
-    baseline: str
+    baseline: str                       # B*: the best eligible entry of the window's table
     reveal: dict = field(default_factory=dict)
+    # What the next exam spec is graded against (spec_draft's `baseline`): B*
+    # before v5.2; from v5.2 the seat's bar, or during the warm-up B* of the
+    # clean window ("" when no entry is eligible yet). The validator passes
+    # this, not `baseline`, to spec_draft (identical before the v5.2 block).
+    spec_baseline: str = ""
 
 
 def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, HeadFacts],
@@ -739,7 +995,8 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
                 nonce: bytes | None = None,
                 tie_of: Callable[[str, str, int], str] | None = None,
                 window_rules: WindowRules | None = None,
-                v511_block: int | None = None) -> V5Result:
+                v511_block: int | None = None, v52_block: int | None = None,
+                v52_start: Iterable[str] = ()) -> V5Result:
     """Epoch `epoch`'s seat and weights. `window` is the earlier epochs'
     records (this epoch's `record` is added); `heads` the book before this
     epoch; `first_published` the published set as of this epoch
@@ -761,8 +1018,22 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
     from protocol v5.1.1's block a format-2 head (`Served.v2`, kept in the
     book as `HeadFacts.v2`) cannot hold or take the seat (seat_v5.SeatRules).
     From that block the seat evidence also carries each bound's `mean` and
-    the `site` section (B* named in it): published only, decides nothing."""
-    rules = seat_v5.rules_for(epoch, v51_block, v511_block)
+    the `site` section (B* named in it): published only, decides nothing.
+
+    v5.2 (deciding epoch at or after `v52_block`'s first epoch R;
+    `window_rules` must then carry the same `v52_block`): only the window's
+    records of epochs >= R are read (the clean window); the bar is decided
+    first (`bar_step`, with `v52_start` the entry ids of the v5.2 starting
+    menu) and published in the seat state and as `baseline_v5.bar`; the
+    seat is decided against it (`item_sources(v52=True, bar=)`, seat_v5's
+    warm-up while there is none); an empty or unpaid seat's share burns.
+    `V5Result.spec_baseline` (what the next spec is built against) is then
+    the bar, or B* of the clean window while there is no bar;
+    `V5Result.baseline` stays B*."""
+    rules = seat_v5.rules_for(epoch, v51_block, v511_block, v52_block)
+    first52 = v5_rules.first_epoch(v52_block)
+    if rules.v52 and (window_rules is None or window_rules.v52_block != v52_block):
+        raise ValueError(f"epoch {epoch} is under v5.2: window_rules must carry its block")
     if raw_commit_blocks:
         heads = raw_commit_book(heads)
     keep: tuple[str, ...] = ()
@@ -775,22 +1046,35 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
         keep = tuple(h for h in (state.holder, state.fallback) if h is not None)
     book = observe(heads, served, epoch, keep=keep, tie_of=tie_of if rules.v51 else None)
     recs = window_of([*[r for r in window if r.epoch != record.epoch], record], epoch)
+    if rules.v52:
+        recs = [r for r in recs if r.epoch >= first52]       # the clean window
+    full_entries = list(full_entries)
     base, table = baseline_entry(recs, full_entries, window_rules)
+    bar, bar_doc = None, None
+    if rules.v52:
+        bar, bar_doc = bar_step(state.bar, table, epoch=epoch, first=first52,
+                                start_entries=v52_start, full=full_entries)
     items, base_items = item_sources(recs, book, stratum_of, first_published,
                                      commit_epoch if raw_commit_blocks else commit_epoch_v080,
-                                     window_rules)
+                                     window_rules, v52=rules.v52, bar=bar)
     decision = seat_v5.decide(state, epoch, contenders(book, served, epoch), items, base_items,
-                              rules=rules, baseline=base)
-    uids, weights = seat_v5.weights(decision, serving_uids(book, served), burn_uid=burn_uid)
+                              rules=rules, baseline=(bar or base) if rules.v52 else base,
+                              bar=bar)
+    uids, weights = seat_v5.weights(decision, serving_uids(book, served), burn_uid=burn_uid,
+                                    empty_to_champion=not rules.v52)
+    baseline_doc = {"entry": base, "table": {
+        e: {"n": t["n"], "accuracy": str(t["accuracy"]), "cost_nd": t["cost_nd"],
+            "arena": str(t["arena"])} for e, t in table.items()}}
+    if bar_doc is not None:
+        baseline_doc["bar"] = bar_doc
     reveal = {
         SEAT_KEY: {"state": decision.state.to_reveal(), "evidence": _jsonable(decision.evidence)},
-        BASELINE_KEY: {"entry": base, "table": {
-            e: {"n": t["n"], "accuracy": str(t["accuracy"]), "cost_nd": t["cost_nd"],
-                "arena": str(t["arena"])} for e, t in table.items()}},
+        BASELINE_KEY: baseline_doc,
         HEADS_KEY: {h: f.to_reveal() for h, f in book.items()},
         RECORD_KEY: record.to_reveal(),
     }
-    return V5Result(decision, uids, weights, book, base, reveal)
+    return V5Result(decision, uids, weights, book, base, reveal,
+                    spec_baseline=(bar or base) if rules.v52 else base)
 
 
 def _jsonable(x):
@@ -859,7 +1143,7 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
               items_of: Callable[[str], dict] | None = None,
               embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None,
               cover_by_dataset: Mapping[str, Sequence[str]] | None = None,
-              v511_block: int | None = None
+              v511_block: int | None = None, v52_block: int | None = None
               ) -> tuple[ExamSpec, dict]:
     """(the spec of epoch + SPEC_LAG, its pick costs in nanodollars).
 
@@ -900,7 +1184,7 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
         loaded=loaded, hidden_of=hidden_of, by_dataset=by_dataset, weights_ppm=weights_ppm,
         baseline=baseline, first_published=first_published, used=used, v51_block=v51_block,
         items_of=items_of, embed_of=embed_of, cover_by_dataset=cover_by_dataset,
-        v511_block=v511_block), state_menu)
+        v511_block=v511_block, v52_block=v52_block), state_menu)
 
 
 def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
@@ -912,10 +1196,14 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
                items_of: Callable[[str], dict] | None = None,
                embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None,
                cover_by_dataset: Mapping[str, Sequence[str]] | None = None,
-               v511_block: int | None = None) -> SpecDraft:
+               v511_block: int | None = None, v52_block: int | None = None) -> SpecDraft:
     """The menu-free half of `next_spec` (same arguments, no menu): the
     candidate questions, the contenders, v5.1's remix and the embeddings the
-    picks are made on, the ring."""
+    picks are made on, the ring. `v52_block` (v5.2) chooses the exam epoch's
+    task profile (task_profile.profile_for); the items `items_of` gives are
+    that epoch's era's (the v5.2 wording from its block), and the remix renders
+    each in its own wording (arena_sets.remix_item), so the route texts the
+    picks are made on are the same in every era."""
     from fugal_subnet import task_profile
 
     rules = seat_v5.rules_for(epoch, v51_block)
@@ -935,7 +1223,7 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
         if items_of is None:
             raise ValueError("the v5.1 exam remix needs the pool items (items_of)")
         from fugal_subnet.benchmarks import arena_sets
-        profile = task_profile.profile_for(spec_epoch, v51_block)
+        profile = task_profile.profile_for(spec_epoch, v51_block, v52_block)
         texts = []
         for q in pool:
             item = items_of(q)

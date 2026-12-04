@@ -21,6 +21,14 @@ three wrong on every release (memory: validator upgrade friction, 2026-11-17).
    Trust: the same as the code. A frozen compose reaches `main` through a
    reviewed PR, like every line the validator runs; nothing is fetched.
 
+   By epoch (v0.13.0, protocol v5.2): once a v5.2 block is set, an entry the
+   code approves whose frozen compose does not set FUGAL_V5_2_BLOCK to that
+   block is approved only for epochs before v5.2's first epoch
+   (`ApprovedByEpoch`). A compose that carries the block is approved for every
+   epoch, so miners can move to it before the switch. Entries the operator
+   names in FUGAL_TEE_MEASUREMENTS are not cut. With no v5.2 block every
+   epoch gets the startup set itself.
+
 2. The pinned embeddings file is fetched at startup when it is missing or
    wrong, and verified against the pin before it replaces anything.
 
@@ -88,6 +96,21 @@ def network_name(network: str | None) -> str | None:
     return n if n in ("finney", "test") else None
 
 
+def _frozen_composes(net: str, root: str) -> list[tuple[str, str, bytes]]:
+    """[(compose hash, file name, raw bytes)] of `net`'s frozen composes in the
+    checkout, oldest tag first (superseded ones included)."""
+    out = []
+    paths = sorted(glob.glob(os.path.join(root, "deploy", "dstack", f"app-compose.frozen-*-{net}.json")))
+    for path in paths:
+        name = os.path.basename(path)
+        if not _FROZEN.search(name):
+            continue
+        with open(path, "rb") as f:
+            raw = f.read()
+        out.append((hashlib.sha256(raw).hexdigest(), name, raw))
+    return out
+
+
 def frozen_compose_entries(network: str | None, root: str | None = None
                            ) -> list[tuple[str, str]]:
     """[(entry, frozen file name)] approved from the code for `network`, oldest
@@ -98,18 +121,150 @@ def frozen_compose_entries(network: str | None, root: str | None = None
         return []
     root = root or _repo_root()
     out: list[tuple[str, str]] = []
-    paths = sorted(glob.glob(os.path.join(root, "deploy", "dstack", f"app-compose.frozen-*-{net}.json")))
-    for path in paths:
-        name = os.path.basename(path)
-        if not _FROZEN.search(name):
-            continue
-        with open(path, "rb") as f:
-            compose_hash = hashlib.sha256(f.read()).hexdigest()
+    for compose_hash, name, _raw in _frozen_composes(net, root):
         if compose_hash in SUPERSEDED_COMPOSES:
             continue
         for base in PINNED_BASE_MEASUREMENTS.get(net, ()):
             out.append((f"{base}:{compose_hash}", name))
     return out
+
+
+_COMPOSE_ENV = re.compile(r"^\s*-?\s*([A-Z][A-Z0-9_]*)\s*[=:]\s*\"?([^\"\s#]*)", re.M)
+
+
+def compose_environment(compose_text: str) -> dict[str, str]:
+    """The `environment:` entries of a compose (list or mapping form). The one
+    parser: scripts/check_safety_invariants.py reads composes with it too."""
+    lines, inside, indent = [], False, None
+    for line in compose_text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("environment:"):
+            inside, indent = True, len(line) - len(line.lstrip())
+            continue
+        if inside:
+            if stripped and not stripped.startswith("#") and len(line) - len(line.lstrip()) <= indent:
+                inside = False
+            elif stripped and not stripped.startswith("#"):
+                lines.append(line)
+    return dict(_COMPOSE_ENV.findall("\n".join(lines)))
+
+
+def frozen_compose_environment(raw: bytes) -> dict[str, str]:
+    """The environment a frozen app-compose's embedded compose sets ({} when the
+    bytes are not an app-compose)."""
+    import json
+
+    try:
+        compose = json.loads(raw).get("docker_compose_file", "")
+    except (ValueError, AttributeError):
+        return {}
+    return compose_environment(compose) if isinstance(compose, str) else {}
+
+
+# v0.13.0: the variable that marks a frozen compose as built for protocol v5.2.
+V5_2_COMPOSE_VARIABLE = "FUGAL_V5_2_BLOCK"
+
+
+def before_v5_2_only(code_entries, v52_block: int | None, root: str | None = None
+                     ) -> dict[str, str]:
+    """{entry: frozen file name} of the entries the code approved
+    (`code_entries`: (entry, name) pairs, as resolve_approved reports them)
+    that are approved only for epochs before protocol v5.2's first epoch:
+    those whose frozen compose does not set FUGAL_V5_2_BLOCK to `v52_block`.
+    A compose hash no frozen compose in the checkout has is cut too: nothing
+    shows it carries the block. {} when `v52_block` is None."""
+    if v52_block is None:
+        return {}
+    marks = _v5_2_marks(v52_block, root)
+    return {entry: name for entry, name in code_entries
+            if not marks.get(_compose_half(entry), ("", False))[1]}
+
+
+def env_entries_without_v5_2(entries, code_entries, v52_block: int | None,
+                             root: str | None = None) -> dict[str, str]:
+    """{entry: frozen file name} of the entries the operator named (in
+    `entries`, not in `code_entries`) whose compose is a frozen compose in this
+    checkout that does not set FUGAL_V5_2_BLOCK to `v52_block`. They stay
+    approved for every epoch (the environment is the operator's); the
+    validator names them at startup so the operator can drop them."""
+    if v52_block is None:
+        return {}
+    marks = _v5_2_marks(v52_block, root)
+    from_code = {e for e, _ in code_entries}
+    out = {}
+    for entry in entries:
+        name, carries = marks.get(_compose_half(entry), ("", True))
+        if entry not in from_code and not carries:
+            out[entry] = name
+    return out
+
+
+def _compose_half(entry: str) -> str:
+    return entry.split(":", 1)[1].lower() if ":" in entry else ""
+
+
+def _v5_2_marks(v52_block: int, root: str | None) -> dict[str, tuple[str, bool]]:
+    """{compose hash: (file name, whether it sets FUGAL_V5_2_BLOCK=v52_block)}
+    over both public networks' frozen composes in the checkout."""
+    root = root or _repo_root()
+    out = {}
+    for net in ("finney", "test"):
+        for compose_hash, name, raw in _frozen_composes(net, root):
+            env = frozen_compose_environment(raw)
+            out.setdefault(compose_hash,
+                           (name, env.get(V5_2_COMPOSE_VARIABLE) == str(int(v52_block))))
+    return out
+
+
+class ApprovedByEpoch:
+    """The approved entries each epoch's proofs are checked against.
+
+    `entries` is the startup set (every entry, as the READY line counts and the
+    fingerprint records it). `before_v5_2` (before_v5_2_only) are approved
+    only for epochs before v5.2's first epoch (v5_rules.first_epoch); from it
+    on they are left out. With no v5.2 block, or nothing to cut, every epoch
+    gets `entries` itself, the set the validator has always used."""
+
+    def __init__(self, entries, before_v5_2: dict[str, str] | None = None,
+                 v52_block: int | None = None):
+        self.entries = set(entries)
+        self.before_v5_2 = ({e: n for e, n in (before_v5_2 or {}).items() if e in self.entries}
+                            if v52_block is not None else {})
+        self.v52_block = v52_block
+        self._from_v52 = self.entries - set(self.before_v5_2)
+
+    @property
+    def first_epoch(self) -> int | None:
+        from fugal_subnet import v5_rules
+
+        return v5_rules.first_epoch(self.v52_block, name="v5.2")
+
+    def _cut(self, epoch: int) -> bool:
+        from fugal_subnet import v5_rules
+
+        return bool(self.before_v5_2) and v5_rules.active(epoch, self.v52_block, name="v5.2")
+
+    def for_epoch(self, epoch: int) -> set[str]:
+        return self._from_v52 if self._cut(epoch) else self.entries
+
+    def retired_apps(self, epoch: int) -> dict[str, str]:
+        """{compose hash: why} of the entries left out for `epoch`, for the
+        refusal's wording (tee/verify.verify_proof `retired_apps`)."""
+        if not self._cut(epoch):
+            return {}
+        out = {}
+        for entry, name in self.before_v5_2.items():
+            out[entry.split(":", 1)[1].lower()] = (
+                f"{name} is approved only for epochs before protocol v5.2's first epoch "
+                f"e{self.first_epoch:08d} (its compose does not set "
+                f"{V5_2_COMPOSE_VARIABLE}={self.v52_block}); the miner must run the "
+                "v5.2 image")
+        return out
+
+    def count_from_v5_2(self) -> int | None:
+        """How many entries are approved from v5.2's first epoch on, or None
+        with no v5.2 block."""
+        return None if self.v52_block is None else len(self._from_v52)
 
 
 def from_code_enabled() -> bool:
@@ -152,7 +307,8 @@ def default_endpoints(network: str | None, archive: list[str], fallback: list[st
 def prepare(network: str | None) -> dict:
     """Apply 1 and 3 to the running config (in place: the validator and the
     fingerprint read these lists) and log what changed. Returns a summary for
-    the READY line."""
+    the READY line, and "added": the (entry, name) pairs the code approved
+    (before_v5_2_only reads them)."""
     from fugal_subnet import config
 
     entries, added = resolve_approved(list(config.TEE_APPROVED_MEASUREMENTS), network)
@@ -173,7 +329,7 @@ def prepare(network: str | None) -> dict:
                     ", ".join(archive), ", ".join(fallback))
     newest = (frozen_compose_entries(network) or [("", "")])[-1][1]
     return {"entries": len(entries), "newest": newest,
-            "archive": bool(config.ARCHIVE_ENDPOINTS)}
+            "archive": bool(config.ARCHIVE_ENDPOINTS), "added": added}
 
 
 def network_for_genesis(genesis: str | None, network: str | None) -> str | None:
@@ -261,8 +417,14 @@ def backbone_status(model_name: str | None = None) -> str:
 
 def ready_line(*, entries: int, newest: str, v3: str, archive: bool, collateral: bool | None,
                role: str, v4: str | None = None, v4_missing=(), v4_due: bool = False,
-               backbone: str | None = None) -> tuple[bool, str]:
+               backbone: str | None = None, v52_entries: tuple[int, int] | None = None
+               ) -> tuple[bool, str]:
     """(ready, line). `v3` is 'ok:<pool size>', 'not scheduled', or 'failed:<why>'.
+
+    `v52_entries` (v0.13.0, a v5.2 block set): (v5.2's first epoch, how many
+    entries are approved from it, ApprovedByEpoch.count_from_v5_2). None: not
+    stated. None of them from that epoch on is NOT READY: from it, every proof
+    would be refused.
 
     `backbone` (v0.11.0, a v5.1 block set): `backbone_status()`'s 'ok' or 'failed:<why>';
     None when no v5.1 block is set (not checked). A failure is NOT READY: the warm-up's
@@ -275,6 +437,11 @@ def ready_line(*, entries: int, newest: str, v3: str, archive: bool, collateral:
     missing = []
     if entries < 1:
         missing.append("no approved entries: update the checkout to the current release "
+                       "(git pull), or set FUGAL_TEE_MEASUREMENTS")
+    elif v52_entries is not None and v52_entries[1] < 1:
+        missing.append(f"no approved entry from v5.2's first epoch e{v52_entries[0]:08d}: no "
+                       f"frozen compose in this checkout sets {V5_2_COMPOSE_VARIABLE}; update "
+                       "the checkout to the release that ships the v5.2 image's composes "
                        "(git pull), or set FUGAL_TEE_MEASUREMENTS")
     if v3.startswith("failed"):
         missing.append(f"v3 inputs {v3[7:] or 'failed'}: run `.venv/bin/python -m "
@@ -297,6 +464,8 @@ def ready_line(*, entries: int, newest: str, v3: str, archive: bool, collateral:
     v3_part = (f"v3 inputs ok (pool {v3[3:]}, embeddings ok)" if v3.startswith("ok:")
                else f"v3 {v3}")
     newest_part = f" (newest {newest})" if newest else ""
+    if v52_entries is not None:
+        newest_part += f", {v52_entries[1]} of them from v5.2's first epoch e{v52_entries[0]:08d}"
     coll = "collateral ok" if collateral else "collateral not checked (mock)"
     if v4 is None:
         v4_part = ", v4 not scheduled"

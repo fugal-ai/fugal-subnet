@@ -81,6 +81,13 @@ POOL_V5_DATA_SHA256 = {
     # 51,729 multiple-choice items carry their row (metadata.mc, in the content hash, dropped
     # by view_v5): content hash 6fc97afa... (was d99abf08...).
     "pool_manifest_v5_1.json": "db15dcd725741a15130e5bfe74a279f535fdc3fc72eba2b33d699efaaea164a0",
+    # v0.13.0 (v5.2, 2026-12-04): Fugal's own instruction wording, one template per
+    # RouterArena dataset key, each asking for the answer format graders_arena parses.
+    "fugal_prompts_v5_2.json": "1c11e5e98a5c599d912049f9e7b9b1895cd923479b22b5ddc5a25b997def389a",
+    # v0.13.0 (v5.2, 2026-12-04): the v5.2 view of the stored pool (95,464 questions, the
+    # v5.1 pool's ids, golds and route_text in the v5.2 wording); names the wording file's
+    # sha256 and the v5.1 and v5 views it reproduces.
+    "pool_manifest_v5_2.json": "2378f132fc4d1c7a9522e2f4c70d5f580b0cc7ec7a4fb409384b9b14b600a3ac",
 }
 # The owner's decisions register (docs/decisions/OWNER_DECISIONS.md): what the
 # subnet owner has decided, in plain English, and the constants those
@@ -98,7 +105,8 @@ POOL_V5_DATA_SHA256 = {
 #                challenge rejected, new models in ~2 epochs, auto-propose,
 #                pay unchanged, no private reserve)
 #   82587805...  2026-12-02, no format-2 trial (HEAD_V2_TRIAL_EPOCHS 40 -> 0)
-OWNER_DECISIONS_SHA256 = "82587805cbf5e2534e36ad953a3ab89142807a42fd2e075fd210637de9c67406"
+#   9ade1625...  2026-12-04: v5.2 decisions (owner-approved plan)
+OWNER_DECISIONS_SHA256 = "9ade162592d022d456bdec999cb3bdd5c9b30f3469eb9aa153a45be5dc2d2d09"
 OWNER_DECISIONS_PATH = ROOT / "docs" / "decisions" / "OWNER_DECISIONS.md"
 
 # The price table is the consensus cost denominator: every validator prices
@@ -251,6 +259,31 @@ PINNED_TOKEN_MANIFEST_V3B_SHA256 = (
 PINNED_MENU_V4_SEED_SHA256 = (
     "a9fc62753beced7d8771ccb4cc5b63960ea240be9919166eb7fa660b31045fdb"
 )
+# Protocol v5.2's starting menu (data/menu_v5_2_seed.json; identical copy in
+# fugal_subnet/routing_data/): the menu of v5.2's first epoch R on every node
+# and TD (menu_state.reseed_state, a reader rule), built by
+# scripts/build_menu_v5_2_seed.py from the root's published menus and an
+# OpenRouter listing snapshot (data/observations/). Also in the v5 digest
+# (consensus_v5.PINNED_FILES). History:
+#   36a5812d...  2026-12-04, DRAFT (lane M): 21 entries, from the root's reveals
+#                e26628-e26803 and openrouter_endpoints_2026-12-04.json. Rebuilt
+#                and re-pinned at freeze (`--release` runs the builder's check).
+#   b7825260...  2026-12-04, DRAFT: 23 entries, the 21 plus z-ai/glm-5.4@medium and
+#                minimax/minimax-m4@medium (both full on the newest published menu,
+#                e26805), priced from openrouter_endpoints_2026-12-04T1850Z.json (the
+#                first snapshot's 27 models and the new-entry candidates; every price of
+#                the 21 unchanged). Entries with no published history (`--new`,
+#                data/menu_v5_2_new_entries.json) are added at freeze.
+#   70aa9231...  2026-12-04: 28 entries, the 23 plus five with no published history
+#                (data/menu_v5_2_new_entries.json: qwen/qwen4-35b-a3b@low,
+#                tencent/hy4-flash, google/gemini-3.5-flash-lite@low,
+#                z-ai/glm-5.3-flash@low, amazon/ergo-1.0; 40 measured calls each). It
+#                names the lab and host list serial 3 (93e3252a...), which this release
+#                ships. Built from the root's reveals e26628-e26803 and
+#                openrouter_endpoints_2026-12-04T1850Z.json.
+PINNED_MENU_V5_2_SEED_SHA256 = (
+    "70aa923103437d1f7a709ecb74f53c7bd7b23c55ee2cbfe56c6506d050325bfb"
+)
 # Protocol v4's question mix (data/pool_mix_v4.json; identical copy in
 # fugal_subnet/routing_data/): the share of the scored slice and of
 # exploration each category and each question set gets in a v4 epoch
@@ -362,8 +395,14 @@ PINNED_LIST_SIGNERS_SHA256 = (
 #       (30 hosts); labs and first-party marks unchanged. Additions only: no
 #       entry or proposal it refuses that serial 1 accepted. Adopted from the
 #       root's reveal at the menu lag.
+#   menu_allowlist.json 93e3252a...  2026-12-04, v0.13.0: serial 3, signed by
+#       release@fugalai.com (owner approved 12-04): hosts + amazon-bedrock/global,
+#       amazon-bedrock/us (Amazon's own Bedrock hosts, both also first-party
+#       for amazon), deepseek, moonshotai, z-ai (each lab's own host): 35
+#       hosts; labs and tiers unchanged. Additions only: no entry or proposal
+#       it refuses that serial 2 accepted. The v5.2 seed names it.
 PINNED_SIGNED_LISTS_SHA256: dict[str, str | None] = {
-    "menu_allowlist.json": "8e8916e51f1b644849dd6c12b73d85e7e3f90267c06f0c2ad9cad6d5a2243da0",
+    "menu_allowlist.json": "93e3252ac9b823ab88cf4c2e8d77c0048cc5a4dbaf8399d2388fe8d96a69b3a6",
     "device_list.json": None,
 }
 
@@ -1186,6 +1225,7 @@ ROUTING_DATA_REQUIRED = (
     "benchmark_tokens_protocol_v3.json",
     "models_v3b.json", "benchmark_tokens_protocol_v3b.json",
     "menu_v4_seed.json", "pool_mix_v4.json", "published_v4.json",
+    "menu_v5_2_seed.json",
 )
 
 
@@ -1420,6 +1460,81 @@ def check_published_v4_pinned(errors: list[str]) -> None:
         errors.append(f"fugal_subnet/routing_data/published_v4.json does not read as a seed: {e}")
 
 
+def check_v5_2_seed_frozen(errors: list[str], cfg=None, env=None) -> None:
+    """A release that compiles FINNEY_V5_2_BLOCK ships the seed rebuilt at freeze:
+    `scripts/build_menu_v5_2_seed.py build --check` must reproduce both copies from
+    the root's published menus, saved in the directory FUGAL_SEED_MENUS_DIR names
+    (the root's reveals are not in the repository, so the check runs offline only
+    with them), and the listing snapshot the builder pins by default. Also R + 1,
+    the first step under v5.2's clean window, must not be a menu refresh epoch
+    (scripts/set_v5_2_block.py refuses such a block too). A failure at --release
+    (the launch gate), a warning otherwise; nothing while the block is unset."""
+    import importlib.util
+    import io
+    import os
+    from contextlib import redirect_stdout
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    block = getattr(cfg, "FINNEY_V5_2_BLOCK", None)
+    if block is None:
+        return
+    from fugal_subnet import menu_state as ms
+
+    r = int(block) // 360      # finney's epoch (360 blocks), as scripts/set_v5_2_block.py
+    if (r + 1) % ms.MENU_REFRESH_EPOCHS == 0:
+        errors.append(f"FINNEY_V5_2_BLOCK={block}: R + 1 = {r + 1} is a menu refresh epoch; "
+                      "the first refresh after the re-seed would drop every seed pick table")
+    menus = (os.environ if env is None else env).get("FUGAL_SEED_MENUS_DIR", "").strip()
+    if not menus:
+        errors.append("the v5.2 seed is not re-checked at freeze: set FUGAL_SEED_MENUS_DIR to "
+                      "the saved root reveals the seed is built from and rerun --release "
+                      "(scripts/build_menu_v5_2_seed.py build --menus <dir> --epoch R --check)")
+        return
+    spec = importlib.util.spec_from_file_location(
+        "build_menu_v5_2_seed", ROOT / "scripts" / "build_menu_v5_2_seed.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = io.StringIO()
+    try:
+        with redirect_stdout(out):
+            code = mod.main(["build", "--menus", menus, "--epoch", str(r), "--check"])
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+        out.write(f"{e.code}\n")
+    if code != 0:
+        errors.append("scripts/build_menu_v5_2_seed.py build --check does not reproduce the "
+                      f"shipped v5.2 seed from {menus}: {out.getvalue().strip()[-300:]}")
+
+
+def check_menu_v5_2_seed_pinned(errors: list[str]) -> None:
+    """The v5.2 seed (data/menu_v5_2_seed.json, mirrored in routing_data/ and
+    held byte-identical by check_routing_data_mirrors_data) matches its pin, and
+    menu_state.reseed_state reads it as a menu every entry of which is full and
+    passes the compiled caps."""
+    path = ROOT / "data" / "menu_v5_2_seed.json"
+    if not path.exists():
+        errors.append("data/menu_v5_2_seed.json is missing")
+        return
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != PINNED_MENU_V5_2_SEED_SHA256:
+        errors.append(f"data/menu_v5_2_seed.json: hash {actual[:16]}... does not match pin "
+                      f"{PINNED_MENU_V5_2_SEED_SHA256[:16]}... (the seed is the menu of v5.2's "
+                      "first epoch on every node and TD: re-pin it in the same commit)")
+        return
+    try:
+        from fugal_subnet import menu_state as ms
+
+        seed = ms.reseed_state(1)
+        if not seed.entries or any(e.provisional for e in seed.entries):
+            errors.append("data/menu_v5_2_seed.json: the seed must hold full entries only")
+        why = ms.check_caps(seed, ms.READER_PARAMS)
+        if why is not None:
+            errors.append(f"data/menu_v5_2_seed.json: {why}")
+    except Exception as e:  # noqa: BLE001 - reported
+        errors.append(f"data/menu_v5_2_seed.json: {type(e).__name__}: {e}")
+
+
 def check_no_other_v4_menu_ships(errors: list[str], root: Path | None = None) -> None:
     """No menu other than the pinned seed ships in the package (and so in the
     image). From v4 the menu is published state: an epoch's menu is the seed
@@ -1429,9 +1544,12 @@ def check_no_other_v4_menu_ships(errors: list[str], root: Path | None = None) ->
     when it is a JSON object with a menu state's fields. `root` is for the
     tests."""
     root = ROOT if root is None else Path(root)
-    seed = root / "fugal_subnet" / "routing_data" / "menu_v4_seed.json"
+    # v0.13.0: the v5.2 seed (the menu of v5.2's first epoch, hash-pinned:
+    # check_menu_v5_2_seed_pinned) is the one other menu that ships.
+    seeds = {root / "fugal_subnet" / "routing_data" / name
+             for name in ("menu_v4_seed.json", "menu_v5_2_seed.json")}
     for path in sorted((root / "fugal_subnet").rglob("*.json")):
-        if path == seed:
+        if path in seeds:
             continue
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
@@ -1797,6 +1915,8 @@ MINER_COMPOSE_BLOCKS = (
     # v0.11.0: the TD keys v5.1's pool, coverage and grading on this block.
     ("FUGAL_V5_1_BLOCK", "FINNEY_V5_1_BLOCK"),
     ("FUGAL_V5_1_1_BLOCK", "FINNEY_V5_1_1_BLOCK"),
+    # v0.13.0: the TD keys v5.2's pool version and starting menu on this block.
+    ("FUGAL_V5_2_BLOCK", "FINNEY_V5_2_BLOCK"),
 )
 
 
@@ -1827,6 +1947,37 @@ def check_finney_compose_carries_compiled_blocks(errors: list[str], root: Path |
                     f"{live.relative_to(root)}: {var}={have or '(unset)'}, but the release "
                     f"compiles {compiled_name} = {compiled}. The miner reads this block only "
                     f"from its compose; set {var}={compiled} and re-freeze.")
+
+
+def check_v5_2_image_approved_from_code(errors: list[str], root: Path | None = None,
+                                        cfg=None) -> None:
+    """A release that compiles FINNEY_V5_2_BLOCK must ship a frozen finney
+    compose that sets FUGAL_V5_2_BLOCK to it. From v5.2's first epoch the
+    validator approves, of the entries it takes from the code, only those whose
+    frozen compose carries the block (validator_setup.ApprovedByEpoch, the same
+    functions), so without one every proof from that epoch is refused and the
+    weight burns. A failure at --release (the launch gate), a warning
+    otherwise: between setting the block and freezing the image the compose
+    is legitimately not frozen yet."""
+    import sys
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    block = getattr(cfg, "FINNEY_V5_2_BLOCK", None)
+    if block is None:
+        return
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import validator_setup as vs
+
+    root = ROOT if root is None else Path(root)
+    code = vs.frozen_compose_entries("finney", str(root))
+    if len(vs.before_v5_2_only(code, block, str(root))) == len(code):
+        errors.append(
+            f"no frozen finney compose (deploy/dstack/app-compose.frozen-*-finney.json, not "
+            f"superseded) sets {vs.V5_2_COMPOSE_VARIABLE}={block}, the compiled "
+            "FINNEY_V5_2_BLOCK: from v5.2's first epoch validators on this release approve "
+            "no miner image from the code. Build the image, freeze its compose and commit "
+            "the frozen file (docs/APPROVED_ENTRY_ROTATION.md)")
 
 
 def check_protocol_schedule(errors: list[str], root: Path | None = None, cfg=None, *,
@@ -2483,23 +2634,16 @@ def check_v4_constants_in_digest(errors: list[str]) -> None:
 # variable the miner read kept it on the protocol before); the image is
 # checked to carry every file v4 reads.
 
-_COMPOSE_ENV = re.compile(r"^\s*-?\s*([A-Z][A-Z0-9_]*)\s*[=:]\s*\"?([^\"\s#]*)", re.M)
-
-
 def _compose_environment(compose_text: str) -> dict[str, str]:
-    """The `environment:` entries of a compose (list or mapping form)."""
-    lines, inside, indent = [], False, None
-    for line in compose_text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("environment:"):
-            inside, indent = True, len(line) - len(line.lstrip())
-            continue
-        if inside:
-            if stripped and not stripped.startswith("#") and len(line) - len(line.lstrip()) <= indent:
-                inside = False
-            elif stripped and not stripped.startswith("#"):
-                lines.append(line)
-    return dict(_COMPOSE_ENV.findall("\n".join(lines)))
+    """The `environment:` entries of a compose (list or mapping form): the
+    validator's own parser (validator_setup.compose_environment), which reads
+    each frozen compose's FUGAL_V5_2_BLOCK when it approves entries by epoch."""
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet.validator_setup import compose_environment
+
+    return compose_environment(compose_text)
 
 
 def _chain_block_variables(config_source: str) -> list[tuple[str, str]]:
@@ -3133,9 +3277,11 @@ def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
                 (package / "config.py").read_text(encoding="utf-8"))}
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
-            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0) come after v5's.
+            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0)
+            # come after v5's.
             if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
-                                   "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK") \
+                                   "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK",
+                                   "FINNEY_V5_2_BLOCK") \
                     and earlier is not None and block <= int(earlier):
                 out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
@@ -3231,6 +3377,7 @@ def main(argv: list[str] | None = None) -> None:
     check_menu_v3_pinned(errors)
     check_menu_v3b_pinned(errors)
     check_menu_v4_seed_pinned(errors)
+    check_menu_v5_2_seed_pinned(errors)
     check_pool_mix_v4_pinned(errors)
     check_published_v4_pinned(errors)
     check_no_other_v4_menu_ships(errors)
@@ -3249,6 +3396,8 @@ def main(argv: list[str] | None = None) -> None:
     check_live_composes_are_frozen(errors if args.release else launch_gate)
     check_release_composes_target_v2(errors if args.release else launch_gate)
     check_finney_compose_carries_compiled_blocks(errors)
+    check_v5_2_image_approved_from_code(errors if args.release else launch_gate)
+    check_v5_2_seed_frozen(errors if args.release else launch_gate)
     check_protocol_schedule(errors)
     check_v3_release_pins(errors if args.release else launch_gate)
     check_bootstrap_frame_pinned(errors)

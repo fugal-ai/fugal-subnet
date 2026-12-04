@@ -1,7 +1,9 @@
 {
  "first_party": {
   "amazon": [
-   "amazon-bedrock"
+   "amazon-bedrock",
+   "amazon-bedrock/global",
+   "amazon-bedrock/us"
   ],
   "anthropic": [
    "amazon-bedrock",
@@ -32,6 +34,8 @@
  "hosts": [
   "alibaba",
   "amazon-bedrock",
+  "amazon-bedrock/global",
+  "amazon-bedrock/us",
   "anthropic",
   "atlas-cloud",
   "azure",
@@ -40,6 +44,7 @@
   "coreweave",
   "crusoe",
   "deepinfra",
+  "deepseek",
   "fireworks",
   "gmicloud",
   "google-ai-studio",
@@ -49,6 +54,7 @@
   "meta",
   "minimax",
   "mistral/zdr",
+  "moonshotai",
   "morph",
   "novita",
   "openai",
@@ -59,7 +65,8 @@
   "together",
   "wafer",
   "xai",
-  "xiaomi"
+  "xiaomi",
+  "z-ai"
  ],
  "kind": "fugal-menu-allowlist",
  "labs": [
@@ -83,7 +90,7 @@
   "xiaomi",
   "z-ai"
  ],
- "serial": 2,
+ "serial": 3,
  "tiers": [
   "google-ai-studio/flex"
  ]

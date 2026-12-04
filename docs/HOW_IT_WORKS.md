@@ -2,7 +2,9 @@
 
 A plain-English walk through the subnet, from a question to a paycheck. It
 describes protocol v5, with the v5.1 changes that apply **from block N
-(v0.11.0)** marked as such. Exact rules, and the code and checks behind each,
+(v0.11.0)** marked as such, and the v5.2 changes that apply **from block
+9,653,400 (epoch e00026815, v0.13.0)** in their own sub-sections. Before
+that block everything runs as the earlier text describes. Exact rules, and the code and checks behind each,
 are in `docs/INVARIANTS.md`; the owner's decisions are in
 `docs/decisions/OWNER_DECISIONS.md`. This page is updated with every release.
 
@@ -83,6 +85,43 @@ today (for example `anthropic/claude-fable-5.2@low`, `openai/gpt-6.1-sol@high`).
   allows it, and re-proposes an entry retired because its hosts failed on a
   host that is serving it again. This is the miner's own choice; the root
   judges every proposal under the same rules.
+
+### The menu from block 9,653,400 (v0.13.0, protocol v5.2)
+
+- **A new, lean starting menu.** The menu of the first v5.2 epoch is a
+  pinned file shipped with the release (`data/menu_v5_2_seed.json`, about
+  two dozen entries), not the menu before it. Every validator and every
+  miner's TD uses it for that epoch. Each entry keeps the measurements it had
+  on the last published menu (its request, token counts and pick costs); a
+  model that was never on a published menu starts with token counts measured
+  for the release, on a request built and checked as a proposal's would be. No
+  model joins in that first epoch; proposals wait for the next boundary. A
+  model the starting menu leaves out has no cooldown: any miner may propose
+  it again at once. The menu's limit stays 64 entries.
+- **A model leaves only when no miner can call it.** A model is retired for
+  failing calls only when no miner (coldkey) had at least 5 of its calls
+  answered in the window (the last 12 counted epochs), while at least 2
+  miners called it at least 5 times. If one miner's calls are answered, the
+  model works, and other miners' failures are their accounts' trouble.
+  "Gone" (none of its hosts listed for 6 epochs) is unchanged.
+- **A model joins when one miner calls it reliably.** A proposed model's
+  "does it answer" check passes when at least one miner made at least 20
+  calls to it while it was provisional and at least 95% of them were answered. The
+  other checks are unchanged.
+- **Prices follow RouterArena's pricing rule.** RouterArena prices a model
+  from OpenRouter's public listing: standard tier only, the lab's own lowest
+  price when the lab sells the model, otherwise the middle (median) price
+  across its hosts, leaving out 4-bit hosts. From the switch the root reads
+  the same public listing and prices each model that way, so the cost
+  Fugal scores is the cost RouterArena scores. Prices still move only at a
+  refresh (every 20 epochs, at most 4x up or down each time); a newly
+  proposed model starts at its dearer pinned host's listed price and moves to the
+  rule price when it becomes full. The root publishes the exact listing it
+  used, and every other validator recomputes the prices from it.
+- **Cost estimates count only timeouts.** A failed call that was refused
+  returns at once and produced nothing, so it no longer pulls a model's
+  token counts and pick cost down. A call that ran to its deadline still
+  counts at a realistic cost.
 
 ## 5. One epoch, step by step
 
@@ -169,6 +208,41 @@ An epoch is 360 blocks, about 72 minutes. In each one:
 - **The subnet resumes.** v0.10.1 paused miner pay (100% burned on mechanism
   0). From this release validators score and pay again.
 
+### What changes from block 9,653,400 (v0.13.0, protocol v5.2)
+
+- **A failed call counts against a model only when it timed out.** A
+  *timeout* is a call that ran to its deadline (600 seconds, or 300 seconds
+  per attempt for a model still provisional) without an answer. A call that
+  was refused or errored says something about the caller's account or the
+  network, not about the model, so it is no vote at all: not a wrong answer,
+  and no cost.
+- **A timeout counts only when others saw it too.** In each epoch, for each
+  model, Fugal counts the miners (coldkeys) that called it and the ones that
+  timed out on it. The timeouts count against the model only when at least
+  half of those miners timed out (one of one, one of two, two of three, two
+  of four). Otherwise they are left out.
+- **An exam cell is a wrong answer** only when every remaining referee timed
+  out and those timeouts count. A referee whose call was refused counts as a
+  referee that sent nothing.
+- **A miner whose calls fail too often is still left out for that epoch.**
+  A proof with more than 34% of its coverage calls failed (refusals
+  included; calls to provisional models left out) is not counted
+  that epoch, unless the epoch is an outage (the median miner failed more
+  than 30% of its calls).
+- **Grades start clean.** From the switch the seat, B\* and the bar (section
+  6) read only grades made from the switch on. The seat's holder and
+  history carry over.
+- **The questions are asked in our own words.** The same questions, from
+  the same sources and in the same mix, are now asked with Fugal's own
+  instruction wording instead of RouterArena's. The answer format each
+  dataset asks for is unchanged, and the text a router reads (the question
+  itself, `route_text`) is exactly the same, so routers need no retraining
+  for it.
+- **Old miner images stop being verified at the switch.** From the first
+  v5.2 epoch a validator accepts proofs only from the v0.13.0 image. That
+  image behaves exactly like the old one until the switch, so miners install
+  it ahead of time.
+
 ## 6. The seat
 
 One router holds **the seat**. It is the subnet's champion and the router the
@@ -203,6 +277,35 @@ From block N (v0.11.0):
 Together these aim for about 144 minutes from a new model's launch to the
 product using the holder's updated router.
 
+From block 9,653,400 (v0.13.0, protocol v5.2):
+
+- **Routers are measured against the bar.** The *bar* is one model on the
+  menu, chosen from the grades: the best full model by RouterArena's score
+  among those with at least 100 grades since the switch. It takes the place
+  of B\* in every seat rule: taking the seat, the holder's update, its
+  fallback, and pay. B\* was recomputed every epoch; the bar stays put.
+- **The bar changes only when another model is clearly better.** It moves
+  to a new top model only when the new one's lead is larger than about two
+  standard errors of the two scores. If the bar leaves the menu, or falls
+  below 100 grades, it is replaced by the top model at once.
+- **Only today's bar counts.** A router's evidence against the bar is read
+  only from exams graded against that same bar. When the bar changes, the
+  counts start again (and exams against an earlier bar count again if it
+  returns).
+- **Warm-up after the switch.** Until the bar is first set, nobody is paid
+  and the seat does not move: the holder and history are kept, and no
+  router is compared. The bar is set as soon as every model of the starting
+  menu that is still on the menu has 100 new grades, or 16 epochs (about 19
+  hours) after the switch, whichever comes first. It is set once and never
+  waits for models that joined later. Old grades are not reused. After
+  that, pay resumes for a router once it is proven against the bar.
+- **A re-committed file with the same picks keeps its count.** When a miner
+  commits a new router file whose picks are identical to its earlier file's
+  (same owner coldkey, the same pick on every shared exam question, over at
+  least 200 questions), the new file is credited with the old file's exam
+  results instead of starting from zero. One exam where they differ ends it
+  while that exam is in the window.
+
 ## 7. Pay and burn
 
 - The miner emission is split between two mechanisms (50/50, set on chain).
@@ -210,7 +313,12 @@ product using the holder's updated router.
   holder and the two previous holders, then scaled by 1/2: half of mechanism
   0's miner emission burns every epoch. So the seat (the holder and its two
   predecessors) receives about a quarter of all miner emission while it is
-  paid. Any unpaid share burns.
+  paid.
+- **Shares that are not paid.** Before block 9,653,400, when a former
+  holder's place was empty or not payable, its share went to the holder if
+  the holder was paid; when the holder was not paid, the whole seat share
+  burned. From the block each place is paid only its own share: an empty or
+  unpaid place's share burns. During the warm-up everything burns.
 - **Mechanism 1 (inference)**, below.
 
 ## 8. Mechanism 1: inference, at a glance
@@ -258,6 +366,12 @@ and the site serves, in order (`fugal_subnet/site_leader.py`):
 The site can serve a router only once its file is published: the holder's
 with the results that name it, any other after the publication hold. Until
 then it serves the next choice down the list.
+
+From block 9,653,400 (v0.13.0): during the warm-up (section 6) the
+published evidence names no comparison, so the site serves the best single
+model. Once the bar is set it takes B\*'s place in the rule above: a router
+is served when it is estimated to beat the bar, and otherwise the bar's
+model itself.
 
 ## 11. Where to look next
 

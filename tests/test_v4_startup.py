@@ -79,7 +79,7 @@ def test_the_shipped_release_has_every_v4_input():
     st = _status()
     assert st.missing == [] and not st.due
     assert st.found.startswith(f"block {V4_BLOCK}, seed ") and "mix " in st.found
-    assert _shipped_list_label() == "list serial 2"   # v0.12.2 ships serial 2
+    assert _shipped_list_label() == "list serial 3"   # v0.13.0 ships serial 3
     assert _shipped_list_label() in st.found and "root hotkeys 1" in st.found and "v4 digest " in st.found
     assert _status(sub=_Sub(epoch=26400)).due
     # The memorisation check's published-set seed, by hash and the reveal it

@@ -1,0 +1,146 @@
+[
+ {
+  "id": "qwen/qwen4-35b-a3b@low",
+  "mean_in": 366850,
+  "mean_out": 2254625,
+  "measured": {
+   "accuracy": 0.7708,
+   "answered": 40,
+   "calls": 40,
+   "cost_usd": 0.033347,
+   "graded": 38,
+   "listing": "2026-12-04T18:50:54Z",
+   "measured_utc": "2026-12-04T19:23:19Z",
+   "questions": 40,
+   "wording": "v5.2"
+  },
+  "model": "qwen/qwen4-35b-a3b",
+  "provider": {
+   "allow_fallbacks": false,
+   "order": [
+    "alibaba"
+   ]
+  },
+  "quantization": "unknown",
+  "reasoning": {
+   "effort": "low"
+  },
+  "token_pairs": 40
+ },
+ {
+  "id": "tencent/hy4-flash",
+  "mean_in": 353850,
+  "mean_out": 2613825,
+  "measured": {
+   "accuracy": 0.8928,
+   "answered": 40,
+   "calls": 40,
+   "cost_usd": 0.030357,
+   "graded": 38,
+   "listing": "2026-12-04T18:50:54Z",
+   "measured_utc": "2026-12-04T19:23:19Z",
+   "questions": 40,
+   "wording": "v5.2"
+  },
+  "model": "tencent/hy4-flash",
+  "provider": {
+   "allow_fallbacks": false,
+   "order": [
+    "tencent/fp8",
+    "deepinfra/fp8"
+   ]
+  },
+  "quantization": "fp8",
+  "reasoning": {
+   "enabled": true
+  },
+  "token_pairs": 40
+ },
+ {
+  "id": "google/gemini-3.5-flash-lite@low",
+  "mean_in": 340075,
+  "mean_out": 304325,
+  "measured": {
+   "accuracy": 0.8006,
+   "answered": 40,
+   "calls": 40,
+   "cost_usd": 0.034513,
+   "graded": 38,
+   "listing": "2026-12-04T18:50:54Z",
+   "measured_utc": "2026-12-04T19:23:19Z",
+   "questions": 40,
+   "wording": "v5.2"
+  },
+  "model": "google/gemini-3.5-flash-lite",
+  "provider": {
+   "allow_fallbacks": false,
+   "order": [
+    "google-ai-studio",
+    "google-vertex/global"
+   ]
+  },
+  "quantization": "unknown",
+  "reasoning": {
+   "effort": "low"
+  },
+  "token_pairs": 40
+ },
+ {
+  "id": "z-ai/glm-5.3-flash@low",
+  "mean_in": 344350,
+  "mean_out": 97575,
+  "measured": {
+   "accuracy": 0.8254,
+   "answered": 40,
+   "calls": 40,
+   "cost_usd": 0.003849,
+   "graded": 38,
+   "listing": "2026-12-04T18:50:54Z",
+   "measured_utc": "2026-12-04T19:23:19Z",
+   "questions": 40,
+   "wording": "v5.2"
+  },
+  "model": "z-ai/glm-5.3-flash",
+  "provider": {
+   "allow_fallbacks": false,
+   "order": [
+    "baidu/fp8",
+    "parasail/fp8"
+   ]
+  },
+  "quantization": "fp8",
+  "reasoning": {
+   "effort": "low"
+  },
+  "token_pairs": 40
+ },
+ {
+  "id": "amazon/ergo-1.0",
+  "mean_in": 366425,
+  "mean_out": 5042550,
+  "measured": {
+   "accuracy": 0.838,
+   "answered": 40,
+   "calls": 40,
+   "cost_usd": 0.619763,
+   "graded": 38,
+   "listing": "2026-12-04T18:50:54Z",
+   "measured_utc": "2026-12-04T19:31:22Z",
+   "questions": 40,
+   "wording": "v5.2"
+  },
+  "model": "amazon/ergo-1.0",
+  "provider": {
+   "allow_fallbacks": false,
+   "order": [
+    "amazon-bedrock/global",
+    "amazon-bedrock/us"
+   ]
+  },
+  "quantization": "unknown",
+  "reasoning": {
+   "enabled": true
+  },
+  "token_pairs": 40
+ }
+]

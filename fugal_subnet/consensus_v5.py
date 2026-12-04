@@ -53,6 +53,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         # v0.11.0: protocol v5.1 from this block (v5_rules)
         "FINNEY_V5_1_BLOCK",
         "FINNEY_V5_1_1_BLOCK",
+        # v0.13.0: protocol v5.2 from this block (v5_rules; None until a release sets it)
+        "FINNEY_V5_2_BLOCK",
         # v5.1's seat: the minimum paired questions and the reverted heads kept
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         # v5.1: the plausibility test's noise floor (v5_epoch.implausible)
@@ -77,7 +79,13 @@ REGISTERED: dict[str, tuple[str, ...]] = {
                                            # v5.1's exam remix: what is remixed, how its gold
                                            # is written, the order's domain
                                            "REMIX_DATASETS", "REMIX_GOLD_STYLE",
-                                           "REMIX_DOMAIN"),
+                                           "REMIX_DOMAIN",
+                                           # v0.13.0 (v5.2): the pool era, each era's
+                                           # wording, the wording file and the v5.2
+                                           # manifest's names, and route_text's frozen
+                                           # field order (the same in every era)
+                                           "ERA_V5_2", "WORDING_OF_ERA", "PROMPTS_V5_2_NAME",
+                                           "MANIFEST_NAME_V5_2", "_ROUTE_FIELDS"),
     # v5.1: the task profiles (pool era, remix, answer budget, deadline, coverage layout)
     "fugal_subnet.task_profile": ("PROFILES",),
     # v5.1: the exam embeddings agreed with the root (format and tolerance)
@@ -94,6 +102,13 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     "fugal_subnet.exam_v5": ("FAILED_CELL_MIN_VOTERS",),
     # v0.11.0: the v5.1 switch (its block is FINNEY_V5_1_BLOCK, above).
     "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
+    # v0.13.0 (v5.2): a failed call counts against the model only when it timed out:
+    # the slack before the deadline and the provisional entry's per-attempt deadline.
+    "fugal_subnet.call_outcome": ("TIMEOUT_SLACK_MS_V5_2", "PROVISIONAL_CALL_DEADLINE_S_V5_2"),
+    # v0.13.0 (v5.2): which frozen composes stay approved from v5.2's first epoch
+    # (validator_setup.ApprovedByEpoch): the variable a compose must set to the v5.2
+    # block, and the parser that reads it.
+    "fugal_subnet.validator_setup": ("V5_2_COMPOSE_VARIABLE", "_COMPOSE_ENV"),
     # v0.11.0 (v5.1): a failed call is priced at what it could have produced
     # while it ran (honest_cost.ran_tokens).
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
@@ -108,6 +123,14 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     # v0.12.6: the first menu epoch whose step keeps an entry some coldkey still
     # answers (menu_rules.health_hold_params, menu_state.health_held).
     "fugal_subnet.menu_rules": ("ALLOWLIST_FORMAT_TIERS", "HEALTH_HOLD_FIRST_EPOCH"),
+    # v0.13.0 (v5.2): the join gate's fewest calls by one coldkey (menu_state.
+    # answered_by_one), the reveal events naming the rule listing and its prices, and
+    # RouterArena's pricing rule (ra_pricing: the units, the first-party hosts, the
+    # low-bit quantizations, the listing document's format and bounds).
+    "fugal_subnet.menu_state": ("PROPOSAL_MIN_CALLS_V5_2",),
+    "fugal_subnet.menu_publish": ("RULE_LISTING_EVENT", "RULE_PRICE_EVENT"),
+    "fugal_subnet.ra_pricing": ("PICO", "FIRST_PARTY", "LOW_BIT", "MAX_PAGE_BYTES",
+                                "DOCUMENT_FORMAT", "MAX_DOCUMENT_BYTES", "_ENDPOINT_KEYS"),
     "fugal_subnet.v5_epoch": (
         "WINDOW_EPOCHS", "SPEC_LAG", "STANDING_EPOCHS", "Y_SCALE", "BASELINE_MIN_PAIRS",
         "IMPLAUSIBLE_Z", "IMPLAUSIBLE_MIN_SAMPLES", "IMPLAUSIBLE_VAR_FACTOR_V5_1", "NANO",
@@ -120,6 +143,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "TIE_DOMAIN", "TIE_BACKFILL_DOMAIN",
         # v5.1: the subsets whose gold it corrects (WindowRules.old_gold)
         "REGRADED_SUBSETS_V5_1",
+        # v0.13.0 (v5.2): the bar's switch test, its ready latch's longest wait, and
+        # the shared questions a same-picks file needs (bar_step, twins)
+        "BAR_SWITCH_Z2", "BAR_READY_MAX_EPOCHS_V5_2", "IDENTICAL_MIN_QUESTIONS_V5_2",
     ),
 }
 
@@ -133,6 +159,11 @@ PINNED_FILES: dict[str, tuple[str, bool]] = {
     "pool_manifest_v5": ("benchmarks/pool_manifest_v5.json", True),
     # v0.11.0: the v5.1 pool (its v5 view is pool_manifest_v5's pool)
     "pool_manifest_v5_1": ("benchmarks/pool_manifest_v5_1.json", True),
+    # v0.13.0 (v5.2): Fugal's own wording and the v5.2 view's manifest
+    "fugal_prompts_v5_2": ("benchmarks/fugal_prompts_v5_2.json", True),
+    "pool_manifest_v5_2": ("benchmarks/pool_manifest_v5_2.json", True),
+    # v0.13.0 (v5.2): the menu of the first v5.2 epoch (menu_state.reseed_state)
+    "menu_v5_2_seed": ("routing_data/menu_v5_2_seed.json", True),
     "exclusions_routerarena": ("benchmarks/exclusions_routerarena.json", True),
 }
 

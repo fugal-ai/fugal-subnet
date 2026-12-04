@@ -735,7 +735,10 @@ def admit(base: ms.MenuState, read: ChainRead, documents: Mapping[str, bytes | N
     if allowlist is not None and (allowlist.serial, allowlist.sha256) != (
             base.labs.serial, base.labs.sha256):
         raise ValueError("the joins are judged under the list the base menu names")
-    limit = join_limit(len(read.serving), params)
+    # v5.2: no join is admitted for the re-seed epoch, whose menu is the
+    # pinned seed on every node (menu_state.reseed_state): every proposal
+    # that would join waits ("no_place") for the next boundary.
+    limit = 0 if params.reseeds(read.epoch) else join_limit(len(read.serving), params)
     order = sorted(read.proposals, key=lambda hp: (place(read.block_hash, hp[1]), hp[0]))
     taken: dict = {}
     ids_joined: set = set()

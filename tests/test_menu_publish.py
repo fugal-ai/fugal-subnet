@@ -790,7 +790,7 @@ class _Cfg:
     REFERENCE_BUCKET = ""
 
 
-def _setup(tmp_path, *, period=1, root=False, bucket=BUCKET, cfg=_Cfg, live=True):
+def _setup(tmp_path, *, period=1, root=False, bucket=BUCKET, cfg=_Cfg, live=True, **kw):
     from neurons import validator
 
     role = reveal_sync.Role(root, None if root else str(tmp_path / "ref"), None if root else BUCKET,
@@ -798,7 +798,32 @@ def _setup(tmp_path, *, period=1, root=False, bucket=BUCKET, cfg=_Cfg, live=True
     return validator._v4_menu_setup(
         cfg=cfg, subtensor=_Sub(period), netuid=NETUID, my_hotkey=ROOT_HK if root else "5Fme",
         role=role, root_hotkey=ROOT_HK, reveal_delay=1, live=live, blocks_per_epoch=360,
-        v4_block=26400 * 360, state_path=str(tmp_path / "state.json"), reveal_bucket=bucket)
+        v4_block=26400 * 360, state_path=str(tmp_path / "state.json"), reveal_bucket=bucket,
+        **kw)
+
+
+def test_the_v5_2_block_reaches_the_menu_nodes_reader_step_publisher_and_audit(tmp_path):
+    """v0.13.0 wiring: with a v5.2 block, every node's reader re-seeds at R, the root's
+    step follows v5.2's rules from R + 1, the root's publisher reads the re-seed and holds
+    the rule listings its step kept, and a follower's audit reads the root's listing
+    document; unset, all of it is as before."""
+    from fugal_subnet import v5_rules
+
+    v52 = 26900 * 360
+    r = v5_rules.first_epoch(v52)
+    ref = tmp_path / "f"
+    node, _ = _setup(ref, v511_block=26400 * 360, v52_block=v52, reference_dir=str(ref / "ref"))
+    assert node.reader_params.reseeds(r) and not node.reader_params.reseeds(r + 1)
+    assert node.step_params.v52(r + 1) and not node.step_params.v52(r - 1)
+    assert node.step_params.health_hold_from == mr.HEALTH_HOLD_FIRST_EPOCH
+    assert callable(node.root_rule_listing) and callable(node.fetch_listing)
+    assert node.root_rule_listing(r) is None               # no root reveal held: none named
+    root, publisher = _setup(tmp_path / "r", root=True, v511_block=26400 * 360, v52_block=v52)
+    assert publisher.params.reseeds(r) and publisher.listing_bytes == root.book.bytes_of
+    assert root.root_rule_listing is None
+    off, off_pub = _setup(tmp_path / "o", root=True, v511_block=26400 * 360)
+    assert off.reader_params == mr.menu_params_v51(ms.READER_PARAMS, 26400 * 360)
+    assert not off.step_params.v52(10**6) and not off_pub.params.reseeds(r)
 
 
 def test_the_validator_reads_finneys_v4_block_from_the_release(monkeypatch):
@@ -849,7 +874,7 @@ def _fake_menu_inputs(calls):
         coldkey: str
 
     def summarize_epoch(epoch, state, proofs, *, pooled, category_of, counted_heads,
-                        ran_cost=False):
+                        ran_cost=False, timeouts_from=None):
         calls.append(("summarize", epoch, state.epoch, [p.coldkey for p in proofs],
                       list(pooled), sorted(category_of), list(counted_heads)))
         return {"epoch": epoch}
@@ -1087,3 +1112,31 @@ def test_the_window_fill_takes_the_sync_ledger_and_a_pruned_read_only_leaves_an_
     with pytest.raises(ConnectionError):
         seen["sha_of"](102)
     assert source(102) is None                              # unfilled, not an error
+
+
+# --- v5.2: the root's reveal names the rule prices and their listing ----------------------------
+
+
+def test_rule_events_name_the_listing_and_are_absent_without_rule_prices():
+    from fugal_subnet import ra_pricing
+
+    page = json.dumps({"data": {"id": "lab-a/model-one", "endpoints": [
+        {"provider_name": "H", "pricing": {"prompt": "0.0000001", "completion": "0.0000004"}}]}})
+    got = ra_pricing.read_rule_prices(["lab-a/model-one"], lambda m: page.encode())
+    with_prices = fx.inputs(rule_prices=got.prices, rule_listing=got.document)
+    events = mp.rule_events(with_prices)
+    assert events == [[mp.RULE_LISTING_EVENT, got.listing_sha256, "1 models"],
+                      [mp.RULE_PRICE_EVENT, "lab-a/model-one", "100000/400000"]]
+    assert mp.rule_listing_of_events(events) == got.listing_sha256
+    assert mp.rule_events(fx.inputs()) == [] and mp.rule_events(None) == []
+    assert mp.rule_listing_of_events([["rule_listing", "zz", ""]]) is None
+    result = ms.step_detail(fx.state(), fx.inputs(), fx.PARAMS)
+    plain = mp.root_reveal_fields(fx.state(), result, fx.state(), mp.ListBook(None, shipped=False),
+                                  (101, ms.menu_hash(fx.state())))
+    priced = mp.root_reveal_fields(fx.state(), result, fx.state(),
+                                   mp.ListBook(None, shipped=False),
+                                   (101, ms.menu_hash(fx.state())), inputs=with_prices)
+    assert priced[mp.REVEAL_EVENTS] == plain[mp.REVEAL_EVENTS] + events
+    assert {k: v for k, v in priced.items() if k != mp.REVEAL_EVENTS} == {
+        k: v for k, v in plain.items() if k != mp.REVEAL_EVENTS}
+    assert mp.listing_object(7, got.listing_sha256) == f"7/rule_listings/{got.listing_sha256}.json"

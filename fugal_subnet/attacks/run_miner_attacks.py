@@ -2058,6 +2058,10 @@ def _b64_control() -> dict:
             "secs": time.time() - start}
 
 
+# The time bound of a case that simulates whole epochs (seat_v5_world.EpochWorld).
+WORLD_BUDGET_S = 60.0
+
+
 def main() -> int:
     budget_s = 10.0
     from fugal_subnet.head_eval import load_head_v4
@@ -2090,11 +2094,19 @@ def main() -> int:
     results += [_run_input(n, f, g, i) for n, f, g, i in PICKS_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_V51_ATTACKS]
+    # v0.13.0 (v5.2): the seat and label cases on whole epochs (seat_v5_world.EpochWorld)
+    from fugal_subnet.attacks.seat_v5_world import SEAT_V52_ATTACKS
+    # Each of these runs dozens of whole epochs (votes, scoring, the next spec),
+    # not one hostile input: its time bound is the world's, not one input's.
+    world = [_run_input(n, f, g, i) for n, f, g, i in SEAT_V52_ATTACKS]
+    for r in world:
+        r["budget_s"] = WORLD_BUDGET_S
+    results += world
     logging.getLogger("fugal_subnet.memo_sync").setLevel(logging.CRITICAL)
     results += [_run_input(n, f, g, i) for n, f, g, i in PUBLISHED_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in V51_ATTACKS]
     for r in results:
-        if r["verdict"] != "BROKEN" and r["secs"] > budget_s:
+        if r["verdict"] != "BROKEN" and r["secs"] > r.get("budget_s", budget_s):
             r.update(verdict="BROKEN", detail=f"took {r['secs']:.1f}s (I6)")
     results.append(_b64_control())
     results.append(_control())

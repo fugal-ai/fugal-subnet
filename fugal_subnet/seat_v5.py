@@ -62,6 +62,17 @@ docs/INVARIANTS.md "v5.1 — the seat"):
                the commitment was made), then the head hash.
     N_MIN      config.N_MIN_V5_1.
 
+PROTOCOL v5.2 (from the v5.2 block, deciding epochs only; `SeatRules.v52`):
+
+    the bar    the seat state carries `bar`, the single menu entry every
+               head is measured against (v5_epoch.bar_step decides it before
+               the seat; `baseline_items` gives only items on specs whose
+               baseline is today's bar, so a bar change restarts the counts).
+    warm-up    until the bar is first set, nobody is paid and the seat does
+               not move: no fill, take, upgrade or revert (event "warmup").
+    pay        an empty or unpaid seat's share burns (`weights`,
+               payout.seat_weights(empty_to_champion=False)).
+
 DETERMINISM. Integers and Fractions only; the order of the contenders given
 does not matter (they are sorted by (first commit block, head hash)); the
 item callables are called once per ordered pair and must be pure.
@@ -129,6 +140,9 @@ class SeatRules:
     # pay or weight reads it. False before the block, so a reveal is byte
     # for byte what it was.
     site: bool = False
+    # Protocol v5.2 (from its block, deciding epochs): the bar (`decide(bar=)`),
+    # the warm-up until it is set, and empty seats burning (`weights`).
+    v52: bool = False
 
 
 RULES_V5 = SeatRules(False)
@@ -136,10 +150,10 @@ RULES_V5_1 = SeatRules(True)
 
 
 def rules_for(epoch: int, v51_block: int | None,
-              v511_block: int | None = None) -> SeatRules:
+              v511_block: int | None = None, v52_block: int | None = None) -> SeatRules:
     """The seat rules of deciding epoch `epoch` (v5_rules.active), with
-    the site evidence from v5.1.1's block and format 2's trial while
-    head_v2.trial(epoch, v511_block)."""
+    the site evidence from v5.1.1's block, format 2's trial while
+    head_v2.trial(epoch, v511_block), and v5.2's rules from `v52_block`."""
     import dataclasses
 
     from fugal_subnet import head_v2, v5_rules
@@ -149,6 +163,8 @@ def rules_for(epoch: int, v51_block: int | None,
         rules = dataclasses.replace(rules, site=True)
     if head_v2.trial(epoch, v511_block):
         rules = dataclasses.replace(rules, v2_trial_until=head_v2.trial_end(v511_block))
+    if v5_rules.active(epoch, v52_block):
+        rules = dataclasses.replace(rules, v52=True)
     return rules
 
 
@@ -162,6 +178,10 @@ class SeatStateV5:
     # replaced, and the heads the seat reverted from (most recent first).
     fallback: str | None = None
     reverted: tuple[str, ...] = ()
+    # v5.2 only: the bar, the menu entry the seat is measured against (None
+    # until it is first set; once set it is never None again). Published only
+    # when set, so every state before it is byte for byte what it was.
+    bar: str | None = None
 
     def to_reveal(self) -> dict:
         d = {"holder": self.holder, "holder_since": self.holder_since,
@@ -170,6 +190,8 @@ class SeatStateV5:
             d["fallback"] = self.fallback
         if self.reverted:
             d["reverted"] = list(self.reverted)
+        if self.bar is not None:
+            d["bar"] = self.bar
         return d
 
     @classmethod
@@ -191,8 +213,11 @@ class SeatStateV5:
             raise ValueError("fallback must be a head hash or null")
         if not all(type(h) is str for h in reverted):
             raise ValueError("reverted must be head hashes")
+        bar = d.get("bar")
+        if bar is not None and (type(bar) is not str or not bar):
+            raise ValueError("bar must be a menu entry id or absent")
         return cls(holder, since, tuple(history)[:HISTORY_MAX], fallback,
-                   tuple(reverted)[:REVERTED_MAX])
+                   tuple(reverted)[:REVERTED_MAX], bar)
 
 
 @dataclass(frozen=True)
@@ -227,11 +252,12 @@ class SeatDecisionV5:
     evidence: dict = field(default_factory=dict)
     fallback: str | None = None          # v5.1 only
     reverted: tuple[str, ...] = ()       # v5.1 only
+    bar: str | None = None               # v5.2 only
 
     @property
     def state(self) -> SeatStateV5:
         return SeatStateV5(self.holder, self.holder_since, self.history, self.fallback,
-                           self.reverted)
+                           self.reverted, self.bar)
 
 
 def mean_units(b: seat_bound.Bound) -> int | None:
@@ -301,14 +327,23 @@ def select(contenders: Sequence[Contender], holder: str | None, *,
 def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
            items: Callable[[str, str], Items],
            baseline_items: Callable[[str], Items], *,
-           rules: SeatRules = RULES_V5, baseline: str | None = None) -> SeatDecisionV5:
+           rules: SeatRules = RULES_V5, baseline: str | None = None,
+           bar: str | None = None) -> SeatDecisionV5:
     """The epoch's seat. `items(x, y)` gives the paired items of x over y
     (S-point units, by stratum); `baseline_items(x)` those of x over B*.
     `rules` says whether v5's or v5.1's seat rules decide it (`rules_for`).
     `baseline` (B*'s entry id, "" for none) is published in the site
-    section only (`rules.site`) and decides nothing."""
+    section only (`rules.site`) and decides nothing.
+
+    v5.2 (`rules.v52`): `bar` is today's bar (v5_epoch.bar_step), and
+    `baseline_items` must give only items on specs whose baseline is that bar
+    (v5_epoch.item_sources). With no bar yet the seat is in warm-up
+    (`_warmup`): nothing moves and nothing is paid. The decision carries the
+    bar into the new state. Ignored before v5.2."""
     if type(epoch) is not int:
         raise TypeError("epoch must be an int")
+    if rules.v52 and bar is None:
+        return _warmup(state, epoch, contenders, rules, baseline)
     v51 = rules.v51
 
     def _bound_doc(b: seat_bound.Bound) -> dict:
@@ -551,6 +586,9 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
         evidence["rules"] = "v5.1"
         evidence["fallback"] = fallback
         evidence["reverted"] = list(reverted)
+    if rules.v52:
+        evidence["rules"] = "v5.2"
+        evidence["bar"] = bar
 
     # 6. the site evidence (v0.12.0, from v5.1.1's block): published, read by
     # no seat, pay or weight. What the product serves (site_leader) needs
@@ -569,16 +607,50 @@ def decide(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
             "holder_vs_baseline": None if incumbent is None else _bound_doc(over_b(incumbent)),
             "challengers": {h: challengers[h] for h in sorted(challengers)}}
     return SeatDecisionV5(epoch, event, incumbent, since, history, payable, evidence,
-                          fallback if v51 else None, reverted if v51 else ())
+                          fallback if v51 else None, reverted if v51 else (),
+                          bar if rules.v52 else None)
+
+
+def _warmup(state: SeatStateV5, epoch: int, contenders: Sequence[Contender],
+            rules: SeatRules, baseline: str | None) -> SeatDecisionV5:
+    """v5.2 before the bar is first set: the seat state is kept as it is
+    (holder, since, history, fallback, reverted), no head is compared,
+    nobody is paid (every share burns), event "warmup". The site section
+    (`rules.site`) names `baseline` and no bound, so the product serves the
+    best single entry until a router is proven against the bar."""
+    payable: tuple[str, ...] = ()
+    evidence = {
+        "epoch": epoch, "event": "warmup", "holder_before": state.holder,
+        "holder": state.holder, "holder_since": state.holder_since,
+        "history": list(state.history), "payable": [],
+        "order": [c.head for c in select(contenders, state.holder, fallback=state.fallback,
+                                         rules=rules)],
+        "burned": True,
+        "constants": {"take_margin": str(TAKE_MARGIN), "upgrade_margin": str(UPGRADE_MARGIN),
+                      "n_min": int(N_MIN_V5_1 if rules.v51 else N_MIN), "n0": N0,
+                      "contenders_max": CONTENDERS_MAX},
+        "heads": {},
+        "rules": "v5.2", "fallback": state.fallback, "reverted": list(state.reverted),
+        "bar": None,
+    }
+    if rules.site:
+        evidence["site"] = {"holder": state.holder, "baseline": baseline or None,
+                            "holder_vs_baseline": None, "challengers": {}}
+    return SeatDecisionV5(epoch, "warmup", state.holder, state.holder_since,
+                          tuple(state.history), payable, evidence, state.fallback,
+                          tuple(state.reverted), None)
 
 
 def weights(decision: SeatDecisionV5, serving_uid: Mapping[str, int], *,
-            burn_uid: int) -> tuple[list[int], list[float]]:
+            burn_uid: int, empty_to_champion: bool = True) -> tuple[list[int], list[float]]:
     """The epoch's weights: 85/10/5 to the holder and history while payable
     (payout.seat_weights), scaled by PAID_FRACTION; every unpaid share, and
-    the unpaid fraction, to `burn_uid`."""
+    the unpaid fraction, to `burn_uid`. `empty_to_champion` False (v5.2,
+    from its block: v5_epoch.score_epoch passes `not rules.v52`): an empty or
+    unpaid seat's share burns instead of going to the holder."""
     from fugal_subnet import payout
 
     return payout.seat_weights(decision.holder, decision.history, serving_uid,
                                frozenset(decision.payable), shares=SEAT_SHARES,
-                               paid_fraction=float(PAID_FRACTION), burn_uid=burn_uid)
+                               paid_fraction=float(PAID_FRACTION), burn_uid=burn_uid,
+                               empty_to_champion=empty_to_champion)

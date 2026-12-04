@@ -615,6 +615,7 @@ def verify_proof(
     menu: str | None = None,
     v4: V4Expected | None = None,
     v5: V5Expected | None = None,
+    retired_apps: dict[str, str] | None = None,
 ) -> VerifyResult:
     """Verify a miner's TEE-attested benchmark proof.
 
@@ -646,6 +647,10 @@ def verify_proof(
             the measurement are checked against it; `expected_exploration`,
             if also given, must be its exploration. `gold_answers` must cover
             the exploration and measurement questions too.
+        retired_apps: {compose hash: why} of composes left out of
+            `approved_measurements` for this epoch (validator_setup.ApprovedByEpoch).
+            Words the refusal only: what verifies is decided by
+            `approved_measurements` alone.
 
     Returns:
         VerifyResult with pass/fail and reason.
@@ -1093,6 +1098,12 @@ def verify_proof(
                 f"{quote.rtmr3[:16]}...",
             )
         app_seen = events.get("compose-hash", b"").hex()
+        if app_seen not in required_apps and app_seen in (retired_apps or {}):
+            return VerifyResult(
+                False,
+                f"Unapproved application for this epoch: compose-hash {app_seen[:16]}... "
+                f"{retired_apps[app_seen]}",
+            )
         if app_seen not in required_apps:
             return VerifyResult(
                 False,

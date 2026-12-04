@@ -174,6 +174,32 @@ def select_relay(tag: str, network: str, tag_message: str, notes: str) -> str:
     return signed[network]
 
 
+def v5_2_note(entry: str, network: str, cfg=None, root: str = ROOT) -> str | None:
+    """A note for the operator when `entry` names a frozen compose in this
+    checkout that does not carry the v5.2 block in force for `network`
+    (finney: the compiled FINNEY_V5_2_BLOCK; test: FUGAL_V5_2_BLOCK). The
+    validator approves such a compose from the code only for epochs before
+    v5.2's first epoch, but an entry in FUGAL_TEE_MEASUREMENTS is never cut.
+    None when no v5.2 block applies or the compose is not one of them."""
+    try:
+        sys.path.insert(0, root)
+        from fugal_subnet import validator_setup as vs
+        if cfg is None:
+            from fugal_subnet import config as cfg
+    except Exception:  # noqa: BLE001 - a note, never a reason to refuse
+        return None
+    block = getattr(cfg, "FINNEY_V5_2_BLOCK" if network == "finney" else "V5_2_BLOCK_ENV", None)
+    if block is None:
+        return None
+    name = vs.env_entries_without_v5_2([entry], [], block, root).get(entry)
+    if name is None:
+        return None
+    return (f"# note: {name} does not set {vs.V5_2_COMPOSE_VARIABLE}={block}. A validator on "
+            "this release approves it from the code for epochs before protocol v5.2's first "
+            "epoch only; put in FUGAL_TEE_MEASUREMENTS it stays approved after that epoch. "
+            "Leave it out (the code approves it until then).")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -200,7 +226,11 @@ def main() -> int:
               file=sys.stderr)
     message = run("git", "tag", "-l", "--format=%(contents)", args.tag, cwd=ROOT)
     notes = release_notes(args.tag)
-    print(f"FUGAL_TEE_MEASUREMENTS={select(args.tag, args.network, message, notes)}")
+    entry = select(args.tag, args.network, message, notes)
+    note = v5_2_note(entry, args.network)
+    if note:
+        print(note, file=sys.stderr)
+    print(f"FUGAL_TEE_MEASUREMENTS={entry}")
     return 0
 
 

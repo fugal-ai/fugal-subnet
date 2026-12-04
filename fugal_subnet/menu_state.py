@@ -2134,6 +2134,15 @@ class StepInputs:
     use_total: int = 0                           # all counted picks: the denominator of use
     # What the gates read of each provisional entry the step decides.
     gates: tuple[GateStat, ...] = ()
+    # v5.2 (`MenuParams.v52`; root only): {model: (price_in, price_out)} by
+    # RouterArena's pricing rule (ra_pricing), an entry's target price at a
+    # refresh and when it becomes full, in place of its dearer pinned host's.
+    # None: none read (each entry is priced from the endpoint votes, as before).
+    rule_prices: Mapping[str, tuple[int, int]] | None = None
+    # The canonical listing document those prices were computed from
+    # (ra_pricing.RuleRead.document), which the root publishes by its sha256
+    # for the followers' audit. Never read by the step.
+    rule_listing: bytes | None = None
 
 
 @dataclass(frozen=True)

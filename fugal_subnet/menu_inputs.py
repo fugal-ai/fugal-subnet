@@ -846,7 +846,8 @@ def step_inputs(start: ms.MenuState, epoch_state: ms.MenuState,
                 window: Iterable[EpochSummary], proofs: Iterable[VerifiedProof], *,
                 epoch: int, nonce: bytes, lab_list, params: ms.MenuParams,
                 category_of: Mapping[str, str], device_list=None,
-                lab_list_in_force=None) -> ms.StepInputs:
+                lab_list_in_force=None, rule_prices=None,
+                rule_listing: bytes | None = None) -> ms.StepInputs:
     """`StepInputs` of scored epoch k = `epoch` for the step from `start`,
     MenuState(k + MENU_LAG - 1). `epoch_state` is MenuState(k), the menu the
     epoch's proofs were verified on; `window` the summaries the validator
@@ -854,21 +855,37 @@ def step_inputs(start: ms.MenuState, epoch_state: ms.MenuState,
     k's verified proofs (checked, read for nothing else); `lab_list` /
     `device_list` the signed lists the node holds (menu_rules.
     verify_signed_list's results), and `lab_list_in_force` the one `start`
-    names. Pure. `category_of` is kept for the one signature."""
+    names. Pure. `category_of` is kept for the one signature.
+
+    v5.2 (`params.v52` of the menu the step writes, k + menu_lag): the window
+    holds no summary of an epoch before the first v5.2 epoch R
+    (`MenuParamsV51.v52_from`). Those summaries count failures under the old
+    meaning, and the menu itself starts again at R (menu_state.reseed_state),
+    so the step from R reads only what was measured on it. The step for
+    k = R - 1 then has no summary at all: it reads no endpoint vote and no
+    window, and changes nothing but what the lists and `rule_prices` change.
+
+    `rule_prices` / `rule_listing` (v5.2: ra_pricing.read_rule_prices on the
+    root, or the root's published document in a follower's audit) are handed
+    through to the step (`StepInputs.rule_prices`)."""
     k = int(epoch)
     if start.epoch != k + params.menu_lag - 1 or epoch_state.epoch != k:
         raise ValueError(f"the step for scored epoch {k} starts from the menu of epoch "
                          f"{k + params.menu_lag - 1}, with the proofs of the menu of epoch {k}")
     w = _window(window, k)
+    clean = params.v52(k + params.menu_lag)
+    first = getattr(params, "v52_from", ms.MAX_INT)
+    if clean:
+        w = [s for s in w if s.epoch >= first]
     this = [s for s in w if s.epoch == k]
-    if not this:
+    if not this and not (clean and k < first):
         raise ValueError(f"the window holds no summary of the scored epoch {k}")
     _sorted_proofs(proofs)
     use, use_total = entry_use(w, through=k)
     return ms.StepInputs(
         epoch=k, nonce=bytes(nonce), lab_list=lab_list, lab_list_in_force=lab_list_in_force,
-        device_list=device_list,
-        host_reads=this[0].votes,
+        device_list=device_list, rule_prices=rule_prices, rule_listing=rule_listing,
+        host_reads=this[0].votes if this else (),
         token_stats=token_stats(start, w, through=k),
         explore_counts=explore_counts(start, w, through=k),
         pick_stats=pick_stats(start, w, through=k),

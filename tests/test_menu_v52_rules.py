@@ -170,3 +170,53 @@ def test_the_gate_unset_is_byte_for_byte_todays():
             got = _gated(params, coldkeys)
             assert ms.canonical_json(got.state) == ms.canonical_json(today.state)
             assert got.events == today.events
+
+
+# --- part 4: the step reads no summary from before the first v5.2 epoch --------------------
+
+
+def _calls_summary(epoch, failed):
+    """Three coldkeys each make six exploration calls to HIGH, `failed` of them failed."""
+    calls = tuple(mi.CallCount(HIGH, 1, ck, 6, failed) for ck in ("ck-a", "ck-b", "ck-c"))
+    votes = (fx.read("lab-a/model-one", "host-a/fp8", price_in=7), )
+    return mi.EpochSummary(epoch=epoch, votes=votes, calls=calls, pairs=(), use=())
+
+
+def _inputs(k, params, window):
+    start = fx.state(epoch=k + 1)
+    return mi.step_inputs(start, fx.state(epoch=k), window, (), epoch=k, nonce=fx.NONCE,
+                          lab_list=fx.ALLOW, params=params, category_of={})
+
+
+def test_from_the_block_the_window_starts_at_the_first_v52_epoch():
+    R = 105
+    params = mr.v52_step_params(fx.PARAMS, R)
+    window = [_calls_summary(e, 6) for e in range(98, R)] + [_calls_summary(R, 0)]
+    got = {h.entry_id: h for h in _inputs(R, params, window).health}[HIGH]
+    assert (got.eligible, got.answered) == (3, 3)            # only R's calls, all answered
+    old = {h.entry_id: h for h in _inputs(R, fx.PARAMS, window).health}[HIGH]
+    assert (old.eligible, old.answered, old.failing) == (3, 3, 0)
+    assert old.answering == 3 and _inputs(R, fx.PARAMS, window).host_reads
+
+
+def test_the_step_for_the_epoch_before_the_block_reads_nothing():
+    R = 105
+    params = mr.v52_step_params(fx.PARAMS, R)
+    window = [_calls_summary(e, 6) for e in range(98, R)]
+    got = _inputs(R - 1, params, window)
+    assert got.host_reads == () and all(h.eligible == 0 for h in got.health)
+    assert got.token_stats == () and got.pick_stats == () and got.gates == ()
+    # Without a summary of k, a step after the block is still refused, and
+    # one before it as before.
+    with pytest.raises(ValueError, match="no summary"):
+        _inputs(R, params, window)
+    with pytest.raises(ValueError, match="no summary"):
+        _inputs(R - 1, fx.PARAMS, window[:-1])
+
+
+def test_the_window_gate_unset_is_byte_for_byte_todays():
+    window = [_calls_summary(e, e % 3) for e in range(90, 101)]
+    today = _inputs(100, fx.PARAMS, window)
+    for params in (mr.v52_step_params(fx.PARAMS, None), mr.v52_step_params(fx.PARAMS, 103),
+                   mr.reseed_params(fx.PARAMS, 95)):
+        assert _inputs(100, params, window) == today

@@ -3630,7 +3630,9 @@ the rest of v4 is wired to it.
    recomputed from its content before it is used, so the hash the state
    names is the list the rules were applied under. A state that names no
    list (the seed) adopts one in its first step; no step runs without one.
-4. **One rule for which menu an epoch runs on**, `menu_state.menu_for_epoch`:
+4. **One rule for which menu an epoch runs on**, `menu_state.menu_for_epoch`
+   (v0.13.0: at v5.2's first epoch R, for a node whose reader parameters
+   name R, the pinned v5.2 seed whatever is committed; item 7):
    with no commitment by the root for the epoch, the previous menu carried
    unchanged; with a commitment to the carried menu, that menu; with a
    commitment to another, the state whose hash it names, accepted from any
@@ -3722,8 +3724,12 @@ the rest of v4 is wired to it.
    entry in it passes the compiled rules as an entry on the menu, against
    that listing and the lab and host list (the signed list a release ships;
    the draft under review until the first is signed). Its entries are
-   full from the first v4 epoch: a seed entry is never provisional. No v4 menu
-   document other than the seed ships in the package
+   full from the first v4 epoch: a seed entry is never provisional. From
+   v0.13.0 two seeds ship: this one and the v5.2 seed
+   (`routing_data/menu_v5_2_seed.json`, the menu of v5.2's first epoch R on
+   every node that knows R, whatever is committed: "v5.2: the menu restarts
+   from a pinned seed at R", below). It is pinned and mirrored the same way,
+   and no other menu document ships in the package
    (`check_safety_invariants.check_no_other_v4_menu_ships`).
 8. **Refreshes follow a compiled cadence.** Prices, answer limits, token
    means, exploration-pair counts and pick-cost tables (and provisional
@@ -4742,7 +4748,11 @@ sets a v4 block, and nothing on the v1-v3 path imports `menu_inputs`,
    upstream, so an answered call is the model answering, and calls that
    fail for some coldkeys while another's are answered are those coldkeys'
    trouble. The entry waits (`retire_waits`, `failing`); one that every
-   eligible coldkey fails still retires, and "gone" is unchanged. The gate
+   eligible coldkey fails still retires, and "gone" is unchanged. **From
+   v5.2** (the menu of R + 1 on) the entry retires as failing only when no
+   coldkey had `RETIRE_MIN_CALLS` of its window calls answered, while at least
+   `RETIRE_MIN_FLOOR` coldkeys are eligible ("v5.2: health, cost estimates
+   and the join gate read answered calls", below). The gate
    is read by the step alone (the root's, and each follower's audit of it):
    no reader of a published menu (`menu_for_epoch`, `check_transition`, a
    miner's TD) recomputes a retirement, so a menu that keeps such an entry
@@ -5816,7 +5826,9 @@ epoch, for a proposal filed in epoch k:
 - **k + 2: still provisional;** the step scoring k + 1 decides it.
 - **k + 3: full or gone.** The gates read the field's labels from its join
   through the scored epoch: the median coldkey's answered share (each failed
-  call retried once) at least `min_answered_bp`; its measured call costs
+  call retried once) at least `min_answered_bp` (from v5.2, the menu of
+  R + 1 on: one coldkey with at least `PROPOSAL_MIN_CALLS_V5_2` (20) calls and
+  that share, `menu_state.answered_by_one`); its measured call costs
   something; some category at the accuracy floor; no full entry clearly
   better at no greater cost; no full sibling of the same model within
   `SIBLING_MARGIN_PPM` (2 points) of its accuracy unless more than
@@ -6740,8 +6752,13 @@ recomputation differs from the root's treats that epoch's exam as void
   (`copy_rule` ownership) never contend.
 - **Pay.** 85/10/5 to the holder and the history (`payout.seat_weights`); a
   seat is paid only while its head is live this epoch and its bound over B*
-  passes 0. Every unpaid share burns. While no head beats
-  the best single model, the whole weight burns.
+  passes 0. While the holder is paid, the share of an empty or unpaid
+  history seat goes to the holder (`payout.seat_weights`,
+  `empty_to_champion`); while the holder is not paid, every share burns. So
+  while no head beats the best single model, the whole weight burns. (An
+  earlier version of this entry said every unpaid share burns; that holds
+  only from v5.2, "a seat that is empty or not payable burns its share",
+  below.)
 - **Half burns.** The seat vector is scaled by MINER_PAID_FRACTION_V5 = 1/2
   (`seat_v5.PAID_FRACTION`, registered in the v5 digest): miners are paid at
   most half the miner emission and the rest goes to the burn uid every epoch
@@ -6886,6 +6903,10 @@ comparisons. Check: `tests/test_exam_v5.py`.
   turn a rival's answer into a wrong one by failing while the third referee
   is missing.
 
+**From v5.2** (keyed on the vote's epoch) a failed vote is a timed-out call,
+and it counts only when corroborated: "v5.2: only a timeout is a vote against
+a model, and only when others saw it", below.
+
 Check: `tests/test_v51_votes.py`, the v5.1 part of the `exam_spec_v5` and
 `arena_items_v5` stages, `run_miner_attacks` ("v5.1: …").
 
@@ -6918,6 +6939,358 @@ which of its entries the environment named, the frozen composes (whose hash
 is the entry) and the v5.2 block.
 `retired_apps` only words a refusal. Checks: `tests/test_approved_by_epoch.py`,
 `check_safety_invariants.check_v5_2_image_approved_from_code` (launch gate).
+
+### v5.2 (v0.13.0): one block, four clocks, and nothing before it changes (from `FINNEY_V5_2_BLOCK`)
+
+The owner's decisions of 2026-12-04 (`docs/decisions/OWNER_DECISIONS.md`)
+switch together at one block, `config.v5_2_block` (`FINNEY_V5_2_BLOCK` on
+finney, `FUGAL_V5_2_BLOCK` on any other chain). It is read only when a
+v5.1.1 block is set, and it may not be before that block (the validator
+refuses to start otherwise). R, the first v5.2 epoch, is
+`v5_rules.first_epoch(v52_block, name="v5.2")`; `v5_rules.active(epoch,
+v52_block)` says whether an epoch is under v5.2. Each rule below names its
+clock, as the `v5_rules` docstring lists them:
+
+- **the record's epoch** (the epoch a call was made in): the timeout rule and
+  its corroboration, the timed-out runs the menu's cost estimates count;
+- **the deciding epoch** (the epoch whose seat and weights are decided): the
+  clean window, the bar, the warm-up, items against today's bar only, the
+  same-picks file, empty seats burning;
+- **the menu epoch** (the epoch a menu is in force for): the re-seed at R, and
+  from the menu of R + 1 the root's health, join-gate and price rules;
+- **the pool's epoch** (the epoch whose calls are made and graded): the v5.2
+  pool version and its wording.
+
+**Before R every epoch, on every clock, is v5.1.1's to the byte**: each new
+parameter defaults to None (off), and a node with the block set derives,
+publishes and pays exactly as v0.12.x up to R. Checks: `tests/test_v5_rules.py`,
+`tests/test_seat_v52.py::test_v52_off_is_todays_epoch_byte_for_byte` and
+`::test_v52_before_its_block_is_todays_epoch_byte_for_byte` (a digest of
+today's epoch computed with the code before v5.2). Which images may label an
+epoch from R is the entry above ("an image is approved by epoch").
+
+### I4 — v5.2: only a timeout is a vote against a model, and only when others saw it (record's epoch)
+
+1. **A failed call that did not time out is no vote.** A call timed out when
+   it failed, was started, and its attested wall time
+   (`QuestionResult.latency_ms`) is at least its deadline less
+   `call_outcome.TIMEOUT_SLACK_MS_V5_2` (1 s): the exam's call deadline
+   (`EXAM_CALL_DEADLINE_S_V5`, 600 s) for a full entry, and
+   `PROVISIONAL_CALL_DEADLINE_S_V5_2` (300 s, per attempt) for an entry
+   provisional on the epoch's menu (`call_outcome.timed_out`). A call with no
+   wall time did not time out. In a record of a v5.2 epoch,
+   `v5_epoch.votes_from_proof(v52_block=, provisional=)` emits no vote at all
+   for a failed call that did not time out (refused, errored, never made): it
+   is neither a wrong answer nor a cost, for any cell, for B\* or for the
+   bar. A timed-out call gives the failed vote v5.1 gives (label 0, its run
+   priced by `honest_cost`). The reveal row `[q, e, hk, ck, y, cost, failed]`
+   is unchanged; in a v5.2 record every failed row is a timeout.
+2. **A timeout counts only when others saw it** (`exam_v5.timeouts_that_count`,
+   applied once per record by `v5_epoch.counted`, which both B\*'s table and
+   the exam's cells read). For each (epoch, entry): n = the coldkeys with any
+   counted vote on that entry that epoch, exam and coverage votes together;
+   t = those with at least one timed-out vote on it. The timeouts count when
+   t >= 1 and 2t >= n: one caller, its timeout counts; two, one is enough;
+   three, two are needed; four, two. Otherwise every timed-out vote on that
+   (epoch, entry) is dropped. Votes a plausibility flag dropped are in
+   neither count.
+3. **Cells.** v5.1's all-failed rule applies to what is left: a cell is a
+   wrong answer only when every remaining referee timed out, the timeouts
+   count, and there are at least `FAILED_CELL_MIN_VOTERS` (2) of them. A
+   referee whose call was refused, or whose timeout was dropped, sent nothing
+   for that cell: the comparison has no item on that question.
+4. **The proof rule is unchanged.** A proof with more than `FAIL_MAX_BP_V4`
+   (34%) of its exploration calls failed (calls to provisional entries left
+   out), refusals included, is still not counted that epoch, outside an
+   outage epoch (`picks_v4.failure_refusals`): a box that cannot make its
+   calls is not a referee that epoch.
+
+Why: a call that fails before its deadline says something about the caller's
+account, network or a provider's gate, not about the model; a call that runs
+to the deadline is the model not answering in the time every model gets. One
+caller's timeout among several that were answered is more likely that
+caller's path than the model.
+
+Known limits, accepted. The denominator can only be the coldkeys with a vote:
+a refused call leaves none, so a coldkey that timed out on an entry nobody
+else answered that epoch counts alone (1 of 1). The harness retries a failed
+provisional call once and reports the last attempt's wall time only, so the
+rule reads that attempt. `call_outcome.deadline_ms` reads
+`EXAM_CALL_DEADLINE_S_V5`, which every task profile uses as its deadline today
+(`task_profile.ARENA_V5_2`); a profile with another deadline must move this
+rule with it. Checks: `tests/test_v52_votes.py`, `tests/test_call_outcome.py`
+(the deadlines held equal to the harness's), `SEAT_V52_ATTACKS` (labels) in
+`fugal_subnet/attacks/seat_v5_world.py`.
+
+### I1/I3 — v5.2: the window starts clean at the switch (deciding epoch; menu epoch)
+
+- **The seat.** `v5_epoch.score_epoch` deciding an epoch at or after R reads
+  only the window's records of epochs at or after R: B\*'s table, the bar,
+  every item, the mean pick costs and the same-picks test. Records before R
+  stay held (the used-question memo, the replay, a rebuild); the seat state
+  (holder, its time, history, fallback, reverted heads) is kept as it was.
+- **The menu.** The root's step writing the menu of R + 1 or later reads no
+  epoch summary from before R (`menu_inputs.step_inputs`, `MenuParamsV51.v52_from`);
+  the step for k = R − 1 reads no summary at all (no endpoint vote, no window)
+  and changes only what the lists and the rule prices change.
+
+Why: records before R read a refused call as a failure, and the menu itself
+restarts at R (below). Old grades are not reused (owner decision).
+
+Consequence for the release: an entry's pick table is rebuilt from what
+counted heads routed to it since R. A refresh step soon after R prices an
+entry no counted head has routed to since R at its call cost, and if R + 1
+were a refresh epoch every seeded pick table would be dropped at once, so the
+release chooses R with R + 1 not a multiple of `MENU_REFRESH_EPOCHS` (20).
+Check: `tests/test_seat_v52.py::test_clean_window_ignores_records_before_r`,
+`tests/test_menu_v52_rules.py`.
+
+### I3 — v5.2: the bar (deciding epoch)
+
+The seat's baseline is one menu entry, **the bar**, kept in the seat state
+(`SeatStateV5.bar`) and decided before the seat each epoch
+(`v5_epoch.bar_step`) on the clean window's B\* table over the epoch's full
+entries:
+
+1. **Eligible** entries are full on the epoch's menu with at least
+   `BASELINE_MIN_PAIRS_V5` (100) grades in the table; the **top** is the
+   eligible entry with the best RouterArena score (ties to the lower id).
+2. **Ready.** With no bar yet, the bar is set to the top at the first epoch
+   at or after R where every entry of the v5.2 starting menu that is still
+   full on the epoch's menu has at least 100 grades, or from R +
+   `BAR_READY_MAX_EPOCHS_V5_2` (16), whichever comes first. Entries that
+   joined after R are never waited for. The bar is the latch: once set it is
+   never unset (a bar with nothing eligible is kept), so a rebuild reads it
+   from the reveal and it never re-triggers.
+3. **Switch.** The bar moves to a different top only when the top's lead
+   d = arena(top) − arena(bar) is positive and
+   d² > `BAR_SWITCH_Z2` (4) × (a_t(1 − a_t)/n_t + a_b(1 − a_b)/n_b), with a
+   each entry's accuracy and n its grades in the table (about two standard
+   errors; exact Fractions, no float).
+4. **Left.** A bar that is no longer eligible (off the menu, or under 100
+   grades) is replaced by the top at once.
+5. **Warm-up.** While there is no bar (`seat_v5._warmup`), the seat state is
+   kept as it is, no head is compared, nobody is paid (the whole mechanism-0
+   vector goes to the burn uid) and the event is `"warmup"`. The site
+   section names B\* and no bound, so the product serves B\*.
+6. **Today's bar only.** Every bound against the baseline (the incumbent's,
+   the upgrade's, the walk's, pay, and pay through the fallback) reads only
+   specs whose `baseline` is today's bar
+   (`exam_v5.baseline_items(only_baseline=bar)`, through
+   `v5_epoch.item_sources`). A bar change restarts every count; specs of an
+   earlier bar count again if it returns.
+7. **The next spec's baseline** is the bar (`V5Result.spec_baseline`), or,
+   during the warm-up, B\* of the clean window ("" when none is eligible).
+   `V5Result.baseline` stays B\*.
+
+**Reveal shapes from R.** `seat_v5.state` carries `bar` (an entry id) only
+when set; `seat_v5.evidence` carries `rules` = "v5.2" and `bar`; the warm-up's
+evidence is `{epoch, event: "warmup", holder_before, holder, holder_since,
+history, payable: [], order, burned: true, constants, heads: {}, rules,
+fallback, reverted, bar: null}` (with `site` from v5.1.1's block);
+`baseline_v5` keeps `entry` (B\*) and `table` and adds `bar`: `{before, top,
+bar, event}` with `event` one of `warmup`, `set`, `keep`, `switch`, `left`,
+`kept: nothing eligible`, plus `waiting` in the warm-up and `lead`, `lead_sq`,
+`need` (Fractions as strings) on a comparison.
+
+Why: B\* is recomputed every epoch from a moving window, so between entries of
+near-equal score it can change from one epoch to the next, and with it what
+every router is measured against. One bar that moves only on clear evidence
+lets a router's evidence build against one reference. A bar chosen before the
+starting entries have their grades would be chosen on noise, hence the
+warm-up.
+
+Known limits, accepted: a bar set early can stay while no entry is clearly
+better (with about 100 grades each, a lead near 0.1 in RouterArena score is
+needed to switch); a real bar change pauses pay for about half a day while
+the counts rebuild. Checks: `tests/test_seat_v52.py` (warm-up, latch, switch,
+left, ties, items of the bar only), `SEAT_V52_ATTACKS` (seat), the
+determinism stage `v52_epoch` (`seat_v5_world.determinism_v52`). Constants:
+`v5_epoch.BAR_SWITCH_Z2`, `BAR_READY_MAX_EPOCHS_V5_2`,
+`IDENTICAL_MIN_QUESTIONS_V5_2` (in the owner register's locked constants).
+
+### I3 — v5.2: a file with the same picks keeps its count (deciding epoch)
+
+Two heads of the head book with the same owner coldkey are **twins** when, on
+every clean-window spec holding both, their picks are identical, over at least
+`IDENTICAL_MIN_QUESTIONS_V5_2` (200) such questions (`v5_epoch.twins`); a
+group is a connected set of twins. It is read afresh from the window every
+epoch, so one spec where they differ ends it while that spec is in the
+window. On a spec without a grouped head, that head takes the picks of the
+oldest group member the spec holds (order: first commit block, tie key, head;
+`v5_epoch.alias_specs`). On that spec the memorisation rule is the one of the
+head whose picks it took (they were committed then), and its mean pick cost
+is read over the same specs. This applies to every comparison and to the
+items against the bar.
+
+Why: a new file that routes exactly as the old one is the same router, and
+its evidence should not start again.
+
+Known limit: twins are found only on a spec holding both files. A file whose
+predecessor no longer appears in any window spec when it arrives starts its
+own count. Check: `tests/test_seat_v52.py` (twins, the alias, a same-picks
+file keeping the old file's count), `SEAT_V52_ATTACKS`.
+
+### I3 — v5.2: a seat that is empty or not payable burns its share (deciding epoch)
+
+`payout.seat_weights(empty_to_champion=False)` from R (`seat_v5.weights`,
+passed by `score_epoch` as `not rules.v52`): each of the three seats is paid
+only its own share, 85/10/5 × `MINER_PAID_FRACTION_V5` (1/2), and the share of
+a seat that is empty or not payable goes to the burn uid. With only the
+holder paid, 0.425 of the vector goes to it and 0.575 burns. Before R
+(`empty_to_champion=True`, as in v2, v4 and v5) the share of an empty or
+unpaid former-holder seat goes to the holder when the holder is paid; only
+when the holder is not paid does every seat's share burn. Check:
+`tests/test_seat_v52.py::test_an_empty_or_unpaid_seat_burns_its_share_from_v52`,
+`::test_seat_weights_default_is_todays`.
+
+### I1 — v5.2: the menu restarts from a pinned seed at R (menu epoch; a reader rule)
+
+1. **The menu of R is the v5.2 seed**, on every node that knows R:
+   `menu_state.reseed_state(R)` reads `routing_data/menu_v5_2_seed.json`
+   (mirrored byte for byte in `data/`, hash-pinned with the v4 seed) and sets
+   every entry full and on the menu from R (`joined_epoch` = `scored_from` =
+   R), serial 0. `menu_for_epoch` returns it at R whatever is committed
+   (`MenuParams.reseeds`, set by `menu_rules.reseed_params` in the reader
+   parameters), and so does every walk of the menu chain (`menu_publish`'s
+   `read_epoch_menu`, `rebuild`, `MenuNode.at_boundary`, `_anchor`,
+   `predict_start`; the TD's `td_v4.epoch_menu` and `V4Session`). One rule,
+   applied where a menu is read, so the menu of R + 1 is a step from the seed
+   on every node.
+2. **No join is admitted for R** (`chain_proposals.admit` gives every
+   proposal "no_place"; a join pointer for R is not read). Proposals wait for
+   R + 1's boundary.
+3. **The seed.** Built by `scripts/build_menu_v5_2_seed.py` from the root's
+   published menus and a pinned listing snapshot: each id is copied from its
+   newest published menu where it was full (request, revision, answer limit,
+   token means, pick table), priced by RouterArena's rule on the snapshot
+   (below), with no proposer, and it must pass the caps and the compiled rules
+   under the signed list it names. An id never full on a published menu
+   cannot be seeded; it comes in by proposal. The seed's `retired` records are
+   the newest published menu's less the seeded ids, so an entry the seed
+   leaves out has no record and may be proposed again at once. Coldkey
+   cooldowns are not carried (the seed ships in the public package and holds
+   no addresses).
+4. **Publication.** The root's step for R − 2 publishes the seed and commits
+   its hash, so its bytes are in the store; a follower's menu audit at R
+   reports the re-seed instead of a difference. A node or TD past R needs
+   nothing from before R.
+5. **Old readers.** A node without the v5.2 block (an old release or image)
+   refuses the seed at R (serial 0, entries leaving without records), carries
+   its own menu with an ALARM, and its proofs name another menu, which
+   `tee/verify._v4_menu_check` refuses.
+
+Why: the menu's measurements before R read refused calls as failures; a
+reviewed lean starting menu every node can load restarts it on the v5.2 rules.
+`MENU_CAP` (64) and proposals are unchanged. Checks: `tests/test_menu_reseed.py`,
+`tests/test_menu_v4_seed.py`, `check_safety_invariants.check_no_other_v4_menu_ships`
+(which allows the two pinned seeds).
+
+### I1/I4 — v5.2: health, cost estimates and the join gate read answered calls (root's step, from the menu of R + 1)
+
+Read by the step alone (the root's, and each follower's audit of it), through
+`menu_rules.v52_step_params` (`MenuParams.v52`); no reader of a published menu
+recomputes them, so every published menu is read as before.
+
+- **Health.** An entry retires as "failing" only when no coldkey answered it:
+  `HealthStat.answered` = 0, no coldkey having `RETIRE_MIN_CALLS` (5) of its
+  window calls answered (any failure counts, a refusal too), while at least
+  `RETIRE_MIN_FLOOR` (2) coldkeys are eligible on it
+  (`menu_state.health_retires_v52`; `menu_inputs.health_stats` counts
+  `answered`). v0.12.6's hold is then not needed. "Gone",
+  `health_retirement_bound` and the `min_entries` floor are unchanged.
+- **Cost estimates.** In a record of R or later, `ran_cells` counts a failed
+  call only when it timed out (`call_outcome.timed_out`, at the deadline of
+  the entry as the epoch's menu has it; `summarize_epoch(timeouts_from=R)`),
+  so a refusal is not a near-empty call in the token means and pick costs.
+- **Join gate.** The answered gate passes when one coldkey made at least
+  `PROPOSAL_MIN_CALLS_V5_2` (20) calls to the entry and had at least
+  `PROPOSAL_MIN_ANSWERED_BP` (95%) of them answered
+  (`menu_state.answered_by_one`); 20 is the fewest calls at which 95% allows
+  one failure. The other gates (cost, category, useful, sibling) are
+  unchanged.
+
+Why: calls are made inside attested TDs, so one coldkey whose calls are
+answered shows the model answers; calls that fail for other coldkeys are their
+accounts' trouble. Checks: `tests/test_menu_health_hold.py` (v5.2 part),
+`tests/test_menu_v52_rules.py`.
+
+### I1/I7 — v5.2: prices by RouterArena's rule, the listing stored by hash, the followers' audit (root's step, from the menu of R + 1)
+
+- **The rule** (`fugal_subnet/ra_pricing.py`, re-implemented on integers from
+  RouterArena's own price sync, Apache-2.0, read at its commit of 2026-11-16):
+  on a model's public OpenRouter endpoints listing, standard-tier endpoints
+  only; the active ones when any are active; prices as listed (a current
+  discount included); the lab's lowest price when the lab sells it
+  (`FIRST_PARTY`), else the median over the hosts, leaving out 4-bit
+  quantizations (`LOW_BIT`) when a higher-precision host is listed. Read
+  exactly and rounded half up once, to whole picodollars per token.
+- **Where it applies.** An entry's target price at a refresh, and when it
+  becomes full, is its model's rule price, within the `MENU_PRICE_STEP` (×4)
+  move (`menu_state._price_and_limit(rule=)`); a 0 keeps the price it has. A
+  newly admitted entry keeps its dearer pinned host's listed price, which
+  every node checks at admission. Answer limits still come from the endpoint
+  vote. The root reads the listing only when the step refreshes or decides a
+  provisional entry (`menu_state.rule_prices_needed`); followers never read it.
+- **Published for the audit.** The root puts the canonical listing document
+  its prices came from in its store by sha256
+  (`<netuid>/rule_listings/<sha256>.json`, `menu_publish.listing_object`)
+  before the commitment, or the menu is not committed, and names the document
+  and each price in its reveal's menu events (`rule_listing`, `rule_price`).
+  A follower's audit fetches the document by that hash, recomputes the prices
+  (`ra_pricing.prices_from_document`) and runs its own step with them; its
+  `menu_audit` records the hash, or that it had no bytes.
+
+Why: the score is RouterArena's, so the cost it scores should be priced the
+way RouterArena prices it; a live listing cannot be read again as the root
+read it, but its document can. As with every step output, a reader does not
+recompute the root's prices; the audit shows a difference. Known limits: the
+rule follows RouterArena's script as of the commit above and is re-checked
+before a release; a TD's spend estimate follows menu prices, so a rule price
+below a pinned host's real price makes that estimate low. Checks:
+`tests/test_ra_pricing.py` (parity with RouterArena's script on saved
+listings, `tests/fixtures/ra_pricing_expected.json`), `tests/test_menu_v52_rules.py`,
+`tests/test_menu_publish.py`.
+
+### I1/I5 — v5.2: the pool version and its wording (pool's epoch)
+
+1. **The v5.2 pool.** From R an epoch's exam and coverage calls are made on
+   the v5.2 pool: the v5.1 pool's questions, golds, graders, datasets,
+   `route_text` and remix rows, with prompts in Fugal's own instruction
+   wording (`benchmarks/fugal_prompts_v5_2.json`). The era of an epoch is
+   `arena_sets.era_of(epoch, v51_block, v52_block)`; its task profile is
+   `task_profile.ARENA_V5_2` (same remix, grader, budget and deadline). With
+   no v5.2 block it is v5.1's rule.
+2. **One stored pool, three pinned views.** Every templated item keeps the
+   row it is rendered from (`metadata.mc` for multiple choice, `metadata.row`
+   otherwise). Each era's pool is a pure view of it: `view_v5_1` (rows
+   dropped) is `pool_manifest_v5_1.json`'s pool, `view_v5` is
+   `pool_manifest_v5.json`'s, `view_v5_2` is `pool_manifest_v5_2.json`'s. The
+   loader verifies all three on every load (`loader._verify_against_manifest_v5`);
+   a stored pool whose rows were edited fails the v5.2 hash or the
+   `route_text` check inside `view_v5_2`. `scripts/build_pool_v5.py` writes
+   the stored pool and the v5.2 manifest and never rewrites the v5 or v5.1
+   manifests or the exclusions.
+3. **`route_text` is identical in every era.** Its field order is frozen in
+   `arena_sets._ROUTE_FIELDS` and held equal to RouterArena's template order by
+   a test, so a router's picks on a question do not depend on the era and no
+   router needs retraining for the wording. `view_v5_2` refuses an item whose
+   stored row does not give its `route_text` (the entry "routers see the
+   question, never RouterArena's template", above, still holds).
+4. **The remix** renders in the wording of the item it is given
+   (`metadata.wording`, set only on v5.2 view items); the permutation and the
+   remapped gold are the same in both wordings.
+5. **The answer format is the dataset's.** Each v5.2 template asks for exactly
+   the answer format `graders_arena` parses for its dataset (the template's
+   `answer` field): a gold written in the requested format grades correct
+   under both wordings, a wrong one grades 0.
+
+Why: RouterArena's rules do not allow its templates in training data; the
+questions, sources and mix stay as they are. Nothing in a v5 proof binds the
+pool era or the wording (`questions_hash` covers ids, the spec has no era
+field); the image does, through the approved-image-by-epoch entry above.
+Checks: `tests/test_pool_v5_2.py`, `scripts/check_wording_v5_2.py --pool
+<stored pool>` (the whole pool), `tests/test_pool_v5_1.py`.
 
 ### v5.1: a vote's cost is the menu price of its attested tokens
 
@@ -6990,6 +7363,12 @@ Where it enters, each read only from the block (byte for byte v5 before):
   run's price (one call is the whole cell: v5.1's all-failed cell), so B\*
   pays for its runs as a router's pick does; a failed vote of an earlier
   epoch carries no run's price and stays out, as under v5.
+
+**From v5.2** (keyed on the epoch of the call) only a call that timed out is a
+failed vote, and in the menu's token means and pick costs only a timed-out
+failure is counted as a run (`ran_cells`): a refusal returns at once and is
+no vote. The pricing of a timed-out call's run is unchanged ("v5.2: only a
+timeout is a vote against a model", and the menu entries of v5.2, above).
 
 Registered: `honest_cost.RAN_RATE_TOKENS_PER_S`, `NANO`, `PICO`
 (consensus_v4 NOT_V4 v5-only, consensus_v5.REGISTERED). Check:

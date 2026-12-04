@@ -243,6 +243,74 @@ image is approved; a validator still on v0.5.0 after the block keeps the old
 menu and diverges. Running your own finney node (`--network ws://…`) is fine:
 the release's entries and default endpoints follow the chain's genesis hash.
 
+### v0.13.0: what changes for a validator (protocol v5.2, from block TBD-v52-block, epoch TBD-v52-epoch)
+
+v0.13.0 switches the subnet to protocol v5.2 at block TBD-v52-block. Until
+that block it runs exactly as v0.12.x: every earlier epoch replays as
+published. What the new rules are: "Protocol v5.2" below,
+`docs/HOW_IT_WORKS.md` and `docs/INVARIANTS.md`.
+
+- **Upgrade before the switch**, the usual way ("Upgrading" above). Aim for
+  at least three hours before it. The root commits the new starting menu
+  two epochs ahead of the switch, and a follower builds the first exam on
+  that menu one epoch ahead of it, so a follower upgraded later than that
+  voids its first exams. No new variable to set.
+- **The READY line gains a part.** After the newest approved entry it says
+  how many entries are approved from v5.2's first epoch:
+
+  ```
+  READY: approved entries N (newest app-compose.frozen-<tag>-finney.json), M of them from v5.2's first epoch TBD-v52-epoch, ...
+  ```
+
+  M is the number of entries whose frozen compose carries the v5.2 block.
+  With none, the line is `NOT READY: no approved entry from v5.2's first
+  epoch …: no frozen compose in this checkout sets FUGAL_V5_2_BLOCK; update
+  the checkout to the release that ships the v5.2 image's composes (git
+  pull), or set FUGAL_TEE_MEASUREMENTS`: from that epoch every proof would be
+  refused.
+- **Old images stop being approved at the switch.** An entry from a frozen
+  compose that does not set `FUGAL_V5_2_BLOCK` is approved only for epochs
+  before the switch; from it, a proof from that image is refused
+  (`Unapproved application for this epoch`). The new image is approved
+  before the switch too, so miners can move to it at any time once you have
+  upgraded (`docs/APPROVED_ENTRY_ROTATION.md`).
+- **Remove old entries from `FUGAL_TEE_MEASUREMENTS`.** Entries you name
+  there are not cut at the switch. The validator names, at startup, any such
+  entry whose compose lacks the v5.2 block. You do not need them: the code
+  approves the old entries until the switch by itself.
+- **The pool file is rebuilt once.** v5.2 asks every model the same
+  questions in Fugal's own wording, and renders them from a stored pool
+  that keeps each question's source row. At the first start of this
+  release, a v5.1 pool file at the default path
+  (`data/benchmarks/pool_v5.json.gz`) is moved to
+  `pool_v5.pre-v52.json.gz` and the stored pool is built from the pinned
+  sources: about 4 minutes, about 2.3 GB of RAM, about 3 GB of downloads
+  unless they are cached. A file you name yourself
+  (`FUGAL_BENCHMARK_POOL_V5` or `FUGAL_POOL_FILE_V5`) is refused, with what
+  to do: remove it (and the variable) so the pool is built, or put the
+  stored pool built by `scripts/build_pool_v5.py` there.
+- **Followers' audit lines.** At the switch epoch the `menu_audit` in your
+  reveal says `the re-seed epoch: every node runs on the pinned v5.2 seed`.
+  From the next epoch the root prices models by RouterArena's rule and
+  names the listing document its prices came from in its reveal (a
+  `rule_listing` event). Your audit fetches that document by its sha256
+  from the root's bucket (`<netuid>/rule_listings/<sha256>.json`),
+  recomputes the prices and compares the menu as before. The audit's
+  `rule_listing` field shows the hash it used, or says it had no bytes and
+  audited with no rule prices.
+- **What a validator still on v0.12.x sees at the switch.** The root's menu
+  for that epoch is the pinned starting menu (serial 0). An old release
+  cannot follow it: it refuses that menu, carries its old one and logs an
+  `ALARM`. Miners' proofs name the new menu, so it refuses them. It keeps
+  v5.1.1's seat rules, and its weights stop following the root's. Upgrade.
+- **What to expect after the switch.** The seat state (holder, history,
+  fallback) is kept, but grades start clean: nothing recorded before the
+  switch is read. Nobody is paid while the bar warms up (at most 16
+  epochs, about 19 hours), and then not until a router is proven against
+  the bar: about a day without miner pay. The log's seat line shows event
+  `warmup` meanwhile, and the whole miner weight of mechanism 0 burns.
+  Mechanism 1 is not affected.
+
 ### v0.11.0: what changes for a validator (protocol v5.1, from block N)
 <!-- lane: exam / cost / coverage: integrator fills N, file names and exact settings -->
 
@@ -1158,6 +1226,48 @@ embeddings"). What changes for a validator:
   agree) logs it and does not score that epoch; it catches up as after a
   missing seat head. Keep the reference bucket reachable.
 - No pinned v5.1 embeddings file is needed.
+
+## Protocol v5.2 (v0.13.0, from `FINNEY_V5_2_BLOCK`)
+
+From the v5.2 block (TBD-v52-block, epoch TBD-v52-epoch; call its first
+epoch R) a v5 epoch differs in these ways (`docs/INVARIANTS.md`, the v5.2
+sections). Nothing to configure.
+
+1. **Only a timeout is a vote against a model.** A failed call that ran to
+   its deadline (600 s for a full entry, 300 s per attempt for an entry
+   provisional on the epoch's menu, less one second of slack) is a timeout.
+   A call that was refused or errored is no vote at all: not a wrong
+   answer, no cost. A timeout counts only when at least half of the
+   coldkeys with a vote on that entry in that epoch (exam and coverage
+   together) also timed out on it. The reveal's vote rows keep their form;
+   from R every failed row in them is a timeout.
+2. **Clean window.** From R the seat, B\* and the bar read only records of
+   epochs from R on, and the menu step reads no summary from before R. The
+   seat state is kept.
+3. **The bar.** The seat measures every router against one menu entry, the
+   bar, kept in the seat state (`seat_v5.state.bar`) and published with
+   each step in `baseline_v5.bar` (`before`, `top`, `bar`, `event`:
+   `warmup`, `set`, `keep`, `switch`, `left` or `kept: nothing eligible`).
+   An entry is eligible with at least 100 grades in the clean window. The
+   bar is set once every starting entry still on the menu has 100 grades, or
+   16 epochs after R. It then moves only to a clearly better entry (about
+   two standard errors ahead), or at once when it is no longer eligible.
+   Only exams built against today's bar count against it.
+4. **Warm-up.** Until the bar is set the seat does not move and nobody is
+   paid: the seat line reads `v5 seat: warmup, …` and the whole miner weight
+   of mechanism 0 burns. The site section names B\*.
+5. **Pay.** 85/10/5, scaled by 1/2, as before, but a seat that is empty or
+   not payable now burns its own share instead of giving it to the holder.
+6. **The menu.** The menu of R is the pinned starting menu on every node
+   (the menu read's status is `reseed`, `menu_publish.reseed_read`); no join is admitted for R. From R + 1 the
+   root's step retires an entry as failing only when no coldkey answers it,
+   counts only timed-out failures in its cost estimates, admits a new entry
+   when one coldkey answers at least 95% of 20 or more calls, and prices by
+   RouterArena's rule. A follower's `menu_audit` recomputes those prices
+   from the listing document the root names (`rule_listing`).
+7. **Questions.** The exam and coverage calls of an epoch from R ask the
+   same questions in Fugal's own instruction wording. The answer formats,
+   golds, graders and the text routers see (`route_text`) are unchanged.
 
 ## Protocol v2: flip procedure
 

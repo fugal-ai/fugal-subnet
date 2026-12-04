@@ -630,6 +630,29 @@ show (four `claude-fable-5.2` entries, two `gemini-4-carbon` entries) and
 are priced and limited by the host that is listed. The seed names no signed
 list: the first step adopts the one the release ships (4.4).
 
+**v5.2 (v0.13.0): a second seed, at the first v5.2 epoch R.** The menu of R
+is `routing_data/menu_v5_2_seed.json` (mirrored in `data/`, hash-pinned),
+whatever the root commits for R (`menu_state.reseed_state`). It is built by
+`scripts/build_menu_v5_2_seed.py` from published root reveals and a pinned
+listing snapshot: each id is copied from its newest published menu where it
+is full (request, revision, answer limit, token means, pick-cost table), and
+priced by RouterArena's rule on the snapshot (7.1). An id that was never full
+on a published menu cannot be seeded; it comes in by proposal. The seed has
+serial 0 and every entry is full from R (`joined_epoch` = `scored_from` = R),
+so nothing measured before R is read for it.
+
+The re-seed is a reader rule: `menu_for_epoch` returns the seed at R on every
+node that knows R (`menu_rules.reseed_params`), and so does every walk of the
+menu (the validator's menu node and the miner's TD). No join is admitted for
+R (`chain_proposals.admit` gives `no_place`); proposals wait for the next
+boundary. The root's step for R - 2 publishes the seed and commits its hash,
+so its bytes are in the store. Its `retired` records are the newest published
+menu's, less the seeded ids. An entry the seed leaves out has no record, so it
+may be proposed back at once; coldkey cooldowns are not carried (they are
+addresses, and the seed ships in the public package). A reader that does not
+know R refuses the seed (serial 0 never follows another menu), carries the
+menu it holds and logs an alarm.
+
 ## 5. Proposals: commit first, then measure
 
 A miner proposes one entry inside its epoch proof (no new commitment
@@ -663,6 +686,19 @@ after it is proposed and scored about 29 hours after that.
   not compared with. Every entry on the menu dilutes exploration for all the
   others, so an entry that is both dearer and clearly worse than what is
   there has a cost and no use.
+
+As built since `FAST_CROWN_V4.md` 18 the gates read the field's labels from
+the entry's join epoch, and the answered gate is the median coldkey's answered
+share, at least 95% (`menu_state.median_answered`). **v5.2 (v0.13.0), from the
+menu of R + 1:** the answered gate passes when one coldkey made at least
+`PROPOSAL_MIN_CALLS_V5_2` (20) calls to the entry and had at least 95% of
+them answered (`menu_state.answered_by_one`). Calls are made inside attested
+TDs, so one coldkey that calls the model reliably shows the model answers;
+calls refused for other coldkeys say more about their accounts. Twenty is the
+fewest calls at which 95% allows one failure, and in its join epoch coverage
+aims about 48 calls per hotkey at a provisional entry, so a coldkey that
+served that epoch clears it while one that met the entry by chance does not.
+The cost, category, useful and sibling gates are unchanged.
 
 **A proposer that stops delivering** (no report for a measurement epoch that
 a step ran for) loses the proposal; the entry and the proposer's coldkey get
@@ -853,6 +889,35 @@ host from the endpoint reads: a reply names its provider by display name
 (`served_by`), not by the pinned host tag (section 12). (Checked on already-paid answers from
 2026-11-17: `usage.cost` came back on every successful call for 19 of the 25
 menu models; the other six were not called.)
+
+**v5.2 (v0.13.0), from the menu of R + 1: prices follow RouterArena's rule.**
+So that the cost the subnet scores is the cost RouterArena scores, the root
+prices a model as RouterArena's own price sync does
+(`fugal_subnet/ra_pricing.py`, a copy on integers of its `model_price`), on
+the model's public endpoints listing:
+
+1. standard-tier endpoints only (no flex, priority or batch tier);
+2. of those, only the active ones when any are active;
+3. prices as listed, so a provider's current discount is included;
+4. when the model's own lab sells it, the lab's lowest price;
+5. otherwise the median over the hosts, prompt and completion each, leaving
+   out 4-bit quantizations when a higher-precision host is listed.
+
+The result is rounded half up once, to whole picodollars per token. An entry
+takes its model's rule price at a refresh (within the price step,
+`MENU_PRICE_STEP`, a factor of 4) and when it becomes full; a new join starts at its dearer
+pinned host's listed price, which every node checks as before, and moves to
+the rule price when it becomes full. The endpoint vote still sets answer
+limits and "gone".
+
+Only the root reads the listing, and only in a step that needs it (a refresh,
+or a provisional entry to decide). It stores the listing document it priced
+from under its sha256 (`<netuid>/rule_listings/<sha256>.json`) before it
+commits the menu, and names it and each price in its reveal's menu events
+(`rule_listing`, `rule_price`). A menu whose listing document the root cannot
+store is not committed. A follower's audit fetches the document by its hash,
+recomputes the prices and compares the menu as before, so the rule is checked
+by every validator, not only stated by the root.
 
 ### 7.2 Token means: from the pool, weighted to the scored mix
 
@@ -1144,6 +1209,30 @@ about those coldkeys' accounts than about the model. An entry every eligible
 coldkey fails retires as before, and "gone" is unchanged. Only the step
 reads the gate: the readers of a published menu never recompute a
 retirement (4.3).
+
+v5.2 (v0.13.0), from the menu of R + 1 (R the first v5.2 epoch): **an entry
+leaves only when no miner can call it.** It retires as failing only when no
+coldkey answered it (`HealthStat.answered` == 0: no coldkey had
+`RETIRE_MIN_CALLS` (5) of its window calls answered, whatever else failed,
+refusals included) while at least `RETIRE_MIN_FLOOR` (2) coldkeys are
+eligible on it (`menu_state.health_retires_v52`). One coldkey whose calls are
+answered shows the model answers, so the v0.12.6 hold is no longer needed.
+"Gone", the per-step bound and the minimum of full entries are unchanged. Two
+more step inputs change with it:
+
+- **Cost estimates count timeouts only.** From the record epoch R a failed
+  call enters the token means and pick costs (`ran`, `ran_graded`) only when
+  it timed out (`call_outcome.timed_out`, at the deadline of the entry as the
+  epoch's menu has it; `menu_inputs.summarize_epoch(timeouts_from=R)`). A
+  refused call returns at once and produced nothing to pay for, so it no
+  longer pulls an entry's cost down.
+- **A clean window.** The step that writes the menu of R + 1 or later reads
+  no epoch summary from before R (`menu_inputs.step_inputs`); those summaries
+  counted failures under the old meaning, and the menu itself starts again at
+  R (4.5). The step for R - 1 therefore reads no endpoint vote and no window.
+  A refresh soon after R prices an entry that no head has routed to since R
+  at its call cost (no pick-cost table), so R is chosen with R + 1 not a
+  refresh epoch.
 
 Two limits of the built rule, accepted (W4a):
 

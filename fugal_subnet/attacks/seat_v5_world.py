@@ -273,7 +273,7 @@ class EpochWorld:
         picks = {c.head: [self.heads[c.head].pick(q) for q in pool]
                  for c in chosen if c.head in self.heads}
         nxt = exam_v5.build_spec(target, f"{self.seed}:{target}".encode(), picks, self.menu,
-                                 pool, self.voters, res.baseline,
+                                 pool, self.voters, res.spec_baseline,
                                  owners={h: self.heads[h].coldkey for h in picks}, v51=True)
         self.specs[target] = (nxt, dict(self.cost))
         self.state, self.book = res.decision.state, res.heads
@@ -539,7 +539,7 @@ def determinism_v52(seed: int, perturb: bool = False) -> list:
                                               **v5_epoch.spec_reveal(*spec)}
         out.append({"epoch": e, "reveal": v5_epoch._jsonable(res.reveal),
                     "weights": [list(map(int, res.uids)), [repr(float(x)) for x in res.weights]],
-                    "baseline": res.baseline})
+                    "baseline": res.baseline, "spec_baseline": res.spec_baseline})
     seat, book, recs = v5_epoch.rebuild(reveals, w.epoch - 1)
     if seat != w.state:
         raise ValueError("the v5.2 seat state does not rebuild from its reveal")

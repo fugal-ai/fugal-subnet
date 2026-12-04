@@ -442,7 +442,15 @@ def timeouts_that_count(votes: Iterable[Vote]) -> frozenset[tuple[int, str]]:
     (v5.2 emits no other). For each (epoch, entry), n = the coldkeys with any
     vote on it and t = those with at least one failed vote on it; the pair
     counts when t >= 1 and 2 t >= n (at least half): 1 caller -> its timeout
-    counts; 2 -> one timeout counts; 3 -> two are needed; 4 -> two."""
+    counts; 2 -> one timeout counts; 3 -> two are needed; 4 -> two.
+
+    The denominator pools exam and coverage votes (the caller passes both):
+    the owner's rule is about the coldkeys that called the MODEL that epoch,
+    a cell and B*'s table must read one verdict, and each source alone is
+    too thin (a cell has at most EXAM_VOTES referees, a dense coverage cell
+    one call). A refused or errored call is no vote under v5.2, so it is in
+    neither n nor t. A coldkey that is the entry's only caller that epoch and
+    timed out makes its timeouts count (1 of 1 is half)."""
     callers: dict[tuple[int, str], set[str]] = {}
     timed: dict[tuple[int, str], set[str]] = {}
     for v in votes:

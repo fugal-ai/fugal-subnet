@@ -977,8 +977,13 @@ class V5Result:
     uids: list[int]
     weights: list[float]
     heads: dict[str, HeadFacts]
-    baseline: str
+    baseline: str                       # B*: the best eligible entry of the window's table
     reveal: dict = field(default_factory=dict)
+    # What the next exam spec is graded against (spec_draft's `baseline`): B*
+    # before v5.2; from v5.2 the seat's bar, or during the warm-up B* of the
+    # clean window ("" when no entry is eligible yet). The validator passes
+    # this, not `baseline`, to spec_draft (identical before the v5.2 block).
+    spec_baseline: str = ""
 
 
 def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, HeadFacts],
@@ -1021,8 +1026,9 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
     menu) and published in the seat state and as `baseline_v5.bar`; the
     seat is decided against it (`item_sources(v52=True, bar=)`, seat_v5's
     warm-up while there is none); an empty or unpaid seat's share burns.
-    `V5Result.baseline` (what the next spec is built against) is then the
-    bar, or the best eligible entry while there is no bar."""
+    `V5Result.spec_baseline` (what the next spec is built against) is then
+    the bar, or B* of the clean window while there is no bar;
+    `V5Result.baseline` stays B*."""
     rules = seat_v5.rules_for(epoch, v51_block, v511_block, v52_block)
     first52 = v5_rules.first_epoch(v52_block)
     if rules.v52 and (window_rules is None or window_rules.v52_block != v52_block):
@@ -1066,7 +1072,8 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
         HEADS_KEY: {h: f.to_reveal() for h, f in book.items()},
         RECORD_KEY: record.to_reveal(),
     }
-    return V5Result(decision, uids, weights, book, (bar or base) if rules.v52 else base, reveal)
+    return V5Result(decision, uids, weights, book, base, reveal,
+                    spec_baseline=(bar or base) if rules.v52 else base)
 
 
 def _jsonable(x):

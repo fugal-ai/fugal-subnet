@@ -90,6 +90,7 @@ STAGES = (
     "exam_remix_v51",
     "dense_coverage_v51",
     "protocol_schedule",
+    "v52_epoch",
 )
 
 
@@ -448,7 +449,18 @@ def run_pipeline(seed: int) -> dict:
         "exam_remix_v51": _digest(_exam_remix_v51(seed)),
         "dense_coverage_v51": _digest(_dense_coverage_v51(seed)),
         "protocol_schedule": _digest(_protocol_schedule(seed)),
+        "v52_epoch": _digest(_v52_epoch(seed)),
     }
+
+
+def _v52_epoch(seed: int) -> list:
+    """Protocol v5.2's epochs (v5_epoch.score_epoch from its block: timeouts and their
+    corroboration, the clean window, the bar, same-picks files, burning empty seats, the
+    rebuild from the reveals) on seat_v5_world's EpochWorld. The perturbed run also feeds
+    every list in reverse (FUGAL_PERTURB): the digest must not move."""
+    from fugal_subnet.attacks import seat_v5_world
+
+    return seat_v5_world.determinism_v52(seed, perturb=bool(os.environ.get("FUGAL_PERTURB")))
 
 
 def _exam_remix_v51(seed: int) -> dict:
@@ -537,7 +549,8 @@ def _dense_coverage_v51(seed: int) -> list:
     rec = v5_epoch.EpochRecord(epoch=e, spec=None, costs_nd={}, votes=(),
                                coverage=tuple(fed(votes)))
     rules = v5_epoch.WindowRules(deciding_epoch=e, v51_block=e * v5_rules.BLOCKS_PER_EPOCH,
-                                 v511_block=e * v5_rules.BLOCKS_PER_EPOCH)
+                                 v511_block=e * v5_rules.BLOCKS_PER_EPOCH,
+                                 v52_block=None)    # v5.2's reading: stage v52_epoch
     table = v5_epoch.baseline_table([rec], entries, rules)
     return [[list(c) for c in cells], spec.spec_hash(),
             {k: [t["n"], str(t["accuracy"]), t["cost_nd"]] for k, t in sorted(table.items())}]

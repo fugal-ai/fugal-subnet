@@ -2090,6 +2090,9 @@ def main() -> int:
     results += [_run_input(n, f, g, i) for n, f, g, i in PICKS_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_V51_ATTACKS]
+    # v0.13.0 (v5.2): the seat and label cases on whole epochs (seat_v5_world.EpochWorld)
+    from fugal_subnet.attacks.seat_v5_world import SEAT_V52_ATTACKS
+    results += [_run_input(n, f, g, i) for n, f, g, i in SEAT_V52_ATTACKS]
     logging.getLogger("fugal_subnet.memo_sync").setLevel(logging.CRITICAL)
     results += [_run_input(n, f, g, i) for n, f, g, i in PUBLISHED_ATTACKS]
     results += [_run_input(n, f, g, i) for n, f, g, i in V51_ATTACKS]

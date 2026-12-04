@@ -81,6 +81,13 @@ POOL_V5_DATA_SHA256 = {
     # 51,729 multiple-choice items carry their row (metadata.mc, in the content hash, dropped
     # by view_v5): content hash 6fc97afa... (was d99abf08...).
     "pool_manifest_v5_1.json": "db15dcd725741a15130e5bfe74a279f535fdc3fc72eba2b33d699efaaea164a0",
+    # v0.13.0 (v5.2, 2026-12-04): Fugal's own instruction wording, one template per
+    # RouterArena dataset key, each asking for the answer format graders_arena parses.
+    "fugal_prompts_v5_2.json": "1c11e5e98a5c599d912049f9e7b9b1895cd923479b22b5ddc5a25b997def389a",
+    # v0.13.0 (v5.2, 2026-12-04): the v5.2 view of the stored pool (95,464 questions, the
+    # v5.1 pool's ids, golds and route_text in the v5.2 wording); names the wording file's
+    # sha256 and the v5.1 and v5 views it reproduces.
+    "pool_manifest_v5_2.json": "2378f132fc4d1c7a9522e2f4c70d5f580b0cc7ec7a4fb409384b9b14b600a3ac",
 }
 # The owner's decisions register (docs/decisions/OWNER_DECISIONS.md): what the
 # subnet owner has decided, in plain English, and the constants those

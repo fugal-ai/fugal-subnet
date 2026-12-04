@@ -79,7 +79,13 @@ REGISTERED: dict[str, tuple[str, ...]] = {
                                            # v5.1's exam remix: what is remixed, how its gold
                                            # is written, the order's domain
                                            "REMIX_DATASETS", "REMIX_GOLD_STYLE",
-                                           "REMIX_DOMAIN"),
+                                           "REMIX_DOMAIN",
+                                           # v0.13.0 (v5.2): the pool era, each era's
+                                           # wording, the wording file and the v5.2
+                                           # manifest's names, and route_text's frozen
+                                           # field order (the same in every era)
+                                           "ERA_V5_2", "WORDING_OF_ERA", "PROMPTS_V5_2_NAME",
+                                           "MANIFEST_NAME_V5_2", "_ROUTE_FIELDS"),
     # v5.1: the task profiles (pool era, remix, answer budget, deadline, coverage layout)
     "fugal_subnet.task_profile": ("PROFILES",),
     # v5.1: the exam embeddings agreed with the root (format and tolerance)
@@ -129,6 +135,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "TIE_DOMAIN", "TIE_BACKFILL_DOMAIN",
         # v5.1: the subsets whose gold it corrects (WindowRules.old_gold)
         "REGRADED_SUBSETS_V5_1",
+        # v0.13.0 (v5.2): the bar's switch test, its ready latch's longest wait, and
+        # the shared questions a same-picks file needs (bar_step, twins)
+        "BAR_SWITCH_Z2", "BAR_READY_MAX_EPOCHS_V5_2", "IDENTICAL_MIN_QUESTIONS_V5_2",
     ),
 }
 
@@ -142,6 +151,9 @@ PINNED_FILES: dict[str, tuple[str, bool]] = {
     "pool_manifest_v5": ("benchmarks/pool_manifest_v5.json", True),
     # v0.11.0: the v5.1 pool (its v5 view is pool_manifest_v5's pool)
     "pool_manifest_v5_1": ("benchmarks/pool_manifest_v5_1.json", True),
+    # v0.13.0 (v5.2): Fugal's own wording and the v5.2 view's manifest
+    "fugal_prompts_v5_2": ("benchmarks/fugal_prompts_v5_2.json", True),
+    "pool_manifest_v5_2": ("benchmarks/pool_manifest_v5_2.json", True),
     "exclusions_routerarena": ("benchmarks/exclusions_routerarena.json", True),
 }
 

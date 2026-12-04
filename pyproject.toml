@@ -120,7 +120,8 @@ include = ["fugal_subnet*", "neurons*"]
 "fugal_subnet.benchmarks" = ["pool_manifest.json", "pool_manifest_v2.json", "pool_manifest_v3.json",
                             "exclusions_v3.json", "code_keep_v3.json",
                             "pool_manifest_v5.json", "pool_manifest_v5_1.json", "exclusions_routerarena.json",
-                            "arena_prompts.json"]
+                            "arena_prompts.json", "fugal_prompts_v5_2.json",
+                            "pool_manifest_v5_2.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

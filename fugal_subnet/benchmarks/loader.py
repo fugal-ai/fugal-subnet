@@ -786,6 +786,55 @@ def _verify_against_manifest_v5(pool: list[dict]) -> None:
                              f"{want['content_hash'][:16]})")
 
 
+def pool_url_v5() -> str:
+    """Where the stored v5 pool is downloaded from (config.POOL_V5_URL, env
+    FUGAL_POOL_URL_V5; "{content_hash}" is pool_manifest_v5_2.json's), or "" for
+    never. Operational: what it gives is verified like a built pool."""
+    from fugal_subnet import config
+    from fugal_subnet.benchmarks import arena_sets
+    url = str(getattr(config, "POOL_V5_URL", "") or "").strip()
+    if "{content_hash}" in url:
+        url = url.replace("{content_hash}", str(arena_sets.manifest_v5_2()["content_hash"]))
+    return url
+
+
+def _fetch_stored_pool_v5(target: str) -> list[dict] | None:
+    """v0.13.0, operational: the stored v5 pool downloaded from pool_url_v5() and written
+    to `target`, or None (no URL, a failed download, or bytes that do not verify: the
+    caller then builds the pool). The download can never weaken the check: the file is
+    read and verified exactly as a built pool is (_verify_against_manifest_v5: the v5.1,
+    v5 and v5.2 manifests) and must be the stored pool (every templated item keeps its
+    row) before it replaces anything; bytes that fail are deleted."""
+    from fugal_subnet.benchmarks import arena_sets
+    from fugal_subnet.embeddings_file import download
+
+    url = pool_url_v5()
+    if not url:
+        return None
+    tmp = ""
+    try:
+        # at most 512 MiB (the pinned stored pool is about 38 MB)
+        tmp, sha = download(url, target, max_bytes=512 * 1024 * 1024,
+                            prefix=".pool-v5-", suffix=".json.gz")
+        pool = _read_pool_file(tmp)
+        _verify_against_manifest_v5(pool)
+        if not arena_sets.has_rows(pool):
+            raise ValueError("it is not the stored pool (an item has no stored row)")
+        os.replace(tmp, target)
+        tmp = ""
+    except Exception as e:  # noqa: BLE001 - any failure: discard and build, as before
+        logger.warning("v5 stored pool: the download from %s was not used (%s: %s); building "
+                       "it from the pinned sources", url, type(e).__name__, str(e)[:200])
+        return None
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+    logger.info("v5 stored pool downloaded from %s (sha256 %s, %d questions) and verified "
+                "against pool_manifest_v5_1, pool_manifest_v5 and pool_manifest_v5_2: %s",
+                url, sha[:16], len(pool), target)
+    return pool
+
+
 class _RowsMissing(ValueError):
     """A v5.1 pool from before v5.2 (rows on its multiple-choice items only) where the
     stored pool is needed (a v5.2 block is set)."""
@@ -843,6 +892,12 @@ def load_all_v5(strict: bool = True, v52_block: int | None = None) -> list[dict]
     if path:
         pool = _read_pool_file(path)
     else:
+        # v0.13.0 (operational): the stored pool from its public copy first
+        # (_fetch_stored_pool_v5, verified as a built pool is), else built.
+        target = cache or os.getenv("FUGAL_POOL_FILE_V5", "").strip() or DEFAULT_POOL_FILE_V5
+        pool = _fetch_stored_pool_v5(target)
+        if pool is not None:
+            return out(pool)
         pool, _excluded, _weights = arena_sets.build_pool(
             arena_sets.Fetcher(os.getenv("FUGAL_ARENA_CACHE_DIR") or None), load_all_v3(strict),
             era=arena_sets.POOL_STORED)

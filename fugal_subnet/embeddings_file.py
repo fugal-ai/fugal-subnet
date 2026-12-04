@@ -79,7 +79,41 @@ def embeddings_pin() -> str | None:
     return None if _unpinned_pool_declared() else config.EMBEDDINGS_SHA256
 
 
-def fetch(url: str, expected_sha256: str, dest: str, *, timeout: float = 600.0) -> str:
+FETCH_TIMEOUT_S = 600.0
+
+
+def download(url: str, dest: str, *, timeout: float = FETCH_TIMEOUT_S,
+             max_bytes: int | None = None, prefix: str = ".download-",
+             suffix: str = "") -> tuple[str, str]:
+    """Stream `url` to a new temporary file beside `dest` and return (its path,
+    the sha256 of its bytes). Nothing is trusted here: the caller checks the
+    file and moves it into place (os.replace) or deletes it. A download larger
+    than `max_bytes`, or one that fails, leaves no file and raises."""
+    import hashlib
+    import os
+    import tempfile
+    from urllib.request import urlopen
+
+    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=prefix, suffix=suffix,
+                               dir=os.path.dirname(os.path.abspath(dest)))
+    try:
+        h, n = hashlib.sha256(), 0
+        with os.fdopen(fd, "wb") as out, urlopen(url, timeout=timeout) as resp:  # noqa: S310
+            for block in iter(lambda: resp.read(1 << 20), b""):
+                n += len(block)
+                if max_bytes is not None and n > max_bytes:
+                    raise ValueError(f"{url} is larger than {max_bytes} bytes")
+                h.update(block)
+                out.write(block)
+        done, tmp = tmp, ""
+        return done, h.hexdigest()
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def fetch(url: str, expected_sha256: str, dest: str, *, timeout: float = FETCH_TIMEOUT_S) -> str:
     """Download the pinned embeddings file to `dest` and return its path.
 
     The pinned hash is the only thing trusted: the bytes are streamed to a
@@ -89,8 +123,6 @@ def fetch(url: str, expected_sha256: str, dest: str, *, timeout: float = 600.0) 
     """
     import hashlib
     import os
-    import tempfile
-    from urllib.request import urlopen
 
     if not expected_sha256:
         raise ValueError("no pinned embeddings hash: nothing to fetch against")
@@ -104,16 +136,10 @@ def fetch(url: str, expected_sha256: str, dest: str, *, timeout: float = 600.0) 
 
     if os.path.exists(dest) and sha_of(dest) == expected_sha256:
         return dest
-    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".embeddings-", dir=os.path.dirname(os.path.abspath(dest)))
+    tmp, got = download(url, dest, timeout=timeout, prefix=".embeddings-")
     try:
-        h = hashlib.sha256()
-        with os.fdopen(fd, "wb") as out, urlopen(url, timeout=timeout) as resp:  # noqa: S310
-            for block in iter(lambda: resp.read(1 << 20), b""):
-                h.update(block)
-                out.write(block)
-        if h.hexdigest() != expected_sha256:
-            raise ValueError(f"downloaded embeddings have sha256 {h.hexdigest()}, the pinned "
+        if got != expected_sha256:
+            raise ValueError(f"downloaded embeddings have sha256 {got}, the pinned "
                              f"one is {expected_sha256}; nothing was written to {dest}")
         os.replace(tmp, dest)
         tmp = ""

@@ -594,6 +594,9 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
         "BASELINE_MIN_PAIRS_V5", "FRESH_RESERVE_EPOCHS_V5", "COVERAGE_PARTITION_V5",
         "EMBEDDINGS_V5_SHA256", "EMBEDDINGS_V5_URL",
         "EMBEDDINGS_V5_1_SHA256", "EMBEDDINGS_V5_1_URL",
+        # v0.13.0: where the stored v5 pool is downloaded from (operational; verified
+        # against the pinned manifests like a built pool)
+        "POOL_V5_URL",
         # v5's own env lists: kept out of CONSENSUS_ENV_INPUTS / OPERATIONAL_ENV_VARS
         # (registered above) so the v4 digest stays the v0.7.0 value.
         "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5"),
@@ -857,7 +860,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and (v0.12.0) HEAD_ROW_NORM_CAP_LINEAR, HEAD_ROW_NORM_CAP_HIDDEN,
     # HEAD_V2_TRIAL_EPOCHS (head format 2's caps and trial: v5 only, from the
     # v5.1.1 block, registered by consensus_v5)
-    "fugal_subnet.config": ("fb2b09d4061046da", "2b9b61905b4c5c4f"),
+    # and (v0.13.0) POOL_V5_URL (where the stored v5 pool is downloaded from:
+    # operational, verified against the pinned manifests; v5 only)
+    "fugal_subnet.config": ("37668b148b762df5", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by

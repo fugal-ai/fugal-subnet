@@ -1834,6 +1834,9 @@ OPERATIONAL_ENV_VARS_V5 = (
     "FUGAL_POOL_CACHE_V5",
     "FUGAL_ARENA_CACHE_DIR",
     "FUGAL_EMBEDDINGS_V5_FILE",
+    # v0.13.0: where the stored v5 pool is downloaded from before a build; what it
+    # gives is verified against the pinned manifests like a built pool (POOL_V5_URL).
+    "FUGAL_POOL_URL_V5",
     # v0.12.0, read by neurons/miner.py: whether the miner proposes the newest
     # admissible model each epoch (fugal_subnet/auto_propose.py). A proposal is
     # judged by the root under every rule, as one an operator typed.
@@ -2076,6 +2079,16 @@ COVERAGE_PARTITION_V5 = "1/5"
 EMBEDDINGS_V5_SHA256: str = "3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04"
 EMBEDDINGS_V5_URL: str | None = (
     "https://storage.googleapis.com/fugal-reveals/embeddings/v5/embeddings-3b6cd118f0e4e597b792f2b04af0e08a14bd8e072b689a46d98d492b3b955b04.npz")
+# v0.13.0 (operational): where a node fetches the stored v5 pool (the one every
+# era's pool is a view of, benchmarks/loader.load_all_v5) before it builds it from
+# Hugging Face (about 4 minutes and 2.3 GB of RAM, plus the downloads). The
+# download decides nothing: it is verified against the pinned manifests exactly as
+# a built pool is, and bytes that do not verify are discarded and the pool is
+# built. "{content_hash}" is pool_manifest_v5_2.json's content hash, so a release
+# that re-pins the pool names a new object. Empty: never download, always build.
+POOL_V5_URL: str = os.getenv(
+    "FUGAL_POOL_URL_V5",
+    "https://storage.googleapis.com/fugal-reveals/pools/v5/pool_v5_stored-{content_hash}.json.gz")
 # v0.11.0, protocol v5.1: the v5.1 pool's routing embeddings
 # (arena_sets.CAP_TOTAL_V5_1). Its rows for the v5 pool's 63,411 questions are
 # the v5 file's, copied byte for byte (so a pick before the v5.1 block is the

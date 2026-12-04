@@ -49,6 +49,18 @@ def _subnet_not_paused_after_reload():
 
 
 @pytest.fixture(autouse=True)
+def _no_stored_pool_download():
+    # v0.13.0: a v5 pool load that would build the pool first tries the stored
+    # pool's public copy (config.POOL_V5_URL). Tests never reach the network:
+    # the ones about the download set the URL themselves (tests/test_pool_download.py).
+    from fugal_subnet import config
+    saved = config.POOL_V5_URL
+    config.POOL_V5_URL = ""
+    yield
+    config.POOL_V5_URL = saved
+
+
+@pytest.fixture(autouse=True)
 def _fugal_loggers_enabled():
     # Undo the ways a previous test can have silenced the package's loggers
     # for everyone after it: a global logging.disable(), a disabled logger

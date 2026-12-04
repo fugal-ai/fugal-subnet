@@ -58,6 +58,24 @@ PROTOCOL v5.1 (from config.v5_1_block; v5_rules), keyed on the exam's epoch:
   FAILED_CELL_MIN_VOTERS of them; a referee that sent no vote does not make
   it one (it gives the comparison no item on that question).
 
+PROTOCOL v5.2 (from the v5.2 block; v5_rules), keyed on the vote's epoch:
+
+- **Only a timeout is a vote on the model.** A failed call that did not run
+  to its deadline (call_outcome.timed_out) is no vote at all
+  (v5_epoch.votes_from_proof), so a failed vote of a v5.2 epoch is a
+  timed-out call.
+- **Corroboration** (`timeouts_that_count`, `drop_lone_timeouts`). A
+  timed-out vote counts against the model only when at least half of the
+  coldkeys with a vote on that entry in that epoch (answered or timed out,
+  exam and coverage votes together) timed out on it: 2 t >= n, so with 1
+  caller its timeout counts, with 2 callers one timeout counts, with 3
+  callers two are needed. Otherwise the timed-out vote is dropped: neither a
+  wrong answer nor a cost. In a cell this is the referee-with-no-vote case
+  of v5.1's all-failed rule (`_cell_label`): the cell is a wrong answer only
+  when every remaining referee timed out and the timeouts count.
+- **Today's bar** (`baseline_items(only_baseline=...)`): items against B*
+  only on specs whose baseline is the seat's bar.
+
 DETERMINISM. Keyed hashes, sorted orders, integers and Fractions only; the
 spec has one canonical JSON form and `spec_hash` is its sha256.
 """
@@ -417,6 +435,42 @@ class Vote:
     failed: bool
 
 
+def timeouts_that_count(votes: Iterable[Vote]) -> frozenset[tuple[int, str]]:
+    """v5.2's corroboration: the (epoch, entry) pairs on which a timed-out
+    vote counts. `votes` are one or more epochs' votes on which the rule is
+    read (exam and coverage together); a failed vote is a timed-out call
+    (v5.2 emits no other). For each (epoch, entry), n = the coldkeys with any
+    vote on it and t = those with at least one failed vote on it; the pair
+    counts when t >= 1 and 2 t >= n (at least half): 1 caller -> its timeout
+    counts; 2 -> one timeout counts; 3 -> two are needed; 4 -> two.
+
+    The denominator pools exam and coverage votes (the caller passes both):
+    the owner's rule is about the coldkeys that called the MODEL that epoch,
+    a cell and B*'s table must read one verdict, and each source alone is
+    too thin (a cell has at most EXAM_VOTES referees, a dense coverage cell
+    one call). A refused or errored call is no vote under v5.2, so it is in
+    neither n nor t. A coldkey that is the entry's only caller that epoch and
+    timed out makes its timeouts count (1 of 1 is half)."""
+    callers: dict[tuple[int, str], set[str]] = {}
+    timed: dict[tuple[int, str], set[str]] = {}
+    for v in votes:
+        k = (int(v.epoch), str(v.entry))
+        callers.setdefault(k, set()).add(str(v.coldkey))
+        if v.failed:
+            timed.setdefault(k, set()).add(str(v.coldkey))
+    return frozenset(k for k, t in timed.items() if 2 * len(t) >= len(callers[k]))
+
+
+def drop_lone_timeouts(votes: Iterable[Vote], counting: frozenset[tuple[int, str]],
+                       v52_epoch: Callable[[int], bool]) -> list[Vote]:
+    """`votes` without the timed-out votes of v5.2 epochs (`v52_epoch(e)`)
+    whose (epoch, entry) is not in `counting` (`timeouts_that_count`). Every
+    other vote is kept, in order."""
+    return [v for v in votes
+            if not (v.failed and v52_epoch(int(v.epoch))
+                    and (int(v.epoch), str(v.entry)) not in counting)]
+
+
 def _median(values: list[Fraction]) -> Fraction:
     s = sorted(values)
     mid = len(s) // 2
@@ -530,24 +584,37 @@ def _items(index, pairs, exclude, v_nd, stratum_of, assigned=None,
     return out
 
 
+def _eligible_on(spec: ExamSpec, eligible, eligible_of):
+    """The question filter of one spec: `eligible_of(spec)` when given (v5.2's
+    same-picks file: the memorisation rule of the head whose picks a spec
+    carries), else `eligible`."""
+    return eligible_of(spec) if eligible_of is not None else eligible
+
+
 def comparison_items(specs: Sequence[ExamSpec], votes: Iterable[Vote], x: str, y: str,
                      exclude_coldkeys: frozenset[str], mean_cost_nd: Mapping[str, int],
                      stratum_of: Callable[[str], str],
                      eligible: Callable[[str], bool] | None = None,
-                     v51_epoch: Callable[[int], bool] | None = None) -> dict[str, list[int]]:
+                     v51_epoch: Callable[[int], bool] | None = None, *,
+                     eligible_of: Callable[[ExamSpec], Callable[[str], bool] | None] | None = None
+                     ) -> dict[str, list[int]]:
     """X's items against Y by stratum, over every spec both are contenders of
     (in seat_bound units: arena_score.item_units). `exclude_coldkeys` are the
     two compared operators; `mean_cost_nd[h]` each head's mean pick-table cost
     (`mean_pick_cost_nd`), which sets V_XY. `eligible(question id)` (the
     memorisation rule, v5_epoch.eligible_after): a question it refuses gives
     no item, equal picks or not; None counts every question. `v51_epoch(e)`
-    says whether exam epoch e is under v5.1 (its all-failed rule); None: v5."""
+    says whether exam epoch e is under v5.1 (its all-failed rule); None: v5.
+    `eligible_of(spec)` (v5.2), when given, is the filter of each spec in
+    place of `eligible`."""
     specs = [s for s in specs if x in s.picks and y in s.picks]
     index = _index_votes(specs, votes)
     v_nd = arena_score.value_scale_nd(int(mean_cost_nd[x]), int(mean_cost_nd[y]))
-    pairs = [(s, q, s.picks[x][i], s.picks[y][i])
-             for s in specs for i, q in enumerate(s.questions)
-             if eligible is None or eligible(q)]
+    pairs = []
+    for s in specs:
+        ok = _eligible_on(s, eligible, eligible_of)
+        pairs += [(s, q, s.picks[x][i], s.picks[y][i])
+                  for i, q in enumerate(s.questions) if ok is None or ok(q)]
     assigned = _assigned_coldkeys(specs) if v51_epoch is not None else None
     return _items(index, pairs, frozenset(exclude_coldkeys), v_nd, stratum_of,
                   assigned, v51_epoch)
@@ -557,22 +624,33 @@ def baseline_items(specs: Sequence[ExamSpec], votes: Iterable[Vote], x: str,
                    exclude_coldkeys: frozenset[str], mean_cost_nd: Mapping[str, int],
                    stratum_of: Callable[[str], str],
                    eligible: Callable[[str], bool] | None = None,
-                   v51_epoch: Callable[[int], bool] | None = None) -> dict[str, list[int]]:
+                   v51_epoch: Callable[[int], bool] | None = None, *,
+                   only_baseline: str | None = None,
+                   eligible_of: Callable[[ExamSpec], Callable[[str], bool] | None] | None = None
+                   ) -> dict[str, list[int]]:
     """X's items against B* on each spec's baseline questions (B* is the
     spec's `baseline` entry; `mean_cost_nd` holds the entry's pick-table cost
     per question under its id). Specs without X or without a baseline are
     skipped; `exclude_coldkeys` is X's operator; `eligible` and `v51_epoch`
     as in `comparison_items` (B* is a menu entry, not a head: only X can have
-    seen a question's labels)."""
+    seen a question's labels).
+
+    v5.2: `only_baseline` (the seat's bar), when given, keeps only the specs
+    whose baseline is exactly that entry (so a bar change restarts every
+    count, and the specs of an earlier bar count again if it returns; "" keeps
+    none). `eligible_of` as in `comparison_items`."""
     specs = [s for s in specs if x in s.picks and s.baseline]
+    if only_baseline is not None:
+        specs = [s for s in specs if s.baseline == str(only_baseline)]
     index = _index_votes(specs, votes)
     assigned = _assigned_coldkeys(specs) if v51_epoch is not None else None
     out: dict[str, list[int]] = {}
     for s in specs:
         v_nd = arena_score.value_scale_nd(int(mean_cost_nd[x]), int(mean_cost_nd[s.baseline]))
         pos = {q: i for i, q in enumerate(s.questions)}
+        ok = _eligible_on(s, eligible, eligible_of)
         pairs = [(s, q, s.picks[x][pos[q]], s.baseline) for q in s.baseline_questions
-                 if eligible is None or eligible(q)]
+                 if ok is None or ok(q)]
         for k, v in _items(index, pairs, frozenset(exclude_coldkeys), v_nd, stratum_of,
                            assigned, v51_epoch).items():
             out.setdefault(k, []).extend(v)

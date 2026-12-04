@@ -4731,7 +4731,22 @@ sets a v4 block, and nothing on the v1-v3 path imports `menu_inputs`,
    alone (its listing reads are attested; it can only drop its own calls,
    one failing coldkey). An epoch whose decided reads show more
    than `RETIRE_OUTAGE_RATE_BP` of all hosts unlisted is a listing outage
-   and is not counted (`listing_outage`). The step retires at most
+   and is not counted (`listing_outage`). **From v0.12.6** (the menu of
+   epoch `menu_rules.HEALTH_HOLD_FIRST_EPOCH` on; every menu before it is
+   derived exactly as before), the step does not retire an entry as
+   failing while at least one coldkey still answers it
+   (`menu_state.health_held`; `HealthStat.answering`: at least
+   `RETIRE_MIN_CALLS` of its window calls answered, at most
+   `RETIRE_FAIL_RATE_BP` of them failed, so it is eligible and not failing):
+   calls are made and graded inside attested TDs through the measured
+   upstream, so an answered call is the model answering, and calls that
+   fail for some coldkeys while another's are answered are those coldkeys'
+   trouble. The entry waits (`retire_waits`, `failing`); one that every
+   eligible coldkey fails still retires, and "gone" is unchanged. The gate
+   is read by the step alone (the root's, and each follower's audit of it):
+   no reader of a published menu (`menu_for_epoch`, `check_transition`, a
+   miner's TD) recomputes a retirement, so a menu that keeps such an entry
+   and one that retires it both follow the previous menu. The step retires at most
    `health_retirement_bound` entries for health a step, never below
    `MENU_MIN_ENTRIES`; the rest wait for later steps. A published summary
    is read strictly (`summary_from_dict`: each field of exactly its type),
@@ -4763,7 +4778,10 @@ step's health rule), `run_tee_attacks.py` (stale and foreign menus, a route
 off the menu, a proof that carries a proposal or a measurement) and
 `run_miner_attacks.py` (one operator's hotkeys on a price and a listing,
 forged reads, one coldkey failing an entry, three epochs of failed calls),
-`tests/test_menu_retire_field.py` (the field-sized minimums), and the
+`tests/test_menu_retire_field.py` (the field-sized minimums),
+`tests/test_menu_health_hold.py` (v0.12.6's hold: the step before and after
+its gate, the count from the window, and every reader taking both the held
+and the retired menu, the follower's audit and the TD included), and the
 `endpoint_vote`, `token_means`, `provisional_gates` and
 `retirement` stages of `scripts/check_determinism.py`.
 

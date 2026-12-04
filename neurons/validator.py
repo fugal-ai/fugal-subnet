@@ -3704,7 +3704,9 @@ def _v4_menu_setup(*, cfg, subtensor, netuid: int, my_hotkey: str, role, root_ho
             subtensor, netuid, hotkeys, e, e * blocks_per_epoch),
         fetch_menu=(lambda h: reveal_sync.fetch_menu_bytes(h, bucket=bucket, netuid=netuid))
         if sources else None,
-        step_params=(mr.menu_params_v51(step_params, v511_block)
+        # v0.12.6: and the step keeps an entry some coldkey still answers
+        # (menu_rules.health_hold_params; no reader of a menu reads it).
+        step_params=(mr.health_hold_params(mr.menu_params_v51(step_params, v511_block))
                      if step_params is not None else None),
         # v0.11.1: the gated menu rules (request updates, host tiers) from v5.1.1.
         reader_params=mr.menu_params_v51(ms.READER_PARAMS, v511_block),

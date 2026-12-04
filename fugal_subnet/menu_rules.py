@@ -1095,3 +1095,25 @@ def menu_params_v51(params, v51_block: int | None):
     `v51_block` is the block those rules open at: protocol v5.1.1's
     (config.v5_1_1_block) since v0.11.1; the name is kept for the callers."""
     return tier_params(repin_params(params, v51_block), v51_block)
+
+
+# --- v0.12.6: an entry some coldkey still answers is not retired as failing ------------------
+#
+# ONE gate, the first menu epoch the step writes under the rule
+# (menu_state.health_held). Menus before it are derived exactly as before, so a
+# step replayed for an epoch already published gives the bytes published. The
+# root's step reads it (and so does every follower's audit of that step);
+# no reader of a published menu reads it: a menu that keeps such an entry and
+# one that retires it both follow the previous menu (check_transition).
+HEALTH_HOLD_FIRST_EPOCH = 26810
+
+
+def health_hold_params(params, first_epoch: int | None = HEALTH_HOLD_FIRST_EPOCH):
+    """The step's `params` (menu_state.MenuParams) with the hold open from
+    menu epoch `first_epoch` (menu_state.MenuParamsV51); `params` itself
+    when `first_epoch` is None."""
+    from fugal_subnet import menu_state
+
+    if first_epoch is None:
+        return params
+    return menu_state.with_v51(params, health_hold_from=int(first_epoch))

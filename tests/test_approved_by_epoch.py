@@ -19,6 +19,8 @@ from fugal_subnet import validator_setup as vs
 from fugal_subnet.attacks import run_tee_attacks as suite
 from fugal_subnet.tee import verify as verify_mod
 
+ROOT_DIR = Path(__file__).resolve().parents[1]
+
 ROOT = Path(__file__).resolve().parents[1]
 BPE = v5_rules.BLOCKS_PER_EPOCH
 R = 40_000
@@ -79,11 +81,20 @@ def test_with_no_v52_block_the_repository_set_is_unchanged():
     assert by_epoch.for_epoch(10 ** 9) == {e for e, _ in code}
 
 
-def test_the_compiled_v52_block_is_unset_in_this_release():
-    """The cut below never applies on finney until a release sets the block."""
+def test_the_compiled_v52_block_cuts_the_old_composes_from_its_first_epoch():
+    """v0.13.0 compiles the block, so the cut below applies on finney from its first
+    epoch: every frozen finney compose in this checkout that does not set the block is
+    approved only before it (until the release's image is frozen, that is all of them,
+    which check_safety_invariants --release refuses: check_v5_2_image_approved_from_code)."""
     from fugal_subnet import config
 
-    assert config.FINNEY_V5_2_BLOCK is None
+    block = config.FINNEY_V5_2_BLOCK
+    assert block is not None and block % 360 == 0
+    code = vs.frozen_compose_entries("finney", str(ROOT_DIR))
+    cut = vs.before_v5_2_only(code, block, str(ROOT_DIR))
+    carrying = [n for e, n in code if e not in cut]
+    assert all(vs.V5_2_COMPOSE_VARIABLE in (ROOT_DIR / "deploy" / "dstack" / n).read_text()
+               for n in carrying)
 
 
 # --- block set: old composes before R only, the new one for every epoch ------

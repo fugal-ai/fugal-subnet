@@ -243,9 +243,9 @@ image is approved; a validator still on v0.5.0 after the block keeps the old
 menu and diverges. Running your own finney node (`--network ws://…`) is fine:
 the release's entries and default endpoints follow the chain's genesis hash.
 
-### v0.13.0: what changes for a validator (protocol v5.2, from block TBD-v52-block, epoch TBD-v52-epoch)
+### v0.13.0: what changes for a validator (protocol v5.2, from block 9,653,400, epoch e00026815)
 
-v0.13.0 switches the subnet to protocol v5.2 at block TBD-v52-block. Until
+v0.13.0 switches the subnet to protocol v5.2 at block 9,653,400. Until
 that block it runs exactly as v0.12.x: every earlier epoch replays as
 published. What the new rules are: "Protocol v5.2" below,
 `docs/HOW_IT_WORKS.md` and `docs/INVARIANTS.md`.
@@ -259,7 +259,7 @@ published. What the new rules are: "Protocol v5.2" below,
   how many entries are approved from v5.2's first epoch:
 
   ```
-  READY: approved entries N (newest app-compose.frozen-<tag>-finney.json), M of them from v5.2's first epoch TBD-v52-epoch, ...
+  READY: approved entries N (newest app-compose.frozen-<tag>-finney.json), M of them from v5.2's first epoch e00026815, ...
   ```
 
   M is the number of entries whose frozen compose carries the v5.2 block.
@@ -1246,7 +1246,7 @@ embeddings"). What changes for a validator:
 
 ## Protocol v5.2 (v0.13.0, from `FINNEY_V5_2_BLOCK`)
 
-From the v5.2 block (TBD-v52-block, epoch TBD-v52-epoch; call its first
+From the v5.2 block (9,653,400, epoch e00026815; call its first
 epoch R) a v5 epoch differs in these ways (`docs/INVARIANTS.md`, the v5.2
 sections). Nothing to configure.
 

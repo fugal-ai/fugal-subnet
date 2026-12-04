@@ -85,11 +85,18 @@ def test_the_validator_refuses_a_v5_1_1_block_before_v5_1s():
 
 
 # v0.13.0: protocol v5.2's block (the timeout rule, the bar and its pay, the re-seed,
-# the rule prices, the reworded pool). Unset: every v5.2 rule is off.
-def test_finney_compiles_no_v5_2_block_and_the_variable_may_not_move_it(monkeypatch):
-    assert config.FINNEY_V5_2_BLOCK is None
-    assert config.v5_2_block(config.FINNEY_GENESIS_HASH) is None
-    assert v5_rules.first_epoch(config.v5_2_block(config.FINNEY_GENESIS_HASH)) is None
+# the rule prices, the reworded pool). v0.13.0 compiles it, strictly after v5.1.1's.
+V52_FINNEY = 9_653_400                  # epoch e00026815 on finney (360 blocks an epoch)
+
+
+def test_finney_compiles_the_v5_2_block_and_the_variable_may_not_move_it(monkeypatch):
+    assert config.FINNEY_V5_2_BLOCK == V52_FINNEY
+    assert config.v5_2_block(config.FINNEY_GENESIS_HASH) == V52_FINNEY
+    # an epoch boundary on finney, after v5.1.1's, and R + 1 is no menu refresh epoch
+    from fugal_subnet import menu_state
+    assert V52_FINNEY % 360 == 0 and V52_FINNEY // 360 == 26815
+    assert V52_FINNEY > config.FINNEY_V5_1_1_BLOCK
+    assert (V52_FINNEY // 360 + 1) % menu_state.MENU_REFRESH_EPOCHS != 0
     monkeypatch.setattr(config, "V5_2_BLOCK_ENV", 720)
     with pytest.raises(ValueError, match="FUGAL_V5_2_BLOCK"):
         config.v5_2_block(config.FINNEY_GENESIS_HASH)
@@ -136,14 +143,14 @@ def test_v5_2_reuses_the_switch_functions_and_names_itself_in_a_refusal():
         v5_rules.first_epoch(300 * bpe + 1)
 
 
-def test_the_v5_2_block_is_registered_and_off_while_unset():
-    """The v5 section records the block (None) and call_outcome's two constants; the
+def test_the_v5_2_block_is_registered():
+    """The v5 section records the compiled block and call_outcome's two constants; the
     v4 section has none of them (test_consensus_v4_frozen holds its hash); an epoch
     before v5.1 still carries no v5 section at all."""
     from fugal_subnet import consensus_v4, consensus_v5, fingerprint
 
     c = consensus_v5.constants()
-    assert c["fugal_subnet.config:FINNEY_V5_2_BLOCK"] is None
+    assert c["fugal_subnet.config:FINNEY_V5_2_BLOCK"] == V52_FINNEY
     assert c["fugal_subnet.call_outcome:TIMEOUT_SLACK_MS_V5_2"] == 1000
     assert c["fugal_subnet.call_outcome:PROVISIONAL_CALL_DEADLINE_S_V5_2"] == 300
     assert "FUGAL_V5_2_BLOCK" in config.CONSENSUS_ENV_INPUTS_V5
@@ -162,7 +169,7 @@ def test_the_validator_and_miner_resolve_v5_2_only_on_top_of_v5_1_1():
     assert "v52_block = (v52_fn(genesis) if callable(v52_fn) and v511_block is not None" in src
     assert "if v52_block < v511_block:" in src
     assert '"Protocol v5.2 (v0.13.0): from the first epoch whose boundary is at "' in src
-    assert m._v5_2_block(config.FINNEY_GENESIS_HASH) is None      # unset on finney
+    assert m._v5_2_block(config.FINNEY_GENESIS_HASH) == V52_FINNEY  # finney's, compiled
 
 
 def test_the_miner_compose_carries_the_v5_2_block_once_it_is_set(tmp_path):

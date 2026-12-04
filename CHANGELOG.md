@@ -2,9 +2,9 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
-## [0.13.0] - unreleased
+## [0.13.0] - 2026-12-04
 
-### Upgrade before block TBD-v52-block (epoch TBD-v52-epoch): protocol v5.2
+### Upgrade before block 9,653,400 (epoch e00026815): protocol v5.2
 One restart (the owner's decisions of 2026-12-04, `docs/decisions/OWNER_DECISIONS.md`).
 Each part of the subnet does one job: the menu holds the models worth routing
 to, the labels say whether a model answered, the score ranks routers as

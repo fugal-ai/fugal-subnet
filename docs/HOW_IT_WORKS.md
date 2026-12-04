@@ -3,7 +3,7 @@
 A plain-English walk through the subnet, from a question to a paycheck. It
 describes protocol v5, with the v5.1 changes that apply **from block N
 (v0.11.0)** marked as such, and the v5.2 changes that apply **from block
-TBD-v52-block (epoch TBD-v52-epoch, v0.13.0)** in their own sub-sections. Before
+9,653,400 (epoch e00026815, v0.13.0)** in their own sub-sections. Before
 that block everything runs as the earlier text describes. Exact rules, and the code and checks behind each,
 are in `docs/INVARIANTS.md`; the owner's decisions are in
 `docs/decisions/OWNER_DECISIONS.md`. This page is updated with every release.
@@ -86,7 +86,7 @@ today (for example `anthropic/claude-fable-5.2@low`, `openai/gpt-6.1-sol@high`).
   host that is serving it again. This is the miner's own choice; the root
   judges every proposal under the same rules.
 
-### The menu from block TBD-v52-block (v0.13.0, protocol v5.2)
+### The menu from block 9,653,400 (v0.13.0, protocol v5.2)
 
 - **A new, lean starting menu.** The menu of the first v5.2 epoch is a
   pinned file shipped with the release (`data/menu_v5_2_seed.json`, about
@@ -208,7 +208,7 @@ An epoch is 360 blocks, about 72 minutes. In each one:
 - **The subnet resumes.** v0.10.1 paused miner pay (100% burned on mechanism
   0). From this release validators score and pay again.
 
-### What changes from block TBD-v52-block (v0.13.0, protocol v5.2)
+### What changes from block 9,653,400 (v0.13.0, protocol v5.2)
 
 - **A failed call counts against a model only when it timed out.** A
   *timeout* is a call that ran to its deadline (600 seconds, or 300 seconds
@@ -277,7 +277,7 @@ From block N (v0.11.0):
 Together these aim for about 144 minutes from a new model's launch to the
 product using the holder's updated router.
 
-From block TBD-v52-block (v0.13.0, protocol v5.2):
+From block 9,653,400 (v0.13.0, protocol v5.2):
 
 - **Routers are measured against the bar.** The *bar* is one model on the
   menu, chosen from the grades: the best full model by RouterArena's score
@@ -314,7 +314,7 @@ From block TBD-v52-block (v0.13.0, protocol v5.2):
   0's miner emission burns every epoch. So the seat (the holder and its two
   predecessors) receives about a quarter of all miner emission while it is
   paid.
-- **Shares that are not paid.** Before block TBD-v52-block, when a former
+- **Shares that are not paid.** Before block 9,653,400, when a former
   holder's place was empty or not payable, its share went to the holder if
   the holder was paid; when the holder was not paid, the whole seat share
   burned. From the block each place is paid only its own share: an empty or
@@ -367,7 +367,7 @@ The site can serve a router only once its file is published: the holder's
 with the results that name it, any other after the publication hold. Until
 then it serves the next choice down the list.
 
-From block TBD-v52-block (v0.13.0): during the warm-up (section 6) the
+From block 9,653,400 (v0.13.0): during the warm-up (section 6) the
 published evidence names no comparison, so the site serves the best single
 model. Once the bar is set it takes B\*'s place in the rule above: a router
 is served when it is estimated to beat the bar, and otherwise the bar's

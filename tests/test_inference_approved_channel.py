@@ -219,10 +219,24 @@ def _digest(seen) -> str:
     return hashlib.sha256(json.dumps(seen, sort_keys=True).encode()).hexdigest()
 
 
-def test_the_default_path_is_what_it_was_before_the_selector(tmp_path):
+def test_the_default_path_is_what_it_was_before_the_selector(tmp_path, monkeypatch):
     """No --list: the scripts' outputs, files and refusals are byte for byte
-    those of the scripts before the selector existed."""
+    those of the scripts before the selector existed. v0.13.0 compiles the v5.2
+    block, from which fetch_approved_entries adds a note to an entry whose frozen
+    compose lacks it (tests/test_approved_by_epoch.py holds the note); the selector's
+    comparison is made with the block off, and the note is checked to be the only
+    difference the compiled block makes."""
+    from fugal_subnet import config
+
+    compiled = _observe(_load("publish_approved_entry"), _load("fetch_approved_entries"),
+                        tmp_path / "c")
+    monkeypatch.setattr(config, "FINNEY_V5_2_BLOCK", None)
     after = _observe(_load("publish_approved_entry"), _load("fetch_approved_entries"), tmp_path / "a")
+    if config.FINNEY_V5_2_BLOCK is None and compiled != after:
+        for c, a in zip(compiled, after, strict=True):
+            if c != a:
+                assert "# note: " in json.dumps(c) and "does not set FUGAL_V5_2_BLOCK" in \
+                    json.dumps(c), c[0]
     old_pub, old_fetch = _before("publish_approved_entry"), _before("fetch_approved_entries")
     if old_pub is not None and old_fetch is not None:
         before = _observe(old_pub, old_fetch, tmp_path / "b")

@@ -1936,10 +1936,11 @@ if _v5_1_1:
 # out (call_outcome), the seat pays only a router proven against the bar, the menu is
 # re-seeded, the menu rules read timeouts and RouterArena's pricing rule, and the pool
 # carries its own instruction wording. Before it every v5.1 epoch replays as published.
-# None until a release compiles it: every v5.2 rule is off. Another chain reads
+# v0.13.0 compiles 9,653,400 (epoch e00026815, about 2026-12-05 04:29 UTC;
+# scripts/release.py blocks v5_2=...; R + 1 is not a menu refresh epoch). Another chain reads
 # FUGAL_V5_2_BLOCK. The miner's TD reads it too (the pool version and the starting
 # menu), so its compose carries it (check_safety_invariants.MINER_COMPOSE_BLOCKS).
-FINNEY_V5_2_BLOCK: int | None = None
+FINNEY_V5_2_BLOCK: int | None = 9653400
 _v5_2 = os.getenv("FUGAL_V5_2_BLOCK", "").strip()
 V5_2_BLOCK_ENV: int | None = None
 V5_2_BLOCK_MALFORMED: str | None = None

@@ -257,7 +257,7 @@ container inside a confidential VM.
 | `--v4-challenge` | `0` | Protocol v4 only [PAID when not 0]: the challenge the TD answers each epoch, 0 (none), 500 or 1000 questions (`FUGAL_V4_CHALLENGE`; below) |
 | `--check` | off | Run the startup checks (chain, protocol, v4 options and files, pool, code sandbox, registration), print the `READY:` line and exit (0 when ready); waits for no provisioning, embeds and serves nothing. Every start logs the same line (under v4: the seed, mix and list found, the published-set seed and the reveal it is observed through, the root's hotkey for the first v4 epoch, your proposal and challenge size, and whether the list the image ships allows your proposal) |
 
-### Moving to v0.13.0 (protocol v5.2, block TBD-v52-block, epoch TBD-v52-epoch)
+### Moving to v0.13.0 (protocol v5.2, block 9,653,400, epoch e00026815)
 
 v0.13.0 is one restart: one new miner image and one switch block. Until the
 block the subnet runs exactly as today. From it, the rules below apply.
@@ -1758,7 +1758,7 @@ about your head.
 
 ### A failed model call scores as a wrong answer
 
-> **From protocol v5.2 (v0.13.0, block TBD-v52-block) this changes for the
+> **From protocol v5.2 (v0.13.0, block 9,653,400) this changes for the
 > calls your TD makes as a referee and for coverage.** A failed call counts
 > against the model only when it timed out and at least half of the coldkeys
 > that called that model that epoch also timed out on it; a refused or

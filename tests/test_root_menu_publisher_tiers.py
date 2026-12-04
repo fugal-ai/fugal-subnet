@@ -13,7 +13,12 @@ def test_the_root_publisher_gets_the_gated_reader_params():
     src = inspect.getsource(v)
     i = src.index("publisher = (mp.MenuPublisher(")
     block = src[i:i + 400]
-    assert "params=mr.menu_params_v51(ms.READER_PARAMS, v511_block)" in block
+    # v0.13.0: the publisher reads the node's own reader params, the gated v5.1.1 rules
+    # with the v5.2 re-seed (menu_rules.reseed_params; unchanged while v5.2 is off)
+    assert "params=reader_params" in block
+    j = src.index("    reader_params = mr.reseed_params(")
+    assert "mr.menu_params_v51(ms.READER_PARAMS, v511_block)" in src[j:j + 200]
+    assert src.count("reader_params=reader_params,") == 1      # the node's own reader
 
 
 def test_the_gated_params_open_tiers_from_the_v511_block_and_defaults_do_not():

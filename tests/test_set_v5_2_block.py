@@ -81,3 +81,20 @@ def test_the_shipped_checkout_agrees():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.check() == 0
+
+
+def test_refuses_a_block_whose_next_epoch_is_a_menu_refresh(tmp_path):
+    """v0.13.0 release constraint: R + 1 must not be a menu refresh epoch, or the first
+    refresh after the re-seed reads an empty window and drops every seed pick table."""
+    from fugal_subnet import menu_state
+
+    mod, cfg, _compose, _doc = _load(tmp_path)
+    assert mod.MENU_REFRESH_EPOCHS == menu_state.MENU_REFRESH_EPOCHS
+    bad = (26899 * mod.FINNEY_BLOCKS_PER_EPOCH)            # R = 26899, R + 1 = 26900
+    assert (bad // mod.FINNEY_BLOCKS_PER_EPOCH + 1) % menu_state.MENU_REFRESH_EPOCHS == 0
+    before = cfg.read_text()
+    with pytest.raises(SystemExit, match="refresh"):
+        mod.set_block(bad)
+    assert cfg.read_text() == before
+    mod.set_block(bad - mod.FINNEY_BLOCKS_PER_EPOCH)        # one epoch earlier is fine
+    assert "= 9683280" in cfg.read_text()

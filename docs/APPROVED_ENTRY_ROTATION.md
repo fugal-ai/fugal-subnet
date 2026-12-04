@@ -130,9 +130,12 @@ or every honest miner that reboots onto the new firmware is refused).
    before any miner moves, or the first miner to move is scored as invalid by
    the validators that have not.
 2. **Miners move.** Each miner redeploys onto the new image (`dstack-cloud
-   deploy --delete`), which recreates the instance, discards its data disk and
-   sealed seed, and re-pays the backbone pass (about 5 hours at 4 vCPUs). Then
-   the operator re-provisions over the sealed channel. A miner is unscored
+   deploy --delete`), which recreates the instance and discards its data disk and
+   sealed seed. Nothing is embedded at boot: since protocol v3 the pool's
+   embeddings ship with the image as one pinned file (`neurons/miner.py`,
+   `_load_pinned_embeddings`), so the new instance is ready once it has started
+   and loaded its pool (a fresh disk fetches or builds the v5 pool once, minutes,
+   not hours). Then the operator re-provisions over the sealed channel. A miner is unscored
    for the epochs it is down; nothing in the window changes that, so miners
    should move at a time of their choosing, not all at once.
 3. **Retire the old entry** once no verified proof has carried it for a full

@@ -40,6 +40,8 @@ DOCS = (
     ROOT / "docs" / "HOW_IT_WORKS.md",
 )
 FINNEY_BLOCKS_PER_EPOCH = 360
+# menu_state.MENU_REFRESH_EPOCHS (a test holds them equal; this script reads no package).
+MENU_REFRESH_EPOCHS = 20
 EARLIER = ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK", "FINNEY_V5_1_BLOCK",
            "FINNEY_V5_1_1_BLOCK")
 BLOCK_MARK, EPOCH_MARK = "TBD-v52-block", "TBD-v52-epoch"
@@ -85,6 +87,13 @@ def set_block(new: int) -> None:
     text = CONFIG.read_text(encoding="utf-8")
     if new <= 0 or new % FINNEY_BLOCKS_PER_EPOCH:
         raise SystemExit(f"{new} is not an epoch boundary (a multiple of {FINNEY_BLOCKS_PER_EPOCH})")
+    first = new // FINNEY_BLOCKS_PER_EPOCH
+    if (first + 1) % MENU_REFRESH_EPOCHS == 0:
+        raise SystemExit(
+            f"{new} makes v5.2's first epoch R = {first}, and R + 1 = {first + 1} is a menu "
+            f"refresh epoch (a multiple of {MENU_REFRESH_EPOCHS}): the step writing the menu "
+            "of R + 1 reads no epoch summary from before R, so that refresh would drop every "
+            "seed entry's pick table at once. Choose a block one epoch earlier or later.")
     for name in EARLIER:
         earlier = _compiled(name, text)
         if earlier is not None and new <= earlier:

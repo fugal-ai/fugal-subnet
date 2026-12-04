@@ -1831,6 +1831,37 @@ def check_finney_compose_carries_compiled_blocks(errors: list[str], root: Path |
                     f"from its compose; set {var}={compiled} and re-freeze.")
 
 
+def check_v5_2_image_approved_from_code(errors: list[str], root: Path | None = None,
+                                        cfg=None) -> None:
+    """A release that compiles FINNEY_V5_2_BLOCK must ship a frozen finney
+    compose that sets FUGAL_V5_2_BLOCK to it. From v5.2's first epoch the
+    validator approves, of the entries it takes from the code, only those whose
+    frozen compose carries the block (validator_setup.ApprovedByEpoch, the same
+    functions), so without one every proof from that epoch is refused and the
+    weight burns. A failure at --release (the launch gate), a warning
+    otherwise: between setting the block and freezing the image the compose
+    is legitimately not frozen yet."""
+    import sys
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    block = getattr(cfg, "FINNEY_V5_2_BLOCK", None)
+    if block is None:
+        return
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import validator_setup as vs
+
+    root = ROOT if root is None else Path(root)
+    code = vs.frozen_compose_entries("finney", str(root))
+    if len(vs.before_v5_2_only(code, block, str(root))) == len(code):
+        errors.append(
+            f"no frozen finney compose (deploy/dstack/app-compose.frozen-*-finney.json, not "
+            f"superseded) sets {vs.V5_2_COMPOSE_VARIABLE}={block}, the compiled "
+            "FINNEY_V5_2_BLOCK: from v5.2's first epoch validators on this release approve "
+            "no miner image from the code. Build the image, freeze its compose and commit "
+            "the frozen file (docs/APPROVED_ENTRY_ROTATION.md)")
+
+
 def check_protocol_schedule(errors: list[str], root: Path | None = None, cfg=None, *,
                             signers: bytes | None = None) -> None:
     """The signed protocol schedule (docs/decisions/SIGNED_SCHEDULE.md).
@@ -2485,23 +2516,16 @@ def check_v4_constants_in_digest(errors: list[str]) -> None:
 # variable the miner read kept it on the protocol before); the image is
 # checked to carry every file v4 reads.
 
-_COMPOSE_ENV = re.compile(r"^\s*-?\s*([A-Z][A-Z0-9_]*)\s*[=:]\s*\"?([^\"\s#]*)", re.M)
-
-
 def _compose_environment(compose_text: str) -> dict[str, str]:
-    """The `environment:` entries of a compose (list or mapping form)."""
-    lines, inside, indent = [], False, None
-    for line in compose_text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("environment:"):
-            inside, indent = True, len(line) - len(line.lstrip())
-            continue
-        if inside:
-            if stripped and not stripped.startswith("#") and len(line) - len(line.lstrip()) <= indent:
-                inside = False
-            elif stripped and not stripped.startswith("#"):
-                lines.append(line)
-    return dict(_COMPOSE_ENV.findall("\n".join(lines)))
+    """The `environment:` entries of a compose (list or mapping form): the
+    validator's own parser (validator_setup.compose_environment), which reads
+    each frozen compose's FUGAL_V5_2_BLOCK when it approves entries by epoch."""
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet.validator_setup import compose_environment
+
+    return compose_environment(compose_text)
 
 
 def _chain_block_variables(config_source: str) -> list[tuple[str, str]]:
@@ -3253,6 +3277,7 @@ def main(argv: list[str] | None = None) -> None:
     check_live_composes_are_frozen(errors if args.release else launch_gate)
     check_release_composes_target_v2(errors if args.release else launch_gate)
     check_finney_compose_carries_compiled_blocks(errors)
+    check_v5_2_image_approved_from_code(errors if args.release else launch_gate)
     check_protocol_schedule(errors)
     check_v3_release_pins(errors if args.release else launch_gate)
     check_bootstrap_frame_pinned(errors)

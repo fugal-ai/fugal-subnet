@@ -614,6 +614,9 @@ _V5_NAMES: dict[str, tuple[str, ...]] = {
     "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
     # v0.13.0 (v5.2): a failed call's outcome (call_outcome; from the v5.2 block)
     "fugal_subnet.call_outcome": ("TIMEOUT_SLACK_MS_V5_2", "PROVISIONAL_CALL_DEADLINE_S_V5_2"),
+    # v0.13.0 (v5.2): which frozen composes stay approved from v5.2's first epoch
+    # (validator_setup.ApprovedByEpoch: the compose variable and the compose parser)
+    "fugal_subnet.validator_setup": ("V5_2_COMPOSE_VARIABLE", "_COMPOSE_ENV"),
 }
 # v0.12.0: head format 2, the row-norm caps and the trial (head_v2; from protocol
 # v5.1.1's block, so v5 only, registered by consensus_v5). A v4 epoch loads no
@@ -931,7 +934,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.v2_rebuild": ("4f53cda18c2baa0c", "ff22ecff3f39a026"),
     "fugal_subnet.v2_sync": ("4f53cda18c2baa0c", "4acf1e1289ad1865"),
     "fugal_subnet.v4_replay": ("4acd41d1fd7315e3", "4f53cda18c2baa0c"),
-    "fugal_subnet.validator_setup": ("9af859d9fe09d19f", "4f53cda18c2baa0c"),
+    # v0.13.0 (v5.2): V5_2_COMPOSE_VARIABLE and _COMPOSE_ENV, v5-only names
+    # (NOT_V4), registered by consensus_v5 (the approved set by epoch).
+    "fugal_subnet.validator_setup": ("3e6af21cac727189", "4f53cda18c2baa0c"),
     "neurons.miner": ("cd54bd02c0ef3108", "4f53cda18c2baa0c"),
     # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
     # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,

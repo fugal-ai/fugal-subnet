@@ -6901,6 +6901,24 @@ by referees, referees off their own picks); the TD and verification read it
 from the spec as before (`exam_v5.assigned_cells`), so they need no change
 and a v5 TD answers a v5.1 spec exactly.
 
+### I8 — v5.2: an image is approved by epoch (v0.13.0; from `FINNEY_V5_2_BLOCK`)
+
+A v5 proof binds the menu, the spec and its cells, not the pool version or
+its instruction wording, so an image is what fixes them. From v5.2's first
+epoch R (`v5_rules.first_epoch(v52_block, name="v5.2")`, on the record's
+clock: the epoch whose proofs are verified), a validator checks a proof for
+epoch E against the entries approved for E
+(`validator_setup.ApprovedByEpoch.for_epoch`): an entry taken from a frozen
+compose that does not set `FUGAL_V5_2_BLOCK` to the v5.2 block is approved
+only for E < R; one whose compose carries it is approved for every E.
+Entries named in `FUGAL_TEE_MEASUREMENTS` are not cut (named at startup).
+With no v5.2 block every epoch gets the startup set itself. The fingerprint's
+`approved_entries` keeps the full startup list; the cut is a function of it,
+which of its entries the environment named, the frozen composes (whose hash
+is the entry) and the v5.2 block.
+`retired_apps` only words a refusal. Checks: `tests/test_approved_by_epoch.py`,
+`check_safety_invariants.check_v5_2_image_approved_from_code` (launch gate).
+
 ### v5.1: a vote's cost is the menu price of its attested tokens
 
 From v5.1 (keyed on the vote's epoch) every exam and coverage vote costs

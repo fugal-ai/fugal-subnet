@@ -99,6 +99,10 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     # v0.13.0 (v5.2): a failed call counts against the model only when it timed out:
     # the slack before the deadline and the provisional entry's per-attempt deadline.
     "fugal_subnet.call_outcome": ("TIMEOUT_SLACK_MS_V5_2", "PROVISIONAL_CALL_DEADLINE_S_V5_2"),
+    # v0.13.0 (v5.2): which frozen composes stay approved from v5.2's first epoch
+    # (validator_setup.ApprovedByEpoch): the variable a compose must set to the v5.2
+    # block, and the parser that reads it.
+    "fugal_subnet.validator_setup": ("V5_2_COMPOSE_VARIABLE", "_COMPOSE_ENV"),
     # v0.11.0 (v5.1): a failed call is priced at what it could have produced
     # while it ran (honest_cost.ran_tokens).
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),

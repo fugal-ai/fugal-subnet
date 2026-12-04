@@ -169,6 +169,33 @@ entry. `scripts/check_safety_invariants.py` reports a live compose that no
 frozen app-compose embeds (a warning in CI, a failure with `--release`, the
 launch gate), so an edit after a freeze cannot ship unnoticed.
 
+**From v5.2 (v0.13.0) the switch retires old images by itself.** Since
+v0.6.0 a validator takes its entries from the frozen composes in its checkout
+(`fugal_subnet/validator_setup.py`), so no operator edit retires them. Once a
+release sets the v5.2 block (`scripts/set_v5_2_block.py`: `FINNEY_V5_2_BLOCK`
+and the live compose's `FUGAL_V5_2_BLOCK`), every validator checks each
+epoch's proofs against the entries approved for that epoch
+(`validator_setup.ApprovedByEpoch`):
+
+- an entry from a frozen compose that sets `FUGAL_V5_2_BLOCK` to the compiled
+  block is approved for every epoch, before the switch too, so miners move to
+  the v5.2 image ahead of it at a time of their choosing;
+- an entry from any other frozen compose is approved only for epochs before
+  v5.2's first epoch R, and a proof from it for R or later is refused
+  ("Unapproved application for this epoch", naming the frozen file);
+- an entry the operator names in `FUGAL_TEE_MEASUREMENTS` is not cut. The
+  validator names, at startup, any such entry whose compose lacks the block,
+  and `scripts/fetch_approved_entries.py` prints a note for one: leave old
+  entries out of the environment, the code approves them until R.
+
+With no v5.2 block the set is the one every validator used before, for every
+epoch. What it takes to take effect: the v5.2 image built after the block is
+set, its finney (and test) composes frozen and committed under
+`deploy/dstack/`, and validators on that release before R. The READY line
+then says how many entries are approved from R; none is NOT READY, and
+`scripts/check_safety_invariants.py --release` fails on a release that
+compiles the block without a frozen finney compose carrying it.
+
 ## What must not happen
 
 - **A bare base entry.** `<base>` alone approves any application on the image.

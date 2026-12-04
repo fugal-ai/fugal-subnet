@@ -1121,6 +1121,27 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
 
     gold_answers = {q["question_id"]: q for q in benchmark_pool}
     approved_measurements = set(TEE_APPROVED_MEASUREMENTS)
+    # v0.13.0: each epoch's proofs are checked against the entries approved for
+    # that epoch. From v5.2's first epoch an entry the code approved is kept
+    # only if its frozen compose carries the v5.2 block; with no v5.2 block
+    # every epoch gets `approved_measurements` itself (validator_setup).
+    code_entries = list(setup_summary.get("added", ())) + list(chain_setup["added"])
+    approved_by_epoch = validator_setup.ApprovedByEpoch(
+        approved_measurements, validator_setup.before_v5_2_only(code_entries, v52_block),
+        v52_block)
+    if approved_by_epoch.before_v5_2:
+        logger.info("Approved only for epochs before v5.2's first epoch e%08d (the compose "
+                    "does not set %s=%d): %s", approved_by_epoch.first_epoch,
+                    validator_setup.V5_2_COMPOSE_VARIABLE, v52_block,
+                    "; ".join(sorted(set(approved_by_epoch.before_v5_2.values()))))
+    kept = validator_setup.env_entries_without_v5_2(TEE_APPROVED_MEASUREMENTS, code_entries,
+                                                    v52_block)
+    if kept:
+        logger.warning("FUGAL_TEE_MEASUREMENTS names %s, whose compose does not set %s=%d: it "
+                       "stays approved after v5.2's first epoch because the environment names "
+                       "it. Remove it from FUGAL_TEE_MEASUREMENTS (this release approves its "
+                       "own composes from the code).", "; ".join(sorted(set(kept.values()))),
+                       validator_setup.V5_2_COMPOSE_VARIABLE, v52_block)
 
     # Pinned price table — the consensus cost denominator. Loaded once so every
     # epoch prices against the same rates, and so a missing table fails at
@@ -1282,7 +1303,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         entries=len(TEE_APPROVED_MEASUREMENTS), newest=setup_summary["newest"], v3=v3_status,
         archive=bool(ARCHIVE_ENDPOINTS), collateral=collateral_ok, role=role_name,
         v4=v4_status.found, v4_missing=v4_status.missing, v4_due=v4_status.due,
-        backbone=backbone_ok)
+        backbone=backbone_ok,
+        v52_entries=(None if v52_block is None else
+                     (approved_by_epoch.first_epoch, approved_by_epoch.count_from_v5_2())))
     (logger.info if ready and not v4_status.missing else logger.warning)(ready_text)
 
 
@@ -1399,8 +1422,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             v2_window, v2_seat, v2_rules, v2_copy, v2_window_degraded, gap = got
             v2_gap_until = gap if gap is not None else v2_gap_until
 
-    _log_following(role, epoch_index_for_block(subtensor.get_current_block(), blocks_per_epoch),
-                   len(approved_measurements), v2_seat)
+    _now_epoch = epoch_index_for_block(subtensor.get_current_block(), blocks_per_epoch)
+    _log_following(role, _now_epoch, len(approved_by_epoch.for_epoch(_now_epoch)), v2_seat)
 
     # Protocol v4's menu (fugal_subnet/menu_publish.py): read at every v4
     # boundary from the root's commitment, published by the root, audited by
@@ -1637,7 +1660,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                                    "gap_until": v2_gap_until, "anchor_at": v2_anchor_at,
                                "rules": v2_rules},
                                v2_window=v2_window, published=pub_holder)
-                _log_following(role, epoch_index, len(approved_measurements), v2_seat)
+                _log_following(role, epoch_index, len(approved_by_epoch.for_epoch(epoch_index)),
+                               v2_seat)
 
             # --- COMMITMENTS, pinned to the boundary block ---
             # Read NOW, while the boundary block is seconds old, not after the
@@ -1807,7 +1831,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             checks = _EpochChecks(
                 boundary_block=boundary_block,
                 require_commitment=REQUIRE_COMMITMENT,
-                approved_measurements=approved_measurements,
+                approved_measurements=approved_by_epoch.for_epoch(epoch_index),
+                retired_apps=approved_by_epoch.retired_apps(epoch_index),
                 questions_hash=expected_questions_hash,
                 nonce_hex=nonce_hex,
                 slice_gold=slice_gold,
@@ -2764,6 +2789,9 @@ class _EpochChecks(NamedTuple):
     # Protocol v5: this hotkey's expectation (tee/verify.V5Expected), passed
     # to verify_proof as `v5`; None before v5.
     v5: object | None = None
+    # v0.13.0: {compose hash: why} of entries not approved for this epoch
+    # (validator_setup.ApprovedByEpoch.retired_apps); words the refusal only.
+    retired_apps: dict | None = None
 
 
 class _Checked(NamedTuple):
@@ -2855,6 +2883,7 @@ def _check_response(uid: int, resp, hotkey: str, committed: tuple, registration_
             menu=checks.menu,
             **({"v4": checks.v4} if checks.v4 is not None and checks.v5 is None else {}),
             **({"v5": checks.v5} if checks.v5 is not None else {}),
+            **({"retired_apps": checks.retired_apps} if checks.retired_apps else {}),
         )
     except ImportError:
         raise

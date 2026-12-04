@@ -336,3 +336,99 @@ def test_the_td_session_runs_the_seed_at_R_and_follows_it(monkeypatch, tmp_path)
                                                 R, ms.menu_hash(seed)))
     assert anchor._reveal_anchor(R + 2) == ms.carry(seed)
     assert carried.epoch == R + 2
+
+
+# --- the seed builder (scripts/build_menu_v5_2_seed.py) and the shipped seed ------------------
+
+
+def _builder():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "build_menu_v5_2_seed.py"
+    spec = importlib.util.spec_from_file_location("build_menu_v5_2_seed", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _Lists:
+    def get(self, kind, ref):
+        return fx.ALLOW if (ref.serial, ref.sha256) == (fx.ALLOW.serial, fx.ALLOW.sha256) else None
+
+
+def _page(model, prompt, completion):
+    import json
+
+    return json.dumps({"data": {"id": model, "endpoints": [
+        {"provider_name": "H", "pricing": {"prompt": prompt, "completion": completion}}]}}).encode()
+
+
+def test_the_builder_copies_each_ids_newest_full_entry_and_prices_it_by_the_rule(tmp_path):
+    import json
+
+    b = _builder()
+    old = prev_menu(90)
+    newer = dataclasses.replace(ms.carry(old), serial=old.serial + 1,
+                                entries=tuple(dataclasses.replace(e, mean_out=e.mean_out + 7)
+                                              for e in old.entries),
+                                coldkey_cooldowns=(ms.ColdkeyCooldown("5Fsome-coldkey", 300),))
+    joined = fx.provisional(newer, "lab-c/model-new", "high")
+    menus = tmp_path / "reveals"
+    menus.mkdir()
+    for i, st in enumerate((old, newer, joined)):
+        (menus / f"{i}.json").write_text(json.dumps({"menu_next": ms.canonical_json(st).decode()}))
+    pages = tmp_path / "pages"
+    pages.mkdir()
+    for model, p in (("lab-a/model-one", ("0.0000002", "0.0000008")),
+                     ("lab-b/model-two", ("0.000001", "0.000004"))):
+        (pages / f"{model.replace('/', '__')}.json").write_bytes(_page(model, *p))
+    models = tmp_path / "models.txt"
+    models.write_text("lab-a/model-one\nlab-b/model-two\n")
+    snap = tmp_path / "listing.json"
+    snap.write_text(b.snapshot(str(pages), ["lab-a/model-one", "lab-b/model-two"], "T"))
+    ids = [HIGH_ID, "lab-b/model-two", "lab-c/model-new@high", "lab-z/never@low"]
+    seed, refused, notes = b.build(ids, b.read_menus(str(menus)), b.read_listing(str(snap)),
+                                   epoch=200, lists=_Lists())
+    assert [r.split(":")[0] for r in refused] == ["lab-c/model-new@high", "lab-z/never@low"]
+    assert seed.ids() == (HIGH_ID, "lab-b/model-two")
+    high = seed.entry(HIGH_ID)
+    assert (high.price_in, high.price_out) == (200_000, 800_000)
+    assert high.mean_out == newer.entry(HIGH_ID).mean_out             # the newest full entry
+    assert (high.proposer, high.explore_pairs, high.joined_epoch, seed.serial) == ("", 0, 0, 0)
+    assert seed.retired == old.retired and seed.coldkey_cooldowns == ()
+    assert any("1 would still refuse a join after e200" in n for n in notes)
+    # The same inputs give the same bytes.
+    again = b.build(ids, b.read_menus(str(menus)), b.read_listing(str(snap)), lists=_Lists())[0]
+    assert ms.canonical_json(again) == ms.canonical_json(seed)
+
+
+HIGH_ID = "lab-a/model-one@high"
+
+
+def test_the_shipped_seed_is_a_start_the_readers_take_and_priced_by_the_rule(monkeypatch):
+    import json
+    from pathlib import Path
+
+    from fugal_subnet import ra_pricing
+
+    root = Path(__file__).resolve().parents[1]
+    shipped = root / "fugal_subnet" / "routing_data" / "menu_v5_2_seed.json"
+    assert shipped.read_bytes() == (root / "data" / "menu_v5_2_seed.json").read_bytes()
+    monkeypatch.setattr(ms, "RESEED_PATH", shipped)
+    monkeypatch.setattr(ms, "READER_PARAMS", ms.MenuParams(mix=(("any", 1),),
+                                                           min_category_accuracy_bp=0))
+    seed = ms.reseed_state(26870)
+    assert seed.serial == 0 and not seed.provisional and not seed.coldkey_cooldowns
+    assert all(e.proposer == "" and not e.provisional for e in seed.entries)
+    assert ms.MENU_MIN_ENTRIES <= len(seed.entries) <= ms.MENU_CAP
+    assert ms.check_caps(seed) is None
+    allow = mp.ListBook(None).get(mr.KIND_MENU_ALLOWLIST, seed.labs)
+    assert allow is not None and ms.check_rules(seed, allow) is None
+    listing = json.loads((root / "data" / "observations" /
+                          "openrouter_endpoints_2026-12-04.json").read_text(encoding="utf-8"))
+    pages = {p["model"]: p["raw"].encode("utf-8") for p in listing["pages"]}
+    for e in seed.entries:
+        got = ra_pricing.rule_price(e.model, ra_pricing.endpoints_of_page(pages[e.model], e.model))
+        assert (e.price_in, e.price_out) == (got.price_in, got.price_out), e.id
+    assert not {r.id for r in seed.retired} & set(seed.ids())

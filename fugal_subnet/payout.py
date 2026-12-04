@@ -53,6 +53,7 @@ def seat_weights(
     shares: Sequence[float],
     paid_fraction: float,
     burn_uid: int,
+    empty_to_champion: bool = True,
 ) -> tuple[list[int], list[float]]:
     """The v2 weight vector: (uids, weights), summing to 1, unpaid weight to burn_uid.
 
@@ -60,6 +61,11 @@ def seat_weights(
     empty); `history` the former champions, most recent first. `serving_uid`
     maps each head verified this epoch to the UID that served it; `eligible`
     is the set of those heads that pass the gates.
+
+    `empty_to_champion` (default True: v2, v4 and v5 before protocol v5.2): a
+    seat that is empty or not payable gives its share to the paid champion.
+    False (v5.2, seat_v5.weights): that share burns, so each seat is paid
+    only its own share; the shares and `paid_fraction` are unchanged.
     """
     validate_seat_shares(shares)
     paid_fraction = min(1.0, max(0.0, float(paid_fraction)))
@@ -86,7 +92,7 @@ def seat_weights(
     for i, h in enumerate(seats):
         share = paid_fraction * float(shares[i])
         uid = paying(h)
-        target = uid if uid is not None else champion_uid
+        target = uid if uid is not None or not empty_to_champion else champion_uid
         if target is None:
             continue  # burns
         weights[target] = weights.get(target, 0.0) + share

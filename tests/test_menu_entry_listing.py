@@ -126,7 +126,7 @@ def test_another_labs_model_on_a_marked_host_must_pin_a_quantization(model, tag)
 def test_the_draft_marks_each_host_for_the_labs_it_serves_first_party():
     allow = _draft()
     assert allow.first_party_dict() == {
-        "amazon": ["amazon-bedrock"],
+        "amazon": ["amazon-bedrock", "amazon-bedrock/global", "amazon-bedrock/us"],
         "anthropic": ["amazon-bedrock", "google-vertex/global"],
         "google": ["google-ai-studio", "google-vertex/global", "google-vertex/us"],
         "meta": ["google-vertex/global"],

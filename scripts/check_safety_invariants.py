@@ -388,8 +388,14 @@ PINNED_LIST_SIGNERS_SHA256 = (
 #       (30 hosts); labs and first-party marks unchanged. Additions only: no
 #       entry or proposal it refuses that serial 1 accepted. Adopted from the
 #       root's reveal at the menu lag.
+#   menu_allowlist.json 93e3252a...  2026-12-04, v0.13.0: serial 3, signed by
+#       release@fugalai.com (owner approved 12-04): hosts + amazon-bedrock/global,
+#       amazon-bedrock/us (Amazon's own Bedrock hosts, both also first-party
+#       for amazon), deepseek, moonshotai, z-ai (each lab's own host): 35
+#       hosts; labs and tiers unchanged. Additions only: no entry or proposal
+#       it refuses that serial 2 accepted. The v5.2 seed names it.
 PINNED_SIGNED_LISTS_SHA256: dict[str, str | None] = {
-    "menu_allowlist.json": "8e8916e51f1b644849dd6c12b73d85e7e3f90267c06f0c2ad9cad6d5a2243da0",
+    "menu_allowlist.json": "93e3252ac9b823ab88cf4c2e8d77c0048cc5a4dbaf8399d2388fe8d96a69b3a6",
     "device_list.json": None,
 }
 

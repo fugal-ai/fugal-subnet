@@ -38,7 +38,8 @@ def test_a_list_without_tiers_is_format_2_byte_for_byte_and_one_with_is_format_3
     lst, raw3 = _list(2, ["host-g/flex"])
     assert b'"format": 3' in raw3 and lst.tiers == frozenset({"host-g/flex"})
     shipped = (mr.SIGNED_LISTS_DIR / "menu_allowlist.json").read_bytes()
-    # v0.12.2 ships serial 2 (format 3), whose only tier is Gemini's flex on AI Studio.
+    # Serial 2 (v0.12.2) and serial 3 (v0.13.0) are format 3; the only tier is Gemini's
+    # flex on AI Studio.
     assert mr.parse_unsigned_list(shipped, mr.KIND_MENU_ALLOWLIST).tiers == frozenset(
         {"google-ai-studio/flex"})
 

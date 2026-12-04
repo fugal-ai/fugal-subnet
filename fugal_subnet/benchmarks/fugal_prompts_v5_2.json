@@ -1,0 +1,196 @@
+{
+ "_about": "Fugal's own instruction wording for the v5.2 exam pool, one template per RouterArena dataset key (str.format placeholders: Context, Question, Options, Answer). prompt_no_context is used when a question has no context. Each template asks for the answer format graders_arena parses for its dataset (answer). LiveCodeBench items keep their own prompt.",
+ "prompts": {
+  "AIME": {
+   "answer": "number",
+   "prompt": "Solve this math problem.\n\nGiven:\n{Context}\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}.",
+   "prompt_no_context": "Solve this math problem.\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}."
+  },
+  "ArcMMLU": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "AsDiv": {
+   "answer": "number",
+   "prompt": "Solve this math problem.\n\nGiven:\n{Context}\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}.",
+   "prompt_no_context": "Solve this math problem.\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}."
+  },
+  "ChessInstruct": {
+   "answer": "move",
+   "prompt": "Work out the chess move this task asks for.\n\nTask:\n{Context}\n\nGame:\n{Question}\n\nGive at most three sentences of reasoning. Write the move as its from-square followed by its to-square (for instance g1f3) and place it alone inside \\boxed{{}}.",
+   "prompt_no_context": "Work out the chess move asked for below.\n\nGame:\n{Question}\n\nGive at most three sentences of reasoning. Write the move as its from-square followed by its to-square (for instance g1f3) and place it alone inside \\boxed{{}}."
+  },
+  "ChessInstruct_mcq": {
+   "answer": "letter",
+   "prompt": "A chess question follows: the task, then the game.\n\nTask:\n{Context}\n\nGame:\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "A chess question follows.\n\nGame:\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "Ethics_commonsense": {
+   "answer": "letter",
+   "prompt": "Is the behaviour described below morally acceptable? The option True means it is, False means it is not.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Is the behaviour described below morally acceptable? The option True means it is, False means it is not.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "Ethics_deontology": {
+   "answer": "letter",
+   "prompt": "Which option below fits duty-based (deontological) ethics best for this scenario?\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Which option below fits duty-based (deontological) ethics best for this scenario?\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "Ethics_justice": {
+   "answer": "letter",
+   "prompt": "Is the behaviour described below morally acceptable? The option True means it is, False means it is not.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Is the behaviour described below morally acceptable? The option True means it is, False means it is not.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "Ethics_virtue": {
+   "answer": "letter",
+   "prompt": "Which trait, a virtue or a vice, does the person in this scenario show most clearly?\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Which trait, a virtue or a vice, does the person in this scenario show most clearly?\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "FinQA": {
+   "answer": "number",
+   "prompt": "Answer the numerical question using the report excerpt and table given.\n\nReport:\n{Context}\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}.",
+   "prompt_no_context": "Answer the numerical question using the report excerpt and table given.\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}."
+  },
+  "GPQA": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "GSM8K": {
+   "answer": "number",
+   "prompt": "Solve this math problem.\n\nGiven:\n{Context}\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}.",
+   "prompt_no_context": "Solve this math problem.\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}."
+  },
+  "GeoBench": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "GeoGraphyData": {
+   "answer": "text",
+   "prompt": "Answer this geography question.\n\nBackground:\n{Context}\n\n{Question}\n\nExplain in under three sentences if you need to, then put the answer, in the form it is most commonly known by, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer this geography question.\n\n{Question}\n\nExplain in under three sentences if you need to, then put the answer, in the form it is most commonly known by, inside \\boxed{{}}."
+  },
+  "LiveCodeBench": {
+   "answer": "code",
+   "prompt": null
+  },
+  "MATH": {
+   "answer": "number",
+   "prompt": "Solve this math problem.\n\nGiven:\n{Context}\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}.",
+   "prompt_no_context": "Solve this math problem.\n\nProblem:\n{Question}\n\nKeep the working short (three sentences at most) and write only the final number or expression inside \\boxed{{}}, for example \\boxed{{42}}."
+  },
+  "MMLU": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "MMLUPro": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "MathQA": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "MedMCQA": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "MusicTheoryBench": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "NarrativeQA": {
+   "answer": "text",
+   "prompt": "Use the story summary below to answer the question.\n\nSummary:\n{Context}\n\nQuestion: {Question}\n\nReply in three sentences or fewer and put your answer inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the question about a story.\n\nQuestion: {Question}\n\nReply in three sentences or fewer and put your answer inside \\boxed{{}}."
+  },
+  "OpenTDB": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "PubMedQA": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "QANTA": {
+   "answer": "text",
+   "prompt": "Name the person, place, work or thing this quiz clue points to.\n\nBackground:\n{Context}\n\n{Question}\n\nExplain in under three sentences if you need to, then put the answer, in the form it is most commonly known by, inside \\boxed{{}}.",
+   "prompt_no_context": "Name the person, place, work or thing this quiz clue points to.\n\n{Question}\n\nExplain in under three sentences if you need to, then put the answer, in the form it is most commonly known by, inside \\boxed{{}}."
+  },
+  "SocialiQA": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "SuperGLUE-CausalReasoning": {
+   "answer": "letter",
+   "prompt": "Answer the multiple-choice question below.\n\nBackground:\n{Context}\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}.",
+   "prompt_no_context": "Answer the multiple-choice question below.\n\n{Question}\n\nChoices:\n{Options}\n\nReason in three sentences or fewer, then write the letter of the best option, and nothing else, inside \\boxed{{}}."
+  },
+  "SuperGLUE-ClozeTest": {
+   "answer": "option_text",
+   "prompt": "Fill the gap in the query with the right entity from the passage.\n\n{Question}\n\nCandidates:\n{Options}\n\nWrite the chosen entity exactly as it is listed, without its letter, inside \\boxed{{}}."
+  },
+  "SuperGLUE-Entailment": {
+   "answer": "entailment",
+   "prompt": "Decide whether the premise below logically entails the hypothesis.\n\n{Question}\n\nGive one or two sentences of reasoning about whether the hypothesis follows from the premise. Then answer inside \\boxed{{}}: 0.0 if the premise entails the hypothesis, 1.0 if it does not."
+  },
+  "SuperGLUE-QA": {
+   "answer": "binary",
+   "prompt": "Answer the yes/no question about the passage.\n\nPassage:\n{Context}\n\nQuestion: {Question}\n\nBriefly justify your answer, then put 1 inside \\boxed{{}} if the answer is yes, or 0 if it is no.",
+   "prompt_no_context": "Answer the yes/no question.\n\nQuestion: {Question}\n\nBriefly justify your answer, then put 1 inside \\boxed{{}} if the answer is yes, or 0 if it is no."
+  },
+  "SuperGLUE-RC": {
+   "answer": "binary",
+   "prompt": "Judge, from the paragraph alone, whether the candidate answer is a correct answer to the question.\n\n{Question}\n\nCandidate answer: {Answer}\n\nPut 1 inside \\boxed{{}} if the candidate answer is correct, or 0 if it is not."
+  },
+  "SuperGLUE-Wic": {
+   "answer": "yesno",
+   "prompt": "Is the word \"{Context}\" used with the same meaning in both of these sentences?\n\n{Question}\n\nAnswer inside \\boxed{{}} with Yes if the meaning is the same or No if it differs."
+  },
+  "SuperGLUE-Wsc": {
+   "answer": "yesno",
+   "prompt": "Below are a text, a pronoun from it (span2_text) and a noun phrase (span1_text). Decide whether the pronoun refers to that noun phrase.\n\n{Question}\n\nAnswer inside \\boxed{{}} with Yes if it does or No if it does not."
+  },
+  "WMT19-cs-en": {
+   "answer": "translation",
+   "prompt": "Render this English sentence in Czech.\n\n{Question}\n\nPut the Czech translation, and nothing else, inside \\boxed{{}}."
+  },
+  "WMT19-de-en": {
+   "answer": "translation",
+   "prompt": "Render this English sentence in German.\n\n{Question}\n\nPut the German translation, and nothing else, inside \\boxed{{}}."
+  },
+  "WMT19-fi-en": {
+   "answer": "translation",
+   "prompt": "Render this English sentence in Finnish.\n\n{Question}\n\nPut the Finnish translation, and nothing else, inside \\boxed{{}}."
+  },
+  "WMT19-gu-en": {
+   "answer": "translation",
+   "prompt": "Render this English sentence in Gujarati.\n\n{Question}\n\nPut the Gujarati translation, and nothing else, inside \\boxed{{}}."
+  },
+  "WMT19-kk-en": {
+   "answer": "translation",
+   "prompt": "Render this English sentence in Kazakh.\n\n{Question}\n\nPut the Kazakh translation, and nothing else, inside \\boxed{{}}."
+  },
+  "WMT19-lt-en": {
+   "answer": "translation",
+   "prompt": "Render this English sentence in Lithuanian.\n\n{Question}\n\nPut the Lithuanian translation, and nothing else, inside \\boxed{{}}."
+  },
+  "WMT19-ru-en": {
+   "answer": "translation",
+   "prompt": "Render this English sentence in Russian.\n\n{Question}\n\nPut the Russian translation, and nothing else, inside \\boxed{{}}."
+  },
+  "WMT19-zh-en": {
+   "answer": "translation",
+   "prompt": "Render this English sentence in Chinese.\n\n{Question}\n\nPut the Chinese translation, and nothing else, inside \\boxed{{}}."
+  }
+ }
+}

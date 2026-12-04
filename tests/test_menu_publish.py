@@ -1087,3 +1087,31 @@ def test_the_window_fill_takes_the_sync_ledger_and_a_pruned_read_only_leaves_an_
     with pytest.raises(ConnectionError):
         seen["sha_of"](102)
     assert source(102) is None                              # unfilled, not an error
+
+
+# --- v5.2: the root's reveal names the rule prices and their listing ----------------------------
+
+
+def test_rule_events_name_the_listing_and_are_absent_without_rule_prices():
+    from fugal_subnet import ra_pricing
+
+    page = json.dumps({"data": {"id": "lab-a/model-one", "endpoints": [
+        {"provider_name": "H", "pricing": {"prompt": "0.0000001", "completion": "0.0000004"}}]}})
+    got = ra_pricing.read_rule_prices(["lab-a/model-one"], lambda m: page.encode())
+    with_prices = fx.inputs(rule_prices=got.prices, rule_listing=got.document)
+    events = mp.rule_events(with_prices)
+    assert events == [[mp.RULE_LISTING_EVENT, got.listing_sha256, "1 models"],
+                      [mp.RULE_PRICE_EVENT, "lab-a/model-one", "100000/400000"]]
+    assert mp.rule_listing_of_events(events) == got.listing_sha256
+    assert mp.rule_events(fx.inputs()) == [] and mp.rule_events(None) == []
+    assert mp.rule_listing_of_events([["rule_listing", "zz", ""]]) is None
+    result = ms.step_detail(fx.state(), fx.inputs(), fx.PARAMS)
+    plain = mp.root_reveal_fields(fx.state(), result, fx.state(), mp.ListBook(None, shipped=False),
+                                  (101, ms.menu_hash(fx.state())))
+    priced = mp.root_reveal_fields(fx.state(), result, fx.state(),
+                                   mp.ListBook(None, shipped=False),
+                                   (101, ms.menu_hash(fx.state())), inputs=with_prices)
+    assert priced[mp.REVEAL_EVENTS] == plain[mp.REVEAL_EVENTS] + events
+    assert {k: v for k, v in priced.items() if k != mp.REVEAL_EVENTS} == {
+        k: v for k, v in plain.items() if k != mp.REVEAL_EVENTS}
+    assert mp.listing_object(7, got.listing_sha256) == f"7/rule_listings/{got.listing_sha256}.json"

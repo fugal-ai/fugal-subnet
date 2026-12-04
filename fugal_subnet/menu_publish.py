@@ -72,6 +72,10 @@ REVEAL_NEXT, REVEAL_NEXT_HASH, REVEAL_EVENTS, REVEAL_LISTS, REVEAL_AUDIT = MENU_
 REVEAL_SUMMARY = MENU_SUMMARY_FIELD
 
 LIST_KINDS = (mr.KIND_MENU_ALLOWLIST, mr.KIND_DEVICE_LIST)
+# v5.2: the events of the root's reveal that name the rule prices its step
+# used (StepInputs.rule_prices) and the listing document they come from
+# (ra_pricing.rule_document), put in the store under `listing_object`.
+RULE_LISTING_EVENT, RULE_PRICE_EVENT = "rule_listing", "rule_price"
 # One publication's uploads and read-backs together, in seconds: past it the
 # hash stays out of the commitment and the menu carries. Every single call is
 # bounded by the store's own timeout as well.
@@ -976,14 +980,65 @@ def menu_from_field(field, epoch_id: str, menu_bytes: Callable[[str], bytes | No
     return rebuilt
 
 
+def listing_object(netuid: int, sha256: str) -> str:
+    """The store name of a rule listing document (v5.2), by its sha256."""
+    return f"{int(netuid)}/rule_listings/{ms._hex64(sha256, 'the listing hash')}.json"
+
+
+def fetch_rule_listing(sha256: str, *, bucket: str | None, netuid: int, mirrors=None,
+                       timeout: float = reveal_sync.REQUEST_TIMEOUT_S, opener=None) -> bytes | None:
+    """The root's rule listing document with `sha256`, checked against it, from
+    the root's bucket or a mirror; None when none serves it."""
+    from fugal_subnet import ra_pricing
+
+    return reveal_sync.fetch_object(listing_object(netuid, sha256), bucket=bucket,
+                                    mirrors=mirrors, limit=ra_pricing.MAX_DOCUMENT_BYTES,
+                                    timeout=timeout, opener=opener,
+                                    check=lambda b: hashlib.sha256(b).hexdigest() == sha256)
+
+
+def rule_events(inputs: ms.StepInputs | None) -> list[list[str]]:
+    """The reveal events naming the rule prices a step was given (v5.2): one
+    `rule_listing` event with the sha256 of the listing document and how many
+    models it prices, then one `rule_price` event a model ("in/out",
+    picodollars per token). [] when it was given none."""
+    if inputs is None or inputs.rule_prices is None or inputs.rule_listing is None:
+        return []
+    h = hashlib.sha256(bytes(inputs.rule_listing)).hexdigest()
+    return ([[RULE_LISTING_EVENT, h, f"{len(inputs.rule_prices)} models"]]
+            + [[RULE_PRICE_EVENT, m, f"{p[0]}/{p[1]}"]
+               for m, p in sorted(inputs.rule_prices.items())])
+
+
+def rule_listing_of_events(events) -> str | None:
+    """The sha256 of the rule listing document a root reveal's menu events
+    name, or None."""
+    for e in events if isinstance(events, list) else ():
+        if isinstance(e, list) and len(e) == 3 and e[0] == RULE_LISTING_EVENT:
+            try:
+                return ms._hex64(e[1], "the listing hash")
+            except ValueError:
+                return None
+    return None
+
+
+def rule_listing_of_reveal(reveal) -> str | None:
+    """`rule_listing_of_events` of a root reveal's menu events."""
+    return rule_listing_of_events(reveal.get(REVEAL_EVENTS) if isinstance(reveal, Mapping)
+                                  else None)
+
+
 def root_reveal_fields(ran_on: ms.MenuState, result: ms.StepResult, start: ms.MenuState,
-                       lists: ListBook, source: tuple[int, str]) -> dict:
+                       lists: ListBook, source: tuple[int, str],
+                       inputs: ms.StepInputs | None = None) -> dict:
     """What the root adds to reveal k: the menu epoch k ran on, `menu_next`
     (MenuState(k + MENU_LAG) as its canonical document, ASCII, exactly the
     bytes that are hashed and committed), its hash, the step's events in the
     step's order, and every signed list the new menu names that `start`
     (the menu it was stepped from) did not, with its bytes and signature, so
-    the reveal is one more source for them."""
+    the reveal is one more source for them. v5.2: the rule prices the step
+    was given (`inputs`), named by events after the step's (`rule_events`).
+    """
     raw = ms.canonical_json(result.state)
     named = []
     for kind, new, old in ((mr.KIND_MENU_ALLOWLIST, result.state.labs, start.labs),
@@ -999,7 +1054,8 @@ def root_reveal_fields(ran_on: ms.MenuState, result: ms.StepResult, start: ms.Me
         MENU_FIELD: menu_field(ran_on, source),
         REVEAL_NEXT: raw.decode("ascii"),
         REVEAL_NEXT_HASH: hashlib.sha256(raw).hexdigest(),
-        REVEAL_EVENTS: [[e.kind, e.subject, e.detail] for e in result.events],
+        REVEAL_EVENTS: [[e.kind, e.subject, e.detail] for e in result.events]
+        + rule_events(inputs),
         REVEAL_LISTS: named,
     }
 
@@ -1134,8 +1190,12 @@ class MenuPublisher:
 
     def __init__(self, *, netuid: int, store, held: Callable[[int], ms.MenuState | None],
                  lists: ListBook, params: ms.MenuParams | None = None,
-                 budget_s: float = PUBLISH_BUDGET_S, clock: Callable[[], float] = time.monotonic):
+                 budget_s: float = PUBLISH_BUDGET_S, clock: Callable[[], float] = time.monotonic,
+                 listing_bytes: Callable[[str], bytes | None] | None = None):
         self.netuid, self.store, self.held, self.lists = int(netuid), store, held, lists
+        # v5.2: the bytes of a rule listing document the reveal names, by its
+        # sha256 (MenuBook.bytes_of: MenuNode.root_step keeps them).
+        self.listing_bytes = listing_bytes
         self.params, self.budget_s, self.clock = params, float(budget_s), clock
         self._sources_put: set[str] = set()
 
@@ -1216,6 +1276,17 @@ class MenuPublisher:
         # valid signature for the same list serves that one, and readers
         # verify whatever signature they get, so any that verifies will do.
         objects = [(reveal_sync.menu_object(self.netuid, menu_hash), raw, same(raw))]
+        listing = rule_listing_of_events(reveal.get(REVEAL_EVENTS))
+        if listing is not None:
+            # v5.2: the listing the step's rule prices came from, so a
+            # follower's audit recomputes them. Published before the commit
+            # like the menu: a menu whose inputs cannot be had is not committed.
+            doc = self.listing_bytes(listing) if self.listing_bytes is not None else None
+            if doc is None or hashlib.sha256(doc).hexdigest() != listing:
+                logger.error("Menu of reveal %s not committed: this node does not hold the rule "
+                             "listing %s its step priced from", epoch_id, listing[:16])
+                return None
+            objects.append((listing_object(self.netuid, listing), doc, same(doc)))
         for kind, new, old in ((mr.KIND_MENU_ALLOWLIST, state.labs, previous.labs),
                                (mr.KIND_DEVICE_LIST, state.devices, previous.devices)):
             if new == old or new.serial == 0:
@@ -1304,6 +1375,14 @@ class MenuNode:
         self.lag = (reader_params or ms.READER_PARAMS).menu_lag
         self._inputs: dict[int, Inputs] = {}
         self._rebuilt: dict[int, tuple[int, ...]] = {}
+        # v5.2: (k, the StepInputs) of the root's newest step, for its reveal's
+        # rule events; and, on a follower, the sha256 of the rule listing the
+        # root's reveal k names (`root_rule_listing(k)`, rule_listing_of_reveal)
+        # and where its bytes come from (`fetch_listing(sha256)`,
+        # fetch_rule_listing), read by `audit`.
+        self.root_inputs: tuple[int, ms.StepInputs] | None = None
+        self.root_rule_listing: Callable[[int], str | None] | None = None
+        self.fetch_listing: Callable[[str], bytes | None] | None = None
         # (k, menu hash[, source epoch, source hash]) of the newest root reveal
         # verified at an epoch's boundary (read_root_anchor), or None: where a
         # walk that met a pruned link re-anchors (`_anchor`). None: never.
@@ -1541,12 +1620,17 @@ class MenuNode:
         if start is None:
             return None
         try:
-            result = ms.step_detail(start, _inputs_for(inputs, start), self.step_params)
+            given = _inputs_for(inputs, start)
+            result = ms.step_detail(start, given, self.step_params)
         except Exception as e:  # noqa: BLE001 - no step this epoch, never a failed epoch
             logger.error("The menu step for %s failed (%s); no menu change is published with "
                          "it", epoch_id_for_block(k), e)
             return None
         self.book.keep_bytes(ms.canonical_json(result.state))
+        if given.rule_listing is not None and given.rule_prices is not None:
+            # v5.2: kept for the publisher, which puts it in the store with the menu.
+            self.book.keep_bytes(bytes(given.rule_listing))
+        self.root_inputs = (int(k), given)
         return result, start
 
     # Every other validator ------------------------------------------------------
@@ -1564,6 +1648,42 @@ class MenuNode:
         for old in [e for e in self._inputs if e < int(k) - self.lag - 1]:
             del self._inputs[old]
             self._rebuilt.pop(old, None)
+
+    def _with_root_rule_prices(self, given: ms.StepInputs, k: int, epoch: int,
+                               out: dict) -> ms.StepInputs:
+        """v5.2: this validator's step inputs for scored epoch k with the rule
+        prices the root's step used, recomputed here (ra_pricing.
+        prices_from_document) from the listing document the root's reveal k
+        names (`root_rule_listing`), its bytes from this node's copy or
+        `fetch_listing`, checked against that sha256. A live listing cannot
+        be read again as the root read it; its document can. Without one the
+        step runs with no rule prices, as the root's did when it named none,
+        and the audit says why (`rule_listing`)."""
+        from fugal_subnet import ra_pricing
+
+        params = self.step_params
+        if (given.rule_prices is not None or params is None or not params.v52(epoch)
+                or self.root_rule_listing is None):
+            return given
+        try:
+            h = self.root_rule_listing(k)
+            if h is None:
+                return given
+            raw = self.book.bytes_of(h)
+            if raw is None and self.fetch_listing is not None:
+                got = self.fetch_listing(h)
+                if got is not None and hashlib.sha256(got).hexdigest() == h:
+                    raw = got
+                    self.book.keep_bytes(got)
+        except Exception as e:  # noqa: BLE001 - no listing: audited without rule prices
+            out["rule_listing"] = f"not read ({type(e).__name__}); audited with no rule prices"
+            return given
+        if raw is None:
+            out["rule_listing"] = f"{h}: no bytes; audited with no rule prices"
+            return given
+        out["rule_listing"] = h
+        return dataclasses.replace(given, rule_prices=ra_pricing.prices_from_document(raw),
+                                   rule_listing=raw)
 
     def audit(self, read: MenuRead) -> dict:
         """`menu_audit` for the epoch `read` is of: this validator's own step
@@ -1604,7 +1724,8 @@ class MenuNode:
                           if inputs is None else "this validator held no menu for the epoch before")
             return out
         try:
-            own = ms.step_detail(start, _inputs_for(inputs, start), self.step_params).state
+            given = self._with_root_rule_prices(_inputs_for(inputs, start), k, epoch, out)
+            own = ms.step_detail(start, given, self.step_params).state
         except Exception as e:  # noqa: BLE001 - an audit that cannot run decides nothing
             out.update(differences=None, why=f"this validator's own step failed ({e})")
             return out
@@ -1682,7 +1803,9 @@ def epoch_reveal_fields(node: MenuNode, read: MenuRead, *, k: int, inputs: Input
                    if inputs is not None else None)
             if got is None:
                 return plain
-            out = root_reveal_fields(read.state, got[0], got[1], node.lists, source)
+            given = node.root_inputs
+            out = root_reveal_fields(read.state, got[0], got[1], node.lists, source,
+                                     inputs=given[1] if given and given[0] == k else None)
             if summary is not None:
                 out[REVEAL_SUMMARY] = summary
             return out

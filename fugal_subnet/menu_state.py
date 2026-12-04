@@ -2222,7 +2222,8 @@ def _keyed(items, key, what: str) -> dict:
 
 
 def _price_and_limit(req: Entry, reads: Mapping[tuple[str, str], HostRead], *,
-                     min_voters: int) -> tuple[int, int, int] | None:
+                     min_voters: int, rule: tuple[int, int] | None = None
+                     ) -> tuple[int, int, int] | None:
     """(price_in, price_out, max_tokens) of a request already in the state
     from its hosts' voted reads, or None for "no change": the price of the
     dearer pinned host (the higher input price and the higher output price
@@ -2230,7 +2231,17 @@ def _price_and_limit(req: Entry, reads: Mapping[tuple[str, str], HostRead], *,
     answer limit over the listed ones (`menu_rules.answer_limit(on_menu=True)`). Every pinned host needs a read
     with enough voters. A host the reads show as no longer listed is skipped,
     provided another is listed; with none listed nothing changes, and the
-    health rule retires the entry if that lasts."""
+    health rule retires the entry if that lasts.
+
+    v5.2 (`rule`, the model's price by RouterArena's rule: `StepInputs.
+    rule_prices`): the price is the rule price, within the price step, a 0
+    keeping the price it has; the answer limit is the reads' as above, or the
+    entry's own when the reads do not decide it."""
+    if rule is not None:
+        got = _price_and_limit(req, reads, min_voters=min_voters)
+        return (price_step(rule[0] or req.price_in, req.price_in),
+                price_step(rule[1] or req.price_out, req.price_out),
+                req.max_tokens if got is None else got[2])
     got = []
     for host in req.provider_order:
         r = reads.get((req.model, host))
@@ -2247,6 +2258,37 @@ def _price_and_limit(req: Entry, reads: Mapping[tuple[str, str], HostRead], *,
     return (price_in, price_out,
             menu_rules.answer_limit(req.provider_order, {r.host: r.limit for r in listed},
                                     on_menu=True))
+
+
+def _rule_prices(inputs: StepInputs, params: MenuParams, new_epoch: int
+                 ) -> dict[str, tuple[int, int]]:
+    """{model: (price_in, price_out)} the step prices by: the inputs' rule
+    prices (v5.2, `params.v52(new_epoch)`), checked; {} otherwise, and then
+    every price comes from the endpoint votes as before."""
+    got = inputs.rule_prices
+    if got is None or not params.v52(new_epoch):
+        return {}
+    if not isinstance(got, Mapping):
+        raise ValueError("step inputs: rule prices are {model: (price_in, price_out)}")
+    out = {}
+    for model in sorted(got):
+        _str(model, "rule price model")
+        p = got[model]
+        if not isinstance(p, (tuple, list)) or len(p) != 2:
+            raise ValueError(f"rule price of {model}: (price_in, price_out)")
+        out[model] = (_int(p[0], f"rule price of {model}: in"),
+                      _int(p[1], f"rule price of {model}: out"))
+    return out
+
+
+def rule_prices_needed(start: MenuState, k: int, params: MenuParams) -> bool:
+    """Whether the step for scored epoch `k` from `start` reads rule prices
+    (v5.2): it is under v5.2 and it refreshes, or decides a provisional
+    entry (which then takes its rule price, `_made_full`). The root reads the
+    listing only then (ra_pricing.read_rule_prices)."""
+    new_epoch = start.epoch + 1
+    return params.v52(new_epoch) and (refresh_due(new_epoch, params) or any(
+        e.provisional and e.joined_epoch <= int(k) for e in start.entries))
 
 
 def price_step(new: int, old: int) -> int:
@@ -2422,13 +2464,16 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
             raise ValueError(f"the step needs the device list in force (serial {devices.serial}, "
                              f"{devices.sha256[:16]}) or a newer one, not serial {new.serial}")
 
-    # 2. Prices and answer limits, for every entry.
+    # 2. Prices and answer limits, for every entry. v5.2: the model's rule
+    # price when the root read one (`_rule_prices`).
     for r in inputs.host_reads:
         _check_read(r)
     reads = _keyed(inputs.host_reads, lambda r: (r.model, r.host), "host read")
+    rules = _rule_prices(inputs, params, new_epoch)
     for key in sorted(entries) if refresh else ():
         x = entries[key]
-        got = _price_and_limit(x, reads, min_voters=params.endpoint_min_voters)
+        got = _price_and_limit(x, reads, min_voters=params.endpoint_min_voters,
+                               rule=rules.get(x.model))
         if got is None or got == (x.price_in, x.price_out, x.max_tokens):
             continue
         if menu_rules.check_price(got[0], got[1]) is not None:
@@ -2574,7 +2619,7 @@ def _step(state: MenuState, inputs: StepInputs, params: MenuParams, *, refresh: 
             continue
         del records[eid]
         entries[eid] = _made_full(e, g, reads, new_epoch=new_epoch, params=params,
-                                  priced=refresh)
+                                  priced=refresh, rule=rules.get(e.model))
         events.append(Event("full", eid, f"scored from {new_epoch}"))
 
     # 6. A place kept free for a join: when the menu is at its cap, the
@@ -2733,20 +2778,24 @@ def _gate_verdict(e: Entry, g: GateStat | None, *, entries: Mapping[str, Entry],
 
 
 def _made_full(e: Entry, g: GateStat, reads: Mapping[tuple[str, str], HostRead], *,
-               new_epoch: int, params: MenuParams, priced: bool = False) -> Entry:
+               new_epoch: int, params: MenuParams, priced: bool = False,
+               rule: tuple[int, int] | None = None) -> Entry:
     """A provisional entry the gates passed, as a full entry: scored from
     `new_epoch`; its measured rate (k + 1) / (n + 2) over its labels; its
     token means from its labels when they rest on `token_min_pairs` (else
     the join's); its price and answer limit from the epoch's voted reads when
     every pinned host was voted on (each price within the price step), unless
     the step's refresh has just priced it (`priced`). Its picks are priced at
-    its call cost (no pick table) until the next refresh epoch."""
+    its call cost (no pick table) until the next refresh epoch. v5.2 (`rule`):
+    it takes its model's rule price (`_price_and_limit`), still within the
+    price step of the price it joined at, its listed dearer pinned host's."""
     rate = measured_rate(sum(c.correct for c in g.cells), sum(c.answered for c in g.cells))
     out = dataclasses.replace(e, scored_from=new_epoch, measured_rate=rate, pick=None)
     mean_in, mean_out, pairs = weighted_token_means(_token_cells(g.cells), params.mix)
     if pairs >= params.token_min_pairs and _cost(e.price_in, e.price_out, mean_in, mean_out) > 0:
         out = dataclasses.replace(out, mean_in=mean_in, mean_out=mean_out, token_pairs=pairs)
-    got = None if priced else _price_and_limit(out, reads, min_voters=params.endpoint_min_voters)
+    got = None if priced else _price_and_limit(out, reads, min_voters=params.endpoint_min_voters,
+                                               rule=rule)
     if got is not None and menu_rules.check_price(got[0], got[1]) is None:
         # (A voted price above the ceiling is not taken here; the next
         # refresh retires the entry for it, `step_detail` step 2.)

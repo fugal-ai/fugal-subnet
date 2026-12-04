@@ -326,9 +326,24 @@ def epoch_menu(epoch: int, *, previous: ms.MenuState | None, committed_hash: str
     Then the epoch's joins (`with_joins`: `join_pointer`, the root's second
     field read at the boundary, and `join_published`, bytes from any source).
 
+    v5.2 (`params.reseeds(epoch)`, menu_rules.reseed_params): the first v5.2
+    epoch's menu is the pinned v5.2 seed (menu_state.reseed_state), whatever
+    is committed and whatever `previous` is, with no joins; it is checked
+    here like any menu, under the signed list it names (`allowlist`).
+
     Raises `MenuUnavailable` (no bytes for the committed hash or the join
     delta, or not the list the menu names) or `MenuRejected`: no proof for
     the epoch."""
+    if params is not None and params.reseeds(epoch):
+        try:
+            state = ms.reseed_state(epoch)
+        except ValueError as e:
+            raise MenuRejected(f"epoch {epoch}: the v5.2 seed could not be loaded ({e})") from None
+        if join_pointer is not None and join_pointer.delta_hash is not None:
+            logger.warning("The root names a join delta for the re-seed epoch %d; it takes no "
+                           "joins", epoch)
+        check_menu_in_td(state, list_naming(state, allowlist, held_allowlist))
+        return state
     if previous is None:
         state = ms.seed_state(epoch)
     else:
@@ -622,6 +637,9 @@ class V4Session:
         # the same epoch, a retry) finds the menu it follows.
         # v5.1: the reader's params (menu_rules.menu_params_v51), or None.
         self.menu_params = menu_params
+        # v5.2: the epoch whose menu is the pinned v5.2 seed (menu_rules.
+        # reseed_params on `menu_params`), or None.
+        self.reseed_at = ms.reseed_epoch(menu_params)
         self.previous: ms.MenuState | None = self._load_menu()
         self._recent: dict[int, ms.MenuState] = (
             {} if self.previous is None else {self.previous.epoch: self.previous})
@@ -800,7 +818,10 @@ class V4Session:
         if state is None:
             import dataclasses
 
-            for held in (self.previous, self.operator_anchor, ms.seed_state(self.first_epoch)):
+            seeds = [ms.seed_state(self.first_epoch)]
+            if self.reseed_at is not None and self.reseed_at <= k:
+                seeds.insert(0, ms.reseed_state(self.reseed_at))
+            for held in (self.previous, self.operator_anchor, *seeds):
                 if held is not None and held.epoch <= k:
                     rebased = dataclasses.replace(held, epoch=k)
                     if ms.menu_hash(rebased) == menu_hash:
@@ -817,6 +838,11 @@ class V4Session:
         """(what, a function giving the start) in the order they are tried."""
         prev, anchor = self.previous, self.operator_anchor
         out = []
+        r = self.reseed_at
+        if r is not None and r < epoch and (prev is None or prev.epoch < r):
+            # v5.2: past the re-seed epoch nothing before it is needed.
+            out.append(("the v5.2 seed", lambda: self._checked_start(ms.reseed_state(r),
+                                                                     "the v5.2 seed")))
         if prev is not None and prev.epoch < epoch and epoch - prev.epoch <= RESUME_MAX_EPOCHS:
             out.append(("the last menu accepted", lambda: prev))
         out.append(("the newest root reveal", lambda: self._reveal_anchor(epoch)))
@@ -848,6 +874,9 @@ class V4Session:
         epoch = int(epoch)
         if epoch == self.first_epoch:
             return None
+        if epoch == self.reseed_at:
+            # v5.2: the re-seed epoch's menu follows from no menu before it.
+            return self._recent.get(epoch - 1)
         if epoch - 1 in self._recent:
             return self._recent[epoch - 1]
         failures = []
@@ -860,6 +889,13 @@ class V4Session:
                                  + "; ".join(failures) + ")")
 
     def _menu_inputs(self, epoch: int, previous: ms.MenuState | None) -> dict:
+        if epoch == self.reseed_at:
+            # v5.2: the seed, under the signed list it names; no commitment,
+            # no bytes and no join pointer are read for it.
+            return dict(previous=previous, committed_hash=None, published=None,
+                        allowlist=self.allowlist(ms.reseed_state(epoch).labs), device_list=None,
+                        held_allowlist=None if previous is None else self.allowlist(previous.labs),
+                        join_pointer=None, join_published=None, params=self.menu_params)
         if previous is None:
             return dict(previous=None, committed_hash=None, published=None, allowlist=None,
                         device_list=None, held_allowlist=None, join_pointer=None,
@@ -910,7 +946,7 @@ class V4Session:
         epoch = int(epoch)
         if epoch < self.first_epoch:
             raise ValueError(f"epoch {epoch} is before the first v4 epoch {self.first_epoch}")
-        if epoch > self.first_epoch:
+        if epoch > self.first_epoch and epoch != self.reseed_at:
             self._commitment(epoch)             # read while its block is recent, and kept
             self._join(epoch)
         prev = self.menu_before(epoch)

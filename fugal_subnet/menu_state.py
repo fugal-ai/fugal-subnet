@@ -67,6 +67,9 @@ BP = 10_000                   # a rate of 1.0 in basis points
 MAX_INT = 2**53 - 1           # every integer in a state: exact in any JSON reader
 MAX_STRING = 256
 SEED_PATH = Path(__file__).resolve().parent / "routing_data" / "menu_v4_seed.json"
+# v5.2: the menu of the first v5.2 epoch (`reseed_state`), built by
+# scripts/build_menu_v5_2_seed.py.
+RESEED_PATH = Path(__file__).resolve().parent / "routing_data" / "menu_v5_2_seed.json"
 
 # The design's constants (docs/decisions/LIVE_MENU_V4.md, sections 3-9), each
 # defined here once. They are compiled, change by release only, and are the
@@ -1032,6 +1035,44 @@ def seed_state(first_epoch: int) -> MenuState:
     return dataclasses.replace(load_seed(), epoch=_int(first_epoch, "first v4 epoch"))
 
 
+def load_reseed() -> MenuState:
+    """The pinned v5.2 seed (`routing_data/menu_v5_2_seed.json`, built by
+    scripts/build_menu_v5_2_seed.py), as written: epoch 0, serial 0, every
+    entry full with joined_epoch = scored_from = 0. ValueError when it is
+    missing or not a menu state document."""
+    try:
+        doc = json.loads(RESEED_PATH.read_text(encoding="ascii"), parse_float=_no_float,
+                         parse_constant=_no_float, object_pairs_hook=_no_repeat)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ValueError(f"{RESEED_PATH.name} is not a menu state document: {e}") from None
+    return from_dict(doc)
+
+
+def reseed_state(epoch: int) -> MenuState:
+    """The menu of the first v5.2 epoch R (`MenuParams.reseeds`): the pinned
+    v5.2 seed at R, every entry full and on the menu from R (joined_epoch =
+    scored_from = R, so no label, pair or call from before R is read for it).
+
+    It replaces the menu, whatever the previous one was, on every node that
+    knows R (a reader rule: `menu_for_epoch`, menu_publish's walks, the TD's
+    `epoch_menu`); no join is admitted for R. Its entries' requests, token
+    means and pick tables are each id's newest published entry, its prices
+    RouterArena's rule from a pinned listing snapshot, its `retired` records
+    the newest published menu's less the seeded ids, and its lists the signed
+    lists in force; an entry the newest menu held and the seed does not left
+    with no record, so it may be proposed back at once. Its serial is 0,
+    which no menu that follows another can have (`_check_committed`), so a
+    reader that does not know R refuses it and carries the menu it holds."""
+    seed = load_reseed()
+    r = _int(epoch, "the re-seed epoch")
+    out = dataclasses.replace(seed, epoch=r, entries=tuple(
+        dataclasses.replace(e, joined_epoch=r, scored_from=r) for e in seed.entries))
+    validate(out)
+    if out.provisional or any(e.provisional for e in out.entries):
+        raise ValueError(f"{RESEED_PATH.name}: a seed entry is never provisional")
+    return out
+
+
 def carry(state: MenuState) -> MenuState:
     """The same menu one epoch later: nothing changes but `epoch`."""
     return dataclasses.replace(state, epoch=state.epoch + 1)
@@ -1110,6 +1151,9 @@ def menu_for_epoch(previous: MenuState, committed_hash: str | None,
     `menu_rules.verify_signed_list` returned it. `params` are the step's
     constants (default: the compiled ones, `READER_PARAMS`).
 
+    - v5.2: the first v5.2 epoch (`params.reseeds`): the pinned v5.2 seed
+      (`reseed_state`), whatever is committed. Its joins are none.
+
     - No commitment: the menu is carried, and the changes wait.
     - A commitment to the carried menu: the carried menu. It needs no bytes
       and no list, since nothing in it is new.
@@ -1133,6 +1177,10 @@ def menu_for_epoch(previous: MenuState, committed_hash: str | None,
     ValueError: the caller's mistake, never a verdict on the menu.
     """
     params = READER_PARAMS if params is None else params
+    if params.reseeds(previous.epoch + 1):
+        # v5.2: the first v5.2 epoch's menu is the pinned seed on every node
+        # that knows the epoch, whatever is committed for it.
+        return reseed_state(previous.epoch + 1)
     carried = carry(previous)
     if committed_hash is None:
         return carried

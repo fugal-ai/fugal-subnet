@@ -432,7 +432,9 @@ def _named_lists(previous: ms.MenuState, raw: bytes | None, lists: ListBook):
 class MenuRead:
     """What a node holds for one epoch.
 
-    status: "seed" (the first v4 epoch), "carried" (no commitment for the
+    status: "seed" (the first v4 epoch), "reseed" (the first v5.2 epoch: the
+    pinned v5.2 seed, menu_state.reseed_state, whatever is committed, and no
+    joins), "carried" (no commitment for the
     epoch), "committed" (the committed menu, changed or not), "refused" (a
     committed menu every node refuses: the carried one runs, with an alarm),
     "unavailable" (no menu: the node cannot check the committed one, or
@@ -475,6 +477,12 @@ def with_joins(base: MenuRead, join, menu_bytes: Callable[[str], bytes | None],
     out = dataclasses.replace(base, base=base.state, join=join)
     if base.state is None or join is None or join.delta_hash is None:
         return out
+    if base.status == "reseed":
+        # v5.2: no join is admitted for the re-seed epoch (chain_proposals.admit
+        # admits none there either); a pointer naming a delta is not read.
+        logger.warning("The root's join pointer for %s names a delta; the re-seed epoch takes "
+                       "no joins", epoch_id_for_block(base.epoch))
+        return out
     try:
         raw = menu_bytes(join.delta_hash)
     except Exception:  # noqa: BLE001 - a source that fails offers nothing
@@ -515,10 +523,30 @@ def read_epoch_menu(epoch: int, previous: ms.MenuState, committed_hash: str | No
                       join_bytes or menu_bytes, lists, params)
 
 
+def reseed_read(epoch: int, committed_hash: str | None = None) -> MenuRead:
+    """The read of the first v5.2 epoch: the pinned v5.2 seed at `epoch`
+    (menu_state.reseed_state), status "reseed". A commitment for it that is
+    not the seed's hash is logged and not followed: every node that knows
+    the epoch runs on the seed. A seed this node cannot load is no menu
+    ("unavailable"). Never raises."""
+    try:
+        seed = ms.reseed_state(int(epoch))
+    except Exception as e:  # noqa: BLE001 - no seed, no menu: this node verifies nothing
+        return MenuRead(int(epoch), None, "unavailable", committed_hash,
+                        f"the v5.2 seed could not be loaded ({type(e).__name__}: {e})")
+    if committed_hash is not None and committed_hash != ms.menu_hash(seed):
+        logger.warning("The root committed menu %s for the re-seed epoch %s; every v5.2 node runs "
+                       "on the pinned seed %s", committed_hash[:16], epoch_id_for_block(epoch),
+                       ms.menu_hash(seed)[:16])
+    return MenuRead(int(epoch), seed, "reseed", committed_hash)
+
+
 def _read_base_menu(epoch: int, previous: ms.MenuState, committed_hash: str | None, *,
                     menu_bytes: Callable[[str], bytes | None], lists: ListBook,
                     params: ms.MenuParams | None = None) -> MenuRead:
     epoch = int(epoch)
+    if params is not None and params.reseeds(epoch):
+        return reseed_read(epoch, committed_hash)
     try:
         carried = ms.carry(previous)
         raw = None
@@ -1175,7 +1203,7 @@ class MenuPublisher:
             return None
         got = read_epoch_menu(k + lag, previous, menu_hash, menu_bytes=lambda _h: raw,
                               lists=self.lists, params=self.params)
-        if got.status != "committed" or got.menu_hash != menu_hash:
+        if got.status not in ("committed", "reseed") or got.menu_hash != menu_hash:
             logger.error("Menu of reveal %s not committed: it does not follow the menu the chain "
                          "gave %s (%s: %s)", epoch_id, epoch_id_for_block(k + lag - 1),
                          got.status, got.detail)
@@ -1264,6 +1292,14 @@ class MenuNode:
         # delta's bytes from the store or a mirror (reveal_sync.fetch_join_bytes).
         self.read_join, self.fetch_join = read_join, fetch_join
         self.step_params, self.reader_params = step_params, reader_params
+        # v5.2: the epoch whose menu is the pinned v5.2 seed, a reader rule
+        # (menu_rules.reseed_params on `reader_params`); the step's parameters
+        # must name the same epoch or none.
+        self.reseed_at = ms.reseed_epoch(reader_params)
+        stepped = ms.reseed_epoch(step_params)
+        if stepped is not None and stepped != self.reseed_at:
+            raise ValueError(f"the step re-seeds the menu at epoch {stepped} and the reader at "
+                             f"{self.reseed_at}: both read the one v5.2 block")
         self.max_links = int(max_links)
         self.lag = (reader_params or ms.READER_PARAMS).menu_lag
         self._inputs: dict[int, Inputs] = {}
@@ -1307,7 +1343,12 @@ class MenuNode:
         if previous is not None:
             return previous, ""
         start = self.book.newest_held(epoch - 1)
-        if start is None or start.epoch < self.first_epoch:
+        r = self.reseed_at
+        if r is not None and r <= epoch - 1 and (start is None or start.epoch < r):
+            # v5.2: nothing before the re-seed epoch is needed past it.
+            start = ms.reseed_state(r)
+            self.book.hold(start)
+        elif start is None or start.epoch < self.first_epoch:
             start = ms.seed_state(self.first_epoch)
             self.book.hold(start)
         if start.epoch == epoch - 1:
@@ -1376,7 +1417,10 @@ class MenuNode:
                     rebased = dataclasses.replace(base, epoch=k)
                     state = rebased if ms.menu_hash(rebased) == menu_hash else None
             if state is None:
-                for held in (self.book.newest_held(k), ms.seed_state(self.first_epoch)):
+                seeds = [ms.seed_state(self.first_epoch)]
+                if self.reseed_at is not None and self.reseed_at <= k:
+                    seeds.insert(0, ms.reseed_state(self.reseed_at))
+                for held in (self.book.newest_held(k), *seeds):
                     if held is not None and held.epoch <= k:
                         rebased = dataclasses.replace(held, epoch=k)
                         if ms.menu_hash(rebased) == menu_hash:
@@ -1409,6 +1453,14 @@ class MenuNode:
             seed = ms.seed_state(epoch)
             self.book.hold(seed)
             return MenuRead(epoch, seed, "seed")
+        if epoch == self.reseed_at:
+            # v5.2: the pinned seed, needing no menu before it and no chain read.
+            got = reseed_read(epoch)
+            if got.state is not None:
+                self.book.hold(got.state)
+            else:
+                logger.error("NO MENU for %s: %s", epoch_id_for_block(epoch), got.detail)
+            return got
         previous, why = self._menu_before(epoch)
         if previous is None:
             got = MenuRead(epoch, None, "unavailable", None, why)
@@ -1441,10 +1493,16 @@ class MenuNode:
         The menu the step derives is read back against the chain's own menu
         before it is committed (MenuPublisher, 2), so a prediction the chain
         did not bear out costs the menu change, never a refused menu."""
-        state = self.book.held(k)
+        r = self.reseed_at
+        if r is not None and k < r < k + self.lag:
+            # v5.2: the walk passes the re-seed epoch, whose menu is the seed
+            # whatever came before it.
+            state, first = ms.reseed_state(r), r + 1
+        else:
+            state, first = self.book.held(k), k + 1
         if state is None:
             return None
-        for epoch in range(k + 1, k + self.lag):
+        for epoch in range(first, k + self.lag):
             got = read_epoch_menu(epoch, state, committed_menu_of(epoch - self.lag),
                                   menu_bytes=self.menu_bytes, lists=self.lists,
                                   params=self.reader_params,
@@ -1464,6 +1522,21 @@ class MenuNode:
         """The root's step for scored epoch k, and the menu it started from;
         None (logged) when there is no step this epoch: the commitment of
         reveal k then names no menu and the menu carries."""
+        if self.reseed_at is not None and k + self.lag == self.reseed_at:
+            # v5.2: the menu of the re-seed epoch is the pinned seed. The root
+            # commits it (MenuPublisher reads it back as every node does), so
+            # its bytes are in the store for any reader.
+            try:
+                seed = ms.reseed_state(self.reseed_at)
+            except Exception as e:  # noqa: BLE001 - no seed: nothing is committed for it
+                logger.error("The v5.2 seed could not be loaded (%s); no menu is published for %s",
+                             e, epoch_id_for_block(self.reseed_at))
+                return None
+            self.book.keep_bytes(ms.canonical_json(seed))
+            start = self.predict_start(k, committed_menu_of, committed_join_of)
+            return (ms.StepResult(seed, (ms.Event("reseed", epoch_id_for_block(self.reseed_at),
+                                                  ms.menu_hash(seed)),)),
+                    start if start is not None else seed)
         start = self.predict_start(k, committed_menu_of, committed_join_of)
         if start is None:
             return None
@@ -1512,6 +1585,18 @@ class MenuNode:
         out = {"scored_epoch": epoch_id_for_block(k) if k >= 0 else None,
                "menu_epoch": epoch_id_for_block(epoch), "root": read.committed_hash,
                "status": read.status}
+        if epoch == self.reseed_at:
+            # v5.2: no step writes the re-seed epoch's menu; it is the seed.
+            out["why"] = "the re-seed epoch: every node runs on the pinned v5.2 seed"
+            try:
+                own = ms.reseed_state(epoch)
+            except Exception as e:  # noqa: BLE001 - an audit that cannot run decides nothing
+                out.update(differences=None, why=f"the v5.2 seed could not be loaded ({e})")
+                return out
+            out["own"] = ms.menu_hash(own)
+            out["differences"] = (None if read.state is None
+                                  else menu_differences(own, read.state))
+            return out
         inputs, start = self._inputs.get(k), self.book.held(epoch - 1)
         if inputs is None or start is None:
             out["differences"] = None

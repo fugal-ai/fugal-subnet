@@ -381,14 +381,21 @@ def graded_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
 
 
 def ran_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
-              category_of: Mapping[str, str], *, scored: bool) -> tuple[GradedCell, ...]:
+              category_of: Mapping[str, str], *, scored: bool,
+              timeouts_only: bool = False) -> tuple[GradedCell, ...]:
     """v5.1: the epoch's failed calls (`scored` its scored calls, else its
     exploration calls), by entry revision of the epoch's menu `state` and
     category, sorted, each at the tokens it could have produced while it ran
     (honest_cost.ran_tokens: its attested wall time at the floor rate, no more
     than the entry's answer limit; its prompt at the entry's mean). Every
-    failed call counts once, whoever made it: it was billed once."""
-    from fugal_subnet import honest_cost
+    failed call counts once, whoever made it: it was billed once.
+
+    v5.2 (`timeouts_only`): only a failed call that timed out counts
+    (call_outcome.timed_out, at the deadline of the entry as the epoch's menu
+    has it: provisional or full). A call refused or errored returns at once
+    and produced nothing to pay for; counting it as a near-empty call would
+    pull the entry's token means and pick cost down."""
+    from fugal_subnet import call_outcome, honest_cost
 
     entries = {e.id: e for e in state.entries}
     acc: dict[tuple[str, int, str], list[int]] = {}
@@ -401,6 +408,10 @@ def ran_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
             if e is None:
                 raise ValueError(f"a call routed to {r.routed_model!r}, which is not on the "
                                  f"menu of epoch {state.epoch}: the proof was not verified on it")
+            if timeouts_only and not call_outcome.timed_out(
+                    failed=True, not_started=getattr(r, "not_started", None),
+                    latency_ms=getattr(r, "latency_ms", None), provisional=e.provisional):
+                continue
             if r.question_id not in category_of:
                 raise ValueError(f"question {r.question_id!r} has no category")
             t_in, t_out = honest_cost.ran_tokens(int(e.max_tokens), int(e.mean_in),
@@ -414,25 +425,32 @@ def ran_cells(proofs: Iterable[VerifiedProof], state: ms.MenuState,
 
 def summarize_epoch(epoch: int, state: ms.MenuState, proofs: Iterable[VerifiedProof], *,
                     pooled: Iterable, category_of: Mapping[str, str],
-                    counted_heads: Iterable[str], ran_cost: bool = False) -> EpochSummary:
+                    counted_heads: Iterable[str], ran_cost: bool = False,
+                    timeouts_from: int | None = None) -> EpochSummary:
     """The window record of v4 epoch `epoch`, from its menu `state`, its
     verified proofs, its pooled exploration pairs and the heads that count
     for use. `ran_cost` (v5.1, keyed on `epoch`) adds the epoch's failed
     calls at what they could have produced (`ran_cells`); False is the
-    record as before, byte for byte."""
+    record as before, byte for byte. `timeouts_from` (v5.2: the first epoch
+    of the v5.2 block, keyed on `epoch`) counts there only the failed calls
+    that timed out (`ran_cells`' `timeouts_only`); None, or an epoch before
+    it, is the record as before."""
     ms.validate(state)
     if state.epoch != int(epoch):
         raise ValueError(f"the menu given is the menu of epoch {state.epoch}, not of {epoch}")
     proofs = _sorted_proofs(proofs)
+    timeouts = timeouts_from is not None and int(epoch) >= int(timeouts_from)
     return EpochSummary(epoch=int(epoch), votes=endpoint_vote(proofs),
                         calls=exploration_calls(proofs, state),
                         pairs=pair_cells(pooled, proofs, state, category_of),
                         use=epoch_use(proofs, counted_heads),
                         graded=graded_cells(proofs, state, category_of),
                         provisional=provisional_ids(state),
-                        ran=ran_cells(proofs, state, category_of, scored=False)
+                        ran=ran_cells(proofs, state, category_of, scored=False,
+                                      timeouts_only=timeouts)
                         if ran_cost else (),
-                        ran_graded=ran_cells(proofs, state, category_of, scored=True)
+                        ran_graded=ran_cells(proofs, state, category_of, scored=True,
+                                             timeouts_only=timeouts)
                         if ran_cost else ())
 
 

@@ -2533,7 +2533,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             if mech1_early:
                 _took, inference_retry = _inference_step(
                     subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
-                    blocks_per_epoch, schedule=schedule_tracker)
+                    blocks_per_epoch, schedule=schedule_tracker, settle=True)
             # --- v5 (v0.12.0): THE NEXT EXAM SPEC ON THE NEXT EPOCH'S MENU ---
             # Root and followers alike: MenuState(k + 1) read at its boundary,
             # its join delta applied (v5_epoch.spec_menu_epoch).
@@ -6071,7 +6071,8 @@ def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_fa
 
 
 def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
-                    blocks_per_epoch, schedule=None) -> tuple[float, tuple | None]:
+                    blocks_per_epoch, schedule=None, settle: bool = False,
+                    sleep=time.sleep) -> tuple[float, tuple | None]:
     """Mechanism 1 (inference), once the router's epoch has ended; returns the
     seconds it took and, when the answer was "not yet", what the loop's wait
     needs to ask again: (epoch index, boundary block, metagraph, the
@@ -6102,13 +6103,36 @@ def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, 
         started = time.monotonic()
         from fugal_subnet import inference
 
-        outcome = inference.epoch_step(
-            subtensor, wallet, netuid, epoch_index=epoch_index, boundary_block=boundary_block,
-            deadline_block=_weights_deadline(epoch_index, blocks_per_epoch),
-            resolve_burn_uid=lambda: resolve_burn_uid(subtensor, netuid, boundary_block,
-                                                      metagraph, live),
-            schedule_view=schedule.view if schedule is not None else None,
-        )
+        deadline = _weights_deadline(epoch_index, blocks_per_epoch)
+
+        def step():
+            return inference.epoch_step(
+                subtensor, wallet, netuid, epoch_index=epoch_index, boundary_block=boundary_block,
+                deadline_block=deadline,
+                resolve_burn_uid=lambda: resolve_burn_uid(subtensor, netuid, boundary_block,
+                                                          metagraph, live),
+                schedule_view=schedule.view if schedule is not None else None,
+            )
+
+        outcome = step()
+        # v0.13.1: the early step (settle=True) is followed by the wait for the
+        # next boundary (_v5_spec_menu), and the loop then enters the next epoch
+        # at once, so the wait's retry below never runs: a "not yet" answer was
+        # dropped and nothing was submitted. A follower that set its router's
+        # weights before the ledger's cutoff set no mechanism-1 weights at all
+        # (live from v0.12.5). So ask again here, every minute, until the answer
+        # is final (the cutoff turns "not yet" into one all-burn) or the deadline.
+        asks = 1
+        while settle and getattr(outcome, "retry", False) is True and asks < 120:
+            sleep(60.0)
+            if int(subtensor.get_current_block()) >= deadline:
+                break
+            outcome = step()
+            asks += 1
+        if settle and asks > 1:
+            logger.info("Mechanism 1: asked %d times before the cutoff; %s", asks,
+                        "still not final" if getattr(outcome, "retry", False) is True
+                        else "settled")
         ended = time.monotonic()
         # Five blocks between asks: the ledger is published a few blocks
         # after the boundary, and the cutoff window is thirty blocks wide.

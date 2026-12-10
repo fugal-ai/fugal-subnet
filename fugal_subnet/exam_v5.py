@@ -155,55 +155,82 @@ def _largest_remainder(n: int, weights: Mapping[str, int]) -> dict[str, int]:
     return quota
 
 
+def _fill(n: int, weights: Mapping[str, int], have: Mapping[str, int]) -> dict[str, int]:
+    """n split over the keys of `weights` (positive ints) by largest remainder, each capped
+    at `have[key]`; what a capped key cannot take is split again, the same way, over the
+    keys that still have room, until n is placed or every key is full. Integers only, keys
+    in sorted order: the same on every node."""
+    taken = {k: 0 for k in weights if have.get(k, 0) > 0}
+    left = int(n)
+    while left > 0:
+        open_ = {k: int(weights[k]) for k in taken if taken[k] < have[k]}
+        if not open_:
+            break
+        share = _largest_remainder(left, open_)
+        moved = 0
+        for k in sorted(open_):
+            take = min(share[k], have[k] - taken[k])
+            taken[k] += take
+            moved += take
+        left -= moved
+        if moved == 0:
+            break
+    return taken
+
+
 def draw_exam_v54(nonce: bytes, by_dataset: Mapping[str, Sequence[str]],
                   weights_ppm: Mapping[str, int], n: int,
                   sub_weights: Mapping[str, Mapping[str, int]],
                   source_of: Mapping[str, str]) -> list[str]:
     """Protocol v5.4's exam draw: `n` candidate ids on the family mix, in keyed order.
 
-    The family quotas are draw_exam's (largest remainder over the families with a positive
-    weight and questions, capped at what a family has; no refill across families). Inside
-    a family named in `sub_weights` the family's quota is split over its sources
-    (`source_of`: question id -> source) with a positive sub-weight and questions, by
-    largest remainder; a source short of its share gives the rest to the family's other
-    sources (again by largest remainder over those that still have questions), so a
-    family is filled from its substitutes before it falls short. Questions of a source a
-    family's sub-weights do not name are not drawn. A family not in `sub_weights` draws
-    from all its questions as one stratum, exactly as draw_exam. Each stratum's questions
-    are its lowest HMAC(exam nonce, "q:" + id); the result is ordered by that digest."""
+    The rule, and why. The exam's size is what the seat's evidence accrues by, so it must
+    not shrink because one family ran dry, and every node must get the same draw: so the
+    size is min(n, questions available), and all arithmetic is integer, keys sorted.
+    1. Families: n is split over the families with a positive weight and questions by
+       largest remainder; a family short of its quota gives the rest to the families that
+       still have questions, in proportion to their weights (`_fill`, repeated until n is
+       placed). The mix then degrades visibly (the dry family's share moves to the others)
+       instead of the exam shrinking; the reserve alarm (reserve_days_remaining) warns
+       weeks before a family is dry.
+    2. Sources: inside a family named in `sub_weights` its quota is split over its sources
+       (`source_of`: question id -> source) the same way, a short source's rest going to
+       the family's other sources. The manifest names every source of the family
+       (loader.verify_v5_4), so no question is left out by omission. A family not in
+       `sub_weights` is one stratum.
+    Each stratum's questions are its lowest HMAC(exam nonce, "q:" + id); the result is
+    ordered by that digest."""
     if type(n) is not int or n < 0:
         raise ValueError(f"n must be a non-negative int, got {n!r}")
     key = exam_nonce(nonce)
-    live = {d: int(w) for d, w in weights_ppm.items()
+    fams = {d: int(w) for d, w in weights_ppm.items()
             if int(w) > 0 and len(by_dataset.get(d, ())) > 0}
-    if not live or n == 0:
+    if not fams or n == 0:
         return []
-    quota = _largest_remainder(n, live)
-    chosen: list[tuple[bytes, str]] = []
-    for d in sorted(live):
-        ranked = sorted((_rank(key, "q:" + q), q) for q in sorted(set(str(x) for x in by_dataset[d])))
+    ranked_of = {d: sorted((_rank(key, "q:" + q), q)
+                           for q in sorted(set(str(x) for x in by_dataset[d]))) for d in fams}
+    subs_of: dict[str, dict[str, list]] = {}
+    room: dict[str, int] = {}
+    for d in sorted(fams):
         subs = sub_weights.get(d)
         if not subs:
-            chosen.extend(ranked[:quota[d]])
+            room[d] = len(ranked_of[d])
             continue
-        by_src: dict[str, list[tuple[bytes, str]]] = {}
-        for r, q in ranked:
+        by_src: dict[str, list] = {}
+        for r, q in ranked_of[d]:
             by_src.setdefault(str(source_of.get(q, d)), []).append((r, q))
-        left = quota[d]
-        open_ = {s: int(w) for s, w in subs.items() if int(w) > 0 and by_src.get(s)}
-        taken = dict.fromkeys(open_, 0)
-        while left > 0 and open_:
-            share = _largest_remainder(left, open_)
-            moved = 0
-            for s in sorted(open_):
-                k = min(share[s], len(by_src[s]) - taken[s])
-                taken[s] += k
-                moved += k
-            left -= moved
-            open_ = {s: w for s, w in open_.items() if taken[s] < len(by_src[s])}
-            if moved == 0:
-                break
-        for s, k in taken.items():
+        by_src = {s: v for s, v in by_src.items() if int(subs.get(s, 0)) > 0}
+        subs_of[d] = by_src
+        room[d] = sum(len(v) for v in by_src.values())
+    quota = _fill(n, {d: w for d, w in fams.items() if room[d] > 0}, room)
+    chosen: list[tuple[bytes, str]] = []
+    for d in sorted(quota):
+        if d not in subs_of:
+            chosen.extend(ranked_of[d][:quota[d]])
+            continue
+        by_src = subs_of[d]
+        w = {s: int(sub_weights[d][s]) for s in by_src}
+        for s, k in _fill(quota[d], w, {s: len(v) for s, v in by_src.items()}).items():
             chosen.extend(by_src[s][:k])
     return [q for _, q in sorted(chosen)]
 

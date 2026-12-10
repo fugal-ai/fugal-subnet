@@ -446,3 +446,36 @@ def test_the_miner_td_gets_the_v5_3_block(monkeypatch):
     session.exam = lambda e: None
     assert session.inputs_for(E53 - 1).head_v2_hidden_max == 64
     assert session.inputs_for(E53).head_v2_hidden_max == 128
+
+
+def test_draw_v54_a_dry_family_passes_its_share_on():
+    """The exam size stays min(n, available): a short family's rest goes to the others in
+    proportion to their weights."""
+    by = {"A": [f"a{i}" for i in range(100)], "B": [f"b{i}" for i in range(7)],
+          "C": [f"c{i}" for i in range(100)]}
+    w = {"A": 300_000, "B": 300_000, "C": 600_000}
+    got = exam_v5.draw_exam_v54(b"n", by, w, 40, {}, {})
+    assert len(got) == 40 and sum(q.startswith("b") for q in got) == 7
+    a, c = sum(q.startswith("a") for q in got), sum(q.startswith("c") for q in got)
+    assert (a, c) == (11, 22)
+    assert len(exam_v5.draw_exam_v54(b"n", by, w, 500, {}, {})) == 207
+
+
+@pytest.mark.parametrize("subs, why", [
+    ({"MMLUPro": {"SuperGPQA": 500_000, "cais/mmlu": 500_000}}, "its sources are"),
+    ({"MMLUPro": {"MMLUPro": 200_000, "SuperGPQA": 400_000, "cais/mmlu": 300_000,
+                  "MMLU-CF": 100_000}}, "its sources are"),
+    ({"MMLUPro": {"MMLUPro": 200_000.0, "SuperGPQA": 400_000, "cais/mmlu": 400_000}},
+     "integer"),
+    ({}, "no sub_weights naming them"),
+])
+def test_sub_weights_name_every_source_exactly(world, subs, why):
+    m = dict(world.manifest, sub_weights=subs)
+    with pytest.raises(ValueError, match=why):
+        loader.verify_v5_4(world.stored, world.added, m)
+
+
+def test_weights_must_be_integer_ppm(world):
+    m = dict(world.manifest, weights_ppm={"MMLUPro": 700_000.0, "QANTA": 300_000})
+    with pytest.raises(ValueError, match="integer"):
+        loader.verify_v5_4(world.stored, world.added, m)

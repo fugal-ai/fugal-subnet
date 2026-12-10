@@ -997,7 +997,12 @@ def verify_v5_4(stored: list[dict], added: list[dict], manifest: dict | None = N
     if (base.get("content_hash") != v52["content_hash"]
             or int(base.get("n_questions", -1)) != int(v52["n_questions"])):
         raise ValueError("the v5.4 manifest's base is not pool_manifest_v5_2.json's pool")
-    weights = {str(k): int(v) for k, v in (m.get("weights_ppm") or {}).items()}
+    def ints(d) -> bool:
+        return isinstance(d, dict) and all(type(v) is int for v in d.values())
+
+    if not ints(m.get("weights_ppm")):
+        raise ValueError("the v5.4 weights_ppm must be integer ppm")
+    weights = {str(k): int(v) for k, v in m["weights_ppm"].items()}
     if not weights or any(w <= 0 for w in weights.values()) or sum(weights.values()) != _PPM:
         raise ValueError("the v5.4 weights_ppm must be positive and sum to 1,000,000")
     unknown = sorted(f for f in weights if f not in graders_arena.METRIC_BY_DATASET)
@@ -1005,7 +1010,9 @@ def verify_v5_4(stored: list[dict], added: list[dict], manifest: dict | None = N
         raise ValueError(f"the v5.4 weights name families the arena grader does not know: "
                          f"{unknown}")
     for fam, subs in (m.get("sub_weights") or {}).items():
-        vals = [int(w) for w in subs.values()]
+        if not ints(subs):
+            raise ValueError(f"the v5.4 sub_weights of {fam!r} must be integer ppm")
+        vals = list(subs.values())
         if fam not in weights or not vals or any(w < 0 for w in vals) or sum(vals) != _PPM:
             raise ValueError(f"the v5.4 sub_weights of {fam!r} must name a weighted family "
                              "and sum to 1,000,000")
@@ -1028,6 +1035,21 @@ def verify_v5_4(stored: list[dict], added: list[dict], manifest: dict | None = N
     if not arena_sets.has_rows(added):
         raise ValueError("an added v5.4 question has no stored row")
     view = arena_sets.view_v5_4(stored, added, m.get("excluded_from_v5_4") or ())
+    # Every source of a family with more than one is named in its sub-weights, and
+    # nothing else is: no question is left out of the draw by omission (exam_v5.
+    # draw_exam_v54). A family with one source may go unnamed.
+    sources: dict[str, set[str]] = {}
+    for q in view:
+        sources.setdefault(arena_sets.dataset_key(q), set()).add(arena_sets.source_of(q))
+    subs_all = m.get("sub_weights") or {}
+    for fam, have in sorted(sources.items()):
+        named = set((subs_all.get(fam) or {}).keys())
+        if fam in subs_all and named != have:
+            raise ValueError(f"the v5.4 sub_weights of {fam!r} name {sorted(named)}, its "
+                             f"sources are {sorted(have)}")
+        if fam not in subs_all and len(have) > 1:
+            raise ValueError(f"the v5.4 family {fam!r} has sources {sorted(have)} and no "
+                             "sub_weights naming them")
     got = arena_sets.content_hash(view)
     if len(view) != int(m.get("n_questions", -1)) or got != m.get("content_hash"):
         raise ValueError(f"the v5.4 pool view ({len(view)} questions, content hash "

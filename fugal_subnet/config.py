@@ -1984,7 +1984,7 @@ if _v5_3:
 # (exam_v5.draw_exam_v54). Before it every epoch replays as published. None until a
 # release compiles it; another chain reads FUGAL_V5_4_BLOCK. The miner's TD reads it (the
 # pool it answers from), so its compose carries it (MINER_COMPOSE_BLOCKS).
-FINNEY_V5_4_BLOCK: int | None = None
+FINNEY_V5_4_BLOCK: int | None = 9695880
 _v5_4 = os.getenv("FUGAL_V5_4_BLOCK", "").strip()
 V5_4_BLOCK_ENV: int | None = None
 V5_4_BLOCK_MALFORMED: str | None = None

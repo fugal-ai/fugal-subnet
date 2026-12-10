@@ -566,7 +566,10 @@ _CLOSURE_NOT_V4: dict[str, dict[str, str]] = {
     "neurons.validator": {
         "STATE_PATH": "a path (FUGAL_STATE_PATH, operational): where the validator keeps its state",
         "_ACTIVATION_HASH": "a per-process cache of the hash of each activation block's block",
-        "_COLLECTION_LINE_UIDS": "how many uids a log line lists"},
+        "_COLLECTION_LINE_UIDS": "how many uids a log line lists",
+        "MECH1_SETTLE_MARGIN_BLOCKS": "operational (v0.15.0): how close to the next boundary "
+                                      "mechanism 1's settle loop may still ask; mechanism 1 "
+                                      "only, no mechanism-0 score, proof, reveal or digest"},
 }
 for _module, _names in _CLOSURE_REGISTERED.items():
     REGISTERED[_module] = tuple(REGISTERED.get(_module, ())) + _names
@@ -980,7 +983,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
     # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,
     # registered by consensus_v5 there, so the v5 section never imports this script)
-    "neurons.validator": ("fc0d1bd92ad244c9", "4f53cda18c2baa0c"),
+    "neurons.validator": ("7e342c0d04610040", "4f53cda18c2baa0c"),  # v0.15.0: MECH1_SETTLE_MARGIN_BLOCKS
 }
 
 # Every module whose constants are classified above: the v4 modules, and the

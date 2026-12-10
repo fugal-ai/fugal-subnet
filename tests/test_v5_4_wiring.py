@@ -436,7 +436,6 @@ def test_the_miner_td_gets_the_v5_3_block(monkeypatch):
                   "MMLU-CF": 100_000}}, "its sources are"),
     ({"MMLUPro": {"MMLUPro": 200_000.0, "SuperGPQA": 400_000, "cais/mmlu": 400_000}},
      "integer"),
-    ({}, "no sub_weights naming them"),
 ])
 def test_sub_weights_name_every_source_exactly(world, subs, why):
     m = dict(world.manifest, sub_weights=subs)
@@ -584,3 +583,8 @@ def test_a_reanchored_follower_draws_the_same_spec_across_the_first_reuse(world)
     b = _draft(_inputs(world), R, first_published=pub).pool
     assert a == b and len(set(a)) == len(a)
     assert set(a) & gone                              # SuperGPQA keeps its share by reuse
+
+
+def test_a_family_without_sub_weights_draws_all_its_sources(world):
+    m = dict(world.manifest, sub_weights={})
+    loader.verify_v5_4(world.stored, world.added, m)          # accepted: one stream

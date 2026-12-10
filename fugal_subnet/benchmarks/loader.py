@@ -1035,9 +1035,9 @@ def verify_v5_4(stored: list[dict], added: list[dict], manifest: dict | None = N
     if not arena_sets.has_rows(added):
         raise ValueError("an added v5.4 question has no stored row")
     view = arena_sets.view_v5_4(stored, added, m.get("excluded_from_v5_4") or ())
-    # Every source of a family with more than one is named in its sub-weights, and
-    # nothing else is: no question is left out of the draw by omission (exam_v5.
-    # draw_exam_v54). A family with one source may go unnamed.
+    # A family named in sub_weights names every one of its sources and nothing else: no
+    # question is left out of the draw by omission (exam_v5.draw_exam_v54). A family not
+    # named draws all its sources' questions as one stream, so it omits nothing either.
     sources: dict[str, set[str]] = {}
     for q in view:
         sources.setdefault(arena_sets.dataset_key(q), set()).add(arena_sets.source_of(q))
@@ -1047,9 +1047,7 @@ def verify_v5_4(stored: list[dict], added: list[dict], manifest: dict | None = N
         if fam in subs_all and named != have:
             raise ValueError(f"the v5.4 sub_weights of {fam!r} name {sorted(named)}, its "
                              f"sources are {sorted(have)}")
-        if fam not in subs_all and len(have) > 1:
-            raise ValueError(f"the v5.4 family {fam!r} has sources {sorted(have)} and no "
-                             "sub_weights naming them")
+
     got = arena_sets.content_hash(view)
     if len(view) != int(m.get("n_questions", -1)) or got != m.get("content_hash"):
         raise ValueError(f"the v5.4 pool view ({len(view)} questions, content hash "

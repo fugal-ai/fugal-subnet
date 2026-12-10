@@ -109,7 +109,7 @@ In short (the full walk-through is **`docs/HOW_IT_WORKS.md`**):
 3. **Miners referee in sealed hardware.** Where routers pick differently, 3
    miners of different owners call the chosen model and grade it inside an
    Intel TDX enclave, which signs a proof. Validators never call a model.
-4. **Routers are scored head to head** on RouterArena's formula (accuracy
+4. **Routers are scored head to head** on a linearised RouterArena score (accuracy
    against cost), only on questions where they picked differently, and
    neither router's owner's votes judge their comparison.
 5. **One router holds the seat.** A challenger must be confidently better by

@@ -23,6 +23,11 @@ What it checks, per epoch:
              outside the subnet can run on the published artifacts, and the
              reveals are identical apart from `environment` and `v2_sync` (v2's shared
              grades and seat included)
+  reserve    with --reserve-warn-days N (v0.15.0): every weighted exam family of the
+             current epoch's pool era has at least N days of unpublished questions
+             left, at the mean spec size of the last 20 reveals (exam_v5.
+             reserve_days_remaining over the pool, less every question a reveal's
+             spec in --reserve-reveals named); checked once, before the epochs
   protocol   with an activation block (--v2-activation-block, default
              FUGAL_V2_ACTIVATION_BLOCK), each reveal says protocol_version 1
              before it and 2 from it, and the v2 seat event is printed
@@ -91,6 +96,62 @@ def reveal_score(value) -> float:
     if isinstance(value, dict):
         return float(value.get("score", 0.0))
     return float(value)
+
+
+def spec_questions_in_reveals(root: str) -> tuple[set[str], list[int]]:
+    """(every question a v5 reveal under `root` published in its exam spec, the spec sizes
+    of those reveals in epoch order). What an exam draw may no longer take."""
+    from fugal_subnet.v5_epoch import SPEC_KEY
+
+    used: set[str] = set()
+    sizes: list[tuple[str, int]] = []
+    for name in sorted(os.listdir(root)) if os.path.isdir(root) else ():
+        doc = load_reveal(root, name)
+        spec = ((doc or {}).get(SPEC_KEY) or {}).get("spec") or {}
+        qs = [str(q) for q in spec.get("questions") or ()]
+        if qs:
+            used.update(qs)
+            sizes.append((name, len(qs)))
+    return used, [n for _e, n in sorted(sizes)]
+
+
+def check_reserve(report, by_dataset: dict, weights: dict, used, spec_sizes,
+                  warn_days: float) -> list:
+    """FAIL for each weighted exam family with fewer than `warn_days` days of questions
+    left (exam_v5.reserve_days_remaining at the mean of the last 20 `spec_sizes`), one
+    PASS line otherwise. Returns the families below the threshold."""
+    from fugal_subnet import exam_v5
+
+    rep = exam_v5.reserve_days_remaining(by_dataset, used, weights,
+                                         spec_sizes=list(spec_sizes)[-20:])
+    low = sorted((r["days_left"], ds) for ds, r in rep.items() if r["days_left"] < warn_days)
+    for days, ds in low:
+        report.check(False, f"exam reserve: {ds}",
+                     f"{days:.1f} days left ({rep[ds]['remaining']} of {rep[ds]['total']}), "
+                     f"under {warn_days:g}")
+    if not low:
+        report.check(True, "exam reserve", f"every family has at least {warn_days:g} days")
+    return [ds for _d, ds in low]
+
+
+def _reserve_era(genesis: str | None, epoch: int):
+    """(exam part by family, weights) of epoch `epoch`'s pool era on this chain: the pool
+    loaded and verified as a validator loads it (loader.load_pool, and the v5.4 pool's
+    added questions with a v5.4 block)."""
+    from fugal_subnet import config
+    from fugal_subnet.benchmarks import arena_sets
+    from fugal_subnet.benchmarks.loader import load_pool, load_pool_v5_4_added
+
+    v51 = config.v5_1_block(genesis)
+    v52 = config.v5_2_block(genesis) if v51 is not None else None
+    v53 = config.v5_3_block(genesis) if v52 is not None else None
+    v54 = config.v5_4_block(genesis) if v53 is not None else None
+    pool = load_pool(5, v52_block=v52)
+    added, excluded = load_pool_v5_4_added(pool) if v54 is not None else (None, ())
+    eras = arena_sets.EraPools(pool, v51, v52, v54_block=v54, added_v5_4=added,
+                               excluded_v5_4=excluded)
+    weights, _subs = eras.weights(epoch)
+    return eras.view(epoch)[2], weights
 
 
 def ready_to_judge(block: int, bpe: int, settle_blocks: int) -> bool:
@@ -234,6 +295,13 @@ def main() -> int:
                     if os.environ.get("FUGAL_V2_ACTIVATION_BLOCK", "").strip() else None,
                     help="Expect protocol_version 2 in reveals from this boundary "
                          "(default: FUGAL_V2_ACTIVATION_BLOCK)")
+    ap.add_argument("--reserve-warn-days", type=float, default=None,
+                    help="v0.15.0: FAIL when any exam family has fewer than this many days "
+                         "of unpublished questions left (e.g. 30); needs the pool on disk "
+                         "and --reserve-reveals")
+    ap.add_argument("--reserve-reveals", default="",
+                    help="A directory of published reveals (<epoch>/reveal.json) whose exam "
+                         "specs count as used (default: the first --reveals path)")
     args = ap.parse_args()
 
     import bittensor as bt
@@ -272,6 +340,17 @@ def main() -> int:
           f"({args.epoch_interval}s nominal), observing {args.epochs} boundaries, judging "
           f"each {min(args.settle_blocks, bpe - 1)} blocks in"
           + (f", v2 from block {args.v2_activation_block}" if args.v2_activation_block else ""))
+
+    if args.reserve_warn_days is not None:
+        root = args.reserve_reveals or next(iter(reveals.values()), "")
+        try:
+            used, sizes = spec_questions_in_reveals(root)
+            idx = epoch_index_for_block(subtensor.get_current_block(), bpe)
+            by_dataset, weights = _reserve_era(subtensor.get_block_hash(0), idx + 2)
+            check_reserve(report, by_dataset, weights, used, sizes, args.reserve_warn_days)
+        except Exception as e:  # noqa: BLE001 - reported as a failed check
+            report.check(False, "exam reserve", f"could not be computed: "
+                                                f"{type(e).__name__}: {str(e)[:200]}")
 
     seen: set[str] = set()
     deadline = time.time() + args.timeout

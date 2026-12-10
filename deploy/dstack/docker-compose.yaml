@@ -73,6 +73,9 @@ services:
       - FUGAL_V5_1_BLOCK=9642240
       - FUGAL_V5_1_1_BLOCK=9642240
       - FUGAL_V5_2_BLOCK=9653400
+      # v0.15.0: the TD's format-2 head limit (128 hidden units from v5.3's first
+      # epoch). FUGAL_V5_4_BLOCK is added here when a release compiles it.
+      - FUGAL_V5_3_BLOCK=9689760
       - FUGAL_EMBEDDING_CACHE=/app/results/embeddings
       # The v2 pool after its first manifest-verified load, so a restart does not
       # need Hugging Face. Verified on every read; rebuilt if it fails.

@@ -203,17 +203,36 @@ def _compose_half(entry: str) -> str:
     return entry.split(":", 1)[1].lower() if ":" in entry else ""
 
 
-def _v5_2_marks(v52_block: int, root: str | None) -> dict[str, tuple[str, bool]]:
-    """{compose hash: (file name, whether it sets FUGAL_V5_2_BLOCK=v52_block)}
-    over both public networks' frozen composes in the checkout."""
+def _v5_2_marks(v52_block: int, root: str | None,
+                variable: str = V5_2_COMPOSE_VARIABLE) -> dict[str, tuple[str, bool]]:
+    """{compose hash: (file name, whether it sets `variable` (FUGAL_V5_2_BLOCK) to
+    the block)} over both public networks' frozen composes in the checkout."""
     root = root or _repo_root()
     out = {}
     for net in ("finney", "test"):
         for compose_hash, name, raw in _frozen_composes(net, root):
             env = frozen_compose_environment(raw)
             out.setdefault(compose_hash,
-                           (name, env.get(V5_2_COMPOSE_VARIABLE) == str(int(v52_block))))
+                           (name, env.get(variable) == str(int(v52_block))))
     return out
+
+
+# v0.15.0: the variable that marks a frozen compose as built for protocol v5.4. An image
+# from before it cannot answer from the v5.4 pool, so from v5.4's first epoch only entries
+# whose compose carries the v5.4 block are approved (the same cut as v5.2's).
+V5_4_COMPOSE_VARIABLE = "FUGAL_V5_4_BLOCK"
+
+
+def before_v5_4_only(code_entries, v54_block: int | None, root: str | None = None
+                     ) -> dict[str, str]:
+    """before_v5_2_only for protocol v5.4: {entry: frozen file name} of the code's
+    entries whose frozen compose does not set FUGAL_V5_4_BLOCK to `v54_block`. {} when
+    `v54_block` is None."""
+    if v54_block is None:
+        return {}
+    marks = _v5_2_marks(v54_block, root, V5_4_COMPOSE_VARIABLE)
+    return {entry: name for entry, name in code_entries
+            if not marks.get(_compose_half(entry), ("", False))[1]}
 
 
 class ApprovedByEpoch:
@@ -226,12 +245,22 @@ class ApprovedByEpoch:
     gets `entries` itself, the set the validator has always used."""
 
     def __init__(self, entries, before_v5_2: dict[str, str] | None = None,
-                 v52_block: int | None = None):
+                 v52_block: int | None = None, before_v5_4: dict[str, str] | None = None,
+                 v54_block: int | None = None):
         self.entries = set(entries)
         self.before_v5_2 = ({e: n for e, n in (before_v5_2 or {}).items() if e in self.entries}
                             if v52_block is not None else {})
         self.v52_block = v52_block
         self._from_v52 = self.entries - set(self.before_v5_2)
+        # v0.15.0: the same cut at v5.4's first epoch (before_v5_4_only).
+        self.before_v5_4 = ({e: n for e, n in (before_v5_4 or {}).items() if e in self.entries}
+                            if v54_block is not None else {})
+        self.v54_block = v54_block
+
+    def _cut_v54(self, epoch: int) -> bool:
+        from fugal_subnet import v5_rules
+
+        return bool(self.before_v5_4) and v5_rules.active(epoch, self.v54_block, name="v5.4")
 
     @property
     def first_epoch(self) -> int | None:
@@ -245,14 +274,26 @@ class ApprovedByEpoch:
         return bool(self.before_v5_2) and v5_rules.active(epoch, self.v52_block, name="v5.2")
 
     def for_epoch(self, epoch: int) -> set[str]:
-        return self._from_v52 if self._cut(epoch) else self.entries
+        out = self._from_v52 if self._cut(epoch) else self.entries
+        if self._cut_v54(epoch):
+            out = out - set(self.before_v5_4)
+        return out
 
     def retired_apps(self, epoch: int) -> dict[str, str]:
         """{compose hash: why} of the entries left out for `epoch`, for the
         refusal's wording (tee/verify.verify_proof `retired_apps`)."""
-        if not self._cut(epoch):
-            return {}
         out = {}
+        if self._cut_v54(epoch):
+            from fugal_subnet import v5_rules
+            first = v5_rules.first_epoch(self.v54_block, name="v5.4")
+            for entry, name in self.before_v5_4.items():
+                out[entry.split(":", 1)[1].lower()] = (
+                    f"{name} is approved only for epochs before protocol v5.4's first epoch "
+                    f"e{first:08d} (its compose does not set "
+                    f"{V5_4_COMPOSE_VARIABLE}={self.v54_block}); the miner must run the "
+                    "v5.4 image")
+        if not self._cut(epoch):
+            return out
         for entry, name in self.before_v5_2.items():
             out[entry.split(":", 1)[1].lower()] = (
                 f"{name} is approved only for epochs before protocol v5.2's first epoch "

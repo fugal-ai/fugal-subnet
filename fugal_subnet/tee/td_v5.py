@@ -304,7 +304,8 @@ class V5Session:
     def __init__(self, *, v4_session, exam: ExamPolicy, first_epoch: int,
                  protocol_of=None, blocks_per_epoch: int | None = None, pool=(),
                  v51_block: int | None = None, v511_block: int | None = None,
-                 v52_block: int | None = None, v53_block: int | None = None):
+                 v52_block: int | None = None, v53_block: int | None = None,
+                 v54_block: int | None = None, added_v5_4=None, excluded_v5_4=()):
         self.v4 = v4_session
         # v0.12.0: protocol v5.1.1's block (head_v2.active: the head rules).
         self.v511_block = v511_block
@@ -322,6 +323,15 @@ class V5Session:
         self.pool = tuple(pool)
         self.v51_block = v51_block
         self.v52_block = v52_block
+        # v0.15.0: protocol v5.4's block and its pool's added questions (loader.
+        # load_pool_v5_4_added, verified against pool_manifest_v5_4): from the block the
+        # calls read the v5.4 view (arena_sets.view_v5_4). v5.3's block (above) sets only
+        # the format-2 head's hidden-unit limit (head_v2.max_hidden).
+        self.v54_block = v54_block
+        if v54_block is not None and added_v5_4 is None:
+            raise ValueError("protocol v5.4 needs its pool's added questions")
+        self.added_v5_4 = None if added_v5_4 is None else tuple(added_v5_4)
+        self.excluded_v5_4 = tuple(excluded_v5_4)
         self._era_pools: dict[str, tuple] = {}
         self.first_epoch = int(first_epoch)
         # `protocol_of(boundary_block) -> int` is the one source of an epoch's
@@ -346,7 +356,8 @@ class V5Session:
         if getattr(v4_inputs, "challenge", None) is not None:
             v4_inputs = dataclasses.replace(v4_inputs, challenge=None)
         from fugal_subnet import task_profile
-        profile = task_profile.profile_for(epoch, self.v51_block, self.v52_block)
+        profile = task_profile.profile_for(epoch, self.v51_block, self.v52_block,
+                                           self.v54_block)
         from fugal_subnet import head_v2
         return V5EpochInputs(epoch=epoch, v4=v4_inputs, exam=self.exam(epoch),
                              pool=self.pool_for(epoch), call_deadline_s=profile.deadline_s,
@@ -355,17 +366,21 @@ class V5Session:
                              head_v2_hidden_max=head_v2.max_hidden(epoch, self.v53_block))
 
     def pool_for(self, epoch: int) -> tuple:
-        """The pool epoch `epoch`'s calls are made and graded on: the v5.2
+        """The pool epoch `epoch`'s calls are made and graded on: the v5.4
+        view (arena_sets.view_v5_4) from the v5.4 block, the v5.2
         view (arena_sets.view_v5_2) from the v5.2 block, the v5.1 pool
         (arena_sets.view_v5_1: a stored pool's rows dropped) from the v5.1
         block, its v5 view (arena_sets.view_v5) before."""
         from fugal_subnet.benchmarks import arena_sets
 
-        era = arena_sets.era_of(int(epoch), self.v51_block, self.v52_block)
+        era = arena_sets.era_of(int(epoch), self.v51_block, self.v52_block, self.v54_block)
         if not self.pool:
             return self.pool
         if era not in self._era_pools:
-            self._era_pools[era] = tuple(arena_sets.era_view(list(self.pool), era))
+            self._era_pools[era] = tuple(arena_sets.era_view(
+                list(self.pool), era,
+                added=None if self.added_v5_4 is None else list(self.added_v5_4),
+                excluded=self.excluded_v5_4))
         return self._era_pools[era]
 
     def ran(self, inputs: V5EpochInputs, proof) -> object:

@@ -947,3 +947,152 @@ def load_all_v5(strict: bool = True, v52_block: int | None = None) -> list[dict]
         _write_pool_cache_v2(pool, os.getenv("FUGAL_POOL_FILE_V5", "").strip()
                              or DEFAULT_POOL_FILE_V5, protocol=5)
     return out(pool)
+
+
+# --- Protocol v5.4 pool (v0.15.0) --------------------------------------------
+# The v5.4 pool is the stored v5.2 pool (load_all_v5, unchanged) plus the questions it adds,
+# a separate file pinned by pool_manifest_v5_4.json: its bytes by `added_sha256` and the
+# view they make by `content_hash` (arena_sets.view_v5_4). There is no fallback: a node
+# with a v5.4 block that cannot read and verify them refuses to start, so no node serves a
+# v5.4 epoch from the v5.2 pool.
+
+DEFAULT_POOL_FILE_V5_4 = os.path.join("data", "benchmarks", "pool_v5_4_added.json.gz")
+_PPM = 1_000_000
+
+
+class PoolV54Unavailable(RuntimeError):
+    """Protocol v5.4 is scheduled on this chain but its pool cannot be had or verified."""
+
+
+def pool_url_v5_4() -> str:
+    """Where the v5.4 pool's added questions are downloaded from (config.POOL_V5_4_URL, env
+    FUGAL_POOL_URL_V5_4; "{added_sha256}" is the v5.4 manifest's), or "" for never."""
+    from fugal_subnet import config
+    from fugal_subnet.benchmarks import arena_sets
+    url = str(getattr(config, "POOL_V5_4_URL", "") or "").strip()
+    m = arena_sets.manifest_v5_4()
+    if "{added_sha256}" in url:
+        if m is None or not m.get("added_sha256"):
+            return ""
+        url = url.replace("{added_sha256}", str(m["added_sha256"]))
+    return url
+
+
+def verify_v5_4(stored: list[dict], added: list[dict], manifest: dict | None = None) -> list[dict]:
+    """Check the v5.4 pool against pool_manifest_v5_4.json and return its view: the
+    manifest's base is pool_manifest_v5_2.json's pool; every added question names its own
+    source (`metadata.source_dataset`, never its family's name), is weighted under a
+    RouterArena dataset family the arena grader and the v5.2 wording know (`ra_dataset`,
+    which its `ra_name` prefix repeats) and keeps its stored row; the family weights and
+    each family's source sub-weights sum to 1,000,000 ppm; the view (arena_sets.view_v5_4)
+    has the manifest's count and content hash. Raises ValueError on any difference."""
+    from fugal_subnet import graders_arena, v5_epoch
+    from fugal_subnet.benchmarks import arena_sets
+
+    m = manifest if manifest is not None else arena_sets.manifest_v5_4()
+    if m is None:
+        raise ValueError(f"{arena_sets.MANIFEST_NAME_V5_4} is not in this build")
+    base = m.get("v5_2_base") or {}
+    v52 = arena_sets.manifest_v5_2()
+    if (base.get("content_hash") != v52["content_hash"]
+            or int(base.get("n_questions", -1)) != int(v52["n_questions"])):
+        raise ValueError("the v5.4 manifest's base is not pool_manifest_v5_2.json's pool")
+    weights = {str(k): int(v) for k, v in (m.get("weights_ppm") or {}).items()}
+    if not weights or any(w <= 0 for w in weights.values()) or sum(weights.values()) != _PPM:
+        raise ValueError("the v5.4 weights_ppm must be positive and sum to 1,000,000")
+    unknown = sorted(f for f in weights if f not in graders_arena.METRIC_BY_DATASET)
+    if unknown:
+        raise ValueError(f"the v5.4 weights name families the arena grader does not know: "
+                         f"{unknown}")
+    for fam, subs in (m.get("sub_weights") or {}).items():
+        vals = [int(w) for w in subs.values()]
+        if fam not in weights or not vals or any(w < 0 for w in vals) or sum(vals) != _PPM:
+            raise ValueError(f"the v5.4 sub_weights of {fam!r} must name a weighted family "
+                             "and sum to 1,000,000")
+    if int(m.get("n_added", -1)) != len(added):
+        raise ValueError(f"the v5.4 pool adds {len(added)} questions, its manifest "
+                         f"{m.get('n_added')}")
+    for q in added:
+        meta = q.get("metadata") or {}
+        qid = str(q.get("question_id", ""))
+        fam, src, name = meta.get("ra_dataset"), meta.get("source_dataset"), meta.get("ra_name")
+        if not qid.startswith("arena_") or fam not in weights:
+            raise ValueError(f"{qid}: not an arena question of a weighted v5.4 family")
+        if not isinstance(src, str) or not src or src == fam:
+            raise ValueError(f"{qid}: an added question names its own source "
+                             "(metadata.source_dataset, not its family's name)")
+        if not isinstance(name, str) or arena_sets.ra_dataset_of(name) != fam:
+            raise ValueError(f"{qid}: its ra_name {name!r} is not of its family {fam!r}")
+        if name in v5_epoch.REGRADED_SUBSETS_V5_1:
+            raise ValueError(f"{qid}: an added question may not be in a regraded subset")
+    if not arena_sets.has_rows(added):
+        raise ValueError("an added v5.4 question has no stored row")
+    view = arena_sets.view_v5_4(stored, added, m.get("excluded_from_v5_4") or ())
+    got = arena_sets.content_hash(view)
+    if len(view) != int(m.get("n_questions", -1)) or got != m.get("content_hash"):
+        raise ValueError(f"the v5.4 pool view ({len(view)} questions, content hash "
+                         f"{got[:16]}) is not the pinned one ({m.get('n_questions')}, "
+                         f"{str(m.get('content_hash'))[:16]})")
+    return view
+
+
+def load_pool_v5_4_added(stored: list[dict]) -> tuple[list[dict], tuple[str, ...]]:
+    """(the v5.4 pool's added questions, the stored pool's ids its view leaves out), verified
+    against pool_manifest_v5_4.json with `stored` (the v5.2 stored pool, load_all_v5 with a
+    v5.2 block) by verify_v5_4. From FUGAL_POOL_FILE_V5_4 or data/benchmarks/
+    pool_v5_4_added.json.gz, else downloaded from pool_url_v5_4() (its bytes must have the
+    manifest's `added_sha256`) and kept there. Raises PoolV54Unavailable when they cannot
+    be had or do not verify: the caller refuses to start (no fallback to the v5.2 pool)."""
+    from fugal_subnet.benchmarks import arena_sets
+    from fugal_subnet.embeddings_file import download
+
+    m = arena_sets.manifest_v5_4()
+    if m is None:
+        raise PoolV54Unavailable(f"protocol v5.4 is scheduled but this build ships no "
+                                 f"{arena_sets.MANIFEST_NAME_V5_4}: run the release that "
+                                 "pins the v5.4 pool")
+    excluded = tuple(str(q) for q in (m.get("excluded_from_v5_4") or ()))
+    named = os.getenv("FUGAL_POOL_FILE_V5_4", "").strip()
+    path = named or DEFAULT_POOL_FILE_V5_4
+    if os.path.isfile(path):
+        try:
+            added = _read_pool_file(path)
+            verify_v5_4(stored, added, m)
+            logger.info("v5.4 pool: %d added questions read from %s and verified against "
+                        "%s", len(added), path, arena_sets.MANIFEST_NAME_V5_4)
+            return added, excluded
+        except Exception as e:  # noqa: BLE001 - never trusted unverified
+            if named:
+                raise PoolV54Unavailable(f"{path} (FUGAL_POOL_FILE_V5_4) does not verify "
+                                         f"against {arena_sets.MANIFEST_NAME_V5_4}: {e}") from e
+            logger.warning("v5.4 pool file %s does not verify (%s); deleting it and "
+                           "downloading", path, str(e)[:200])
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    url = pool_url_v5_4()
+    if not url:
+        raise PoolV54Unavailable("protocol v5.4 is scheduled but its pool is not at "
+                                 f"{path} and no download URL is set (FUGAL_POOL_URL_V5_4)")
+    tmp = ""
+    try:
+        tmp, sha = download(url, path, max_bytes=1024 * 1024 * 1024,
+                            prefix=".pool-v5-4-", suffix=".json.gz")
+        if sha != m.get("added_sha256"):
+            raise ValueError(f"its sha256 {sha[:16]} is not the manifest's "
+                             f"{str(m.get('added_sha256'))[:16]}")
+        added = _read_pool_file(tmp)
+        verify_v5_4(stored, added, m)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        tmp = ""
+    except Exception as e:  # noqa: BLE001 - reported, and the node refuses to start
+        raise PoolV54Unavailable(f"protocol v5.4's pool could not be had from {url}: "
+                                 f"{type(e).__name__}: {str(e)[:200]}") from e
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+    logger.info("v5.4 pool: %d added questions downloaded from %s (sha256 %s), verified "
+                "and kept at %s", len(added), url, sha[:16], path)
+    return added, excluded

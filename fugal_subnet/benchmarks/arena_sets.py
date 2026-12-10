@@ -1,6 +1,6 @@
 """Protocol v5 exam pool: RouterArena-like questions from RouterArena's own source datasets.
 
-Protocol v5 pays routers on RouterArena's formula, so the exam is drawn from the same public
+Protocol v5 pays routers on a linearised RouterArena score, so the exam is drawn from the same public
 source datasets RouterArena sampled its 8,400 questions from, in RouterArena's proportions,
 EXCLUDING every question RouterArena evaluates on. Each question is put in RouterArena's row
 form (Context, Question, Options, Answer), prompted with RouterArena's template for its
@@ -47,6 +47,7 @@ import math
 import re
 import zipfile
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from importlib.resources import files
 
 # --- pinned inputs ----------------------------------------------------------------------------
@@ -87,10 +88,12 @@ ERA_V5 = "v5"
 ERA_V5_1 = "v5.1"
 # Protocol v5.2 (the v5.2 block): the v5.1 pool's questions and golds in Fugal's own wording.
 ERA_V5_2 = "v5.2"
-# Protocol v5.3 (the v5.3 block): refilled hard-MCQ pool (SuperGPQA for drained MMLU-Pro +
-# full 57-subject MMLU, zero RouterArena overlap) in Fugal's own v5.2 wording.
-ERA_V5_3 = "v5.3"
-CAP_TOTAL_V5_3 = 200_000
+# Protocol v5.4 (the v5.4 block): the v5.2 pool plus the questions pool_manifest_v5_4.json
+# pins (substitute sources each under its own name, `metadata.source_dataset`, weighted
+# inside their RouterArena dataset family), in Fugal's own v5.2 wording. Protocol v5.3 is
+# not a pool era: an epoch from the v5.3 block reads the v5.2 pool until the v5.4 block.
+ERA_V5_4 = "v5.4"
+# The sources v0.14.0's pool build read (scripts/build_pool_v5_3.py); kept for that script.
 SOURCES_V5_3: dict[str, str] = {
     **SOURCES,
     "m-a-p/SuperGPQA": "4430d4458112c7d4497fdcf94d7cc223313d6acf",
@@ -224,7 +227,7 @@ def prompts_v5_2() -> dict:
 WORDING_ARENA = "arena"
 WORDING_V5_2 = "v5.2"
 WORDING_OF_ERA = {ERA_V5: WORDING_ARENA, ERA_V5_1: WORDING_ARENA,
-                  ERA_V5_2: WORDING_V5_2, ERA_V5_3: WORDING_V5_2}
+                  ERA_V5_2: WORDING_V5_2, ERA_V5_4: WORDING_V5_2}
 
 
 def _options_str(options) -> str:
@@ -650,9 +653,6 @@ def ethics(fx):
 
 CONVERTERS = (mmlupro, mmlu, medmcqa, pubmedqa, opentdb, qanta, narrativeqa, geobench,
               musictheory, mathqa, chess, superglue, wmt19, math_sets, socialiqa, ethics)
-CONVERTERS_V5_3 = (mmlupro, supergpqa_v5_3, mmlu_full_v5_3, medmcqa, pubmedqa, opentdb, qanta,
-                   narrativeqa, geobench, musictheory, mathqa, chess, superglue, wmt19,
-                   math_sets, socialiqa, ethics)
 
 
 # --- RouterArena reference: shares and exclusion ------------------------------------------------
@@ -882,13 +882,13 @@ def build_pool(fx: Fetcher, v3_pool: list[dict], report: dict | None = None, *,
     Ethics_justice gold; ERA_V5: the v5 pool as pinned, view_v5 of the v5.1 one; ERA_V5_2:
     view_v5_2; POOL_STORED: the stored pool every era's pool is a view of, era_view).
     Deterministic given the pinned inputs. The exclusions do not depend on the era."""
-    if era not in (ERA_V5, ERA_V5_1, ERA_V5_2, ERA_V5_3, POOL_STORED):
+    if era not in (ERA_V5, ERA_V5_1, ERA_V5_2, POOL_STORED):
         raise ValueError(f"unknown v5 pool era {era!r}")
     ra = routerarena_rows(fx)
     weights = shares(ra)
     excl = Exclusion(ra)
-    caps = caps_for(weights, CAP_TOTAL_V5_3 if era == ERA_V5_3 else CAP_TOTAL_V5_1)
-    convs = CONVERTERS_V5_3 if era == ERA_V5_3 else CONVERTERS
+    caps = caps_for(weights, CAP_TOTAL_V5_1)
+    convs = CONVERTERS
     by_key: dict[str, dict[str, dict]] = defaultdict(dict)   # bounded: the cap smallest orders
     excluded: dict[str, list[str]] = defaultdict(list)
     loaded, dup, seen = Counter(), Counter(), defaultdict(set)
@@ -1017,15 +1017,55 @@ def view_v5_2(pool: list[dict]) -> list[dict]:
     return out
 
 
-def era_view(pool: list[dict], era: str) -> list[dict]:
-    """Pool era `era`'s pool from the stored pool (or a v5.1 pool, for ERA_V5 and ERA_V5_1)."""
+def era_view(pool: list[dict], era: str, added: list[dict] | None = None,
+             excluded: Iterable[str] = ()) -> list[dict]:
+    """Pool era `era`'s pool from the stored pool (or a v5.1 pool, for ERA_V5 and ERA_V5_1).
+    ERA_V5_4 also needs the v5.4 pool's added questions (`added`) and the stored pool's ids
+    its view leaves out (`excluded`), view_v5_4."""
     if era == ERA_V5_1:
         return view_v5_1(pool)
     if era == ERA_V5:
         return view_v5(view_v5_1(pool))
-    if era in (ERA_V5_2, ERA_V5_3):
+    if era == ERA_V5_2:
         return view_v5_2(pool)
+    if era == ERA_V5_4:
+        if added is None:
+            raise ValueError("the v5.4 pool view needs the v5.4 pool's added questions")
+        return view_v5_4(pool, added, excluded)
     raise ValueError(f"unknown v5 pool era {era!r}")
+
+
+def source_of(item: dict) -> str:
+    """The source a pool item was drawn from, by its own name: `metadata.source_dataset`
+    on a question the v5.4 pool added (a substitute is never named after the RouterArena
+    dataset it is weighted under), else its RouterArena dataset key (the original source)."""
+    meta = item.get("metadata") or {}
+    return str(meta.get("source_dataset") or dataset_key(item))
+
+
+def view_v5_4(pool: list[dict], added: list[dict], excluded: Iterable[str] = ()) -> list[dict]:
+    """The v5.4 pool from the stored pool (`pool`, the v5.2 stored pool), the questions the
+    v5.4 pool adds (`added`, stored form: every templated item keeps its row) and the
+    stored pool's ids it leaves out (`excluded`): view_v5_2 of the stored pool plus the
+    added questions, less `excluded`, in id order. Every v5.2 question but the excluded
+    keeps its id, prompt, gold and route_text (so `used` and the published set carry over
+    by id). Raises when an added id is already in the pool or repeats. Pure."""
+    base_ids = {str(q["question_id"]) for q in pool}
+    seen: set[str] = set()
+    for q in added:
+        qid = str(q["question_id"])
+        if qid in base_ids or qid in seen:
+            raise ValueError(f"{qid}: a v5.4 question reuses an existing question id")
+        seen.add(qid)
+    drop = {str(q) for q in excluded}
+    unknown = drop - base_ids
+    if unknown:
+        raise ValueError(f"the v5.4 exclusions name {len(unknown)} id(s) not in the v5.2 "
+                         f"pool, e.g. {sorted(unknown)[0]}")
+    out = [q for q in view_v5_2(list(pool) + list(added))
+           if str(q["question_id"]) not in drop]
+    out.sort(key=lambda q: q["question_id"])
+    return out
 
 
 def view_v5(pool: list[dict], weights: dict[str, int] | None = None) -> list[dict]:
@@ -1046,13 +1086,13 @@ def view_v5(pool: list[dict], weights: dict[str, int] | None = None) -> list[dic
 
 
 def era_of(epoch: int, v51_block: int | None, v52_block: int | None = None,
-           v53_block: int | None = None) -> str:
+           v54_block: int | None = None) -> str:
     """The pool era of epoch `epoch` (the epoch whose calls are made and graded on it):
-    ERA_V5_3 from the v5.3 block, else ERA_V5_2 from the v5.2 block, else ERA_V5_1 from the
-    v5.1 block, else ERA_V5."""
+    ERA_V5_4 from the v5.4 block, else ERA_V5_2 from the v5.2 block, else ERA_V5_1 from the
+    v5.1 block, else ERA_V5. (v5.3 changed no pool: its epochs read the v5.2 pool.)"""
     from fugal_subnet import v5_rules
-    if v53_block is not None and v5_rules.active(epoch, v53_block, name="v5.3"):
-        return ERA_V5_3
+    if v54_block is not None and v5_rules.active(epoch, v54_block, name="v5.4"):
+        return ERA_V5_4
     if v5_rules.active(epoch, v52_block):
         return ERA_V5_2
     return ERA_V5_1 if v5_rules.active(epoch, v51_block) else ERA_V5
@@ -1065,16 +1105,34 @@ class EraPools:
     and with one on v5.1's before the v5.2 block. `pool` is the stored pool (loader.load_pool(5,
     v52_block=...)) or, without a v5.2 block, the v5.1 pool."""
 
-    def __init__(self, pool: list[dict], v51_block: int | None, v52_block: int | None = None):
+    def __init__(self, pool: list[dict], v51_block: int | None, v52_block: int | None = None,
+                 v54_block: int | None = None, added_v5_4: list[dict] | None = None,
+                 excluded_v5_4: Iterable[str] = ()):
         self.v51_block = v51_block
         self.v52_block = v52_block
+        self.v54_block = v54_block
         pool_v5_1 = view_v5_1(pool)
         self.pools = {ERA_V5_1: pool_v5_1, ERA_V5: view_v5(pool_v5_1)}
         if v52_block is not None:
             self.pools[ERA_V5_2] = view_v5_2(pool)
+        if v54_block is not None:
+            # v0.15.0 (v5.4): the v5.4 view, from the v5.4 block. It never replaces an
+            # older era's view: those stay their manifests' pools (replay).
+            if v52_block is None or added_v5_4 is None:
+                raise ValueError("protocol v5.4 needs the stored v5.2 pool and the v5.4 "
+                                 "pool's added questions (loader.load_pool_v5_4_added)")
+            self.pools[ERA_V5_4] = view_v5_4(pool, added_v5_4, excluded_v5_4)
 
     def era(self, epoch: int) -> str:
-        return era_of(epoch, self.v51_block, self.v52_block)
+        return era_of(epoch, self.v51_block, self.v52_block, self.v54_block)
+
+    def weights(self, epoch: int) -> tuple[dict[str, int], dict[str, dict[str, int]] | None]:
+        """(the exam mix by dataset family, the sources' sub-weights inside each family or
+        None) of epoch `epoch`'s era: pool_manifest_v5_4.json's from the v5.4 block,
+        RouterArena's shares (weights_ppm) with no sub-weights before it."""
+        if self.era(epoch) == ERA_V5_4:
+            return weights_ppm_v5_4(), sub_weights_v5_4()
+        return weights_ppm(), None
 
     def pool(self, epoch: int) -> list[dict]:
         return self.pools[self.era(epoch)]
@@ -1132,6 +1190,44 @@ def manifest_v5_2() -> dict:
                   encoding="utf-8") as f:
             _MANIFEST_V5_2 = json.load(f)
     return _MANIFEST_V5_2
+
+
+MANIFEST_NAME_V5_4 = "pool_manifest_v5_4.json"
+_MANIFEST_V5_4: dict | None = None
+
+
+def manifest_v5_4() -> dict | None:
+    """The v5.4 pool manifest (pool_manifest_v5_4.json), or None when this build ships none
+    (then no node can run protocol v5.4: loader.load_pool_v5_4_added refuses)."""
+    global _MANIFEST_V5_4
+    if _MANIFEST_V5_4 is None:
+        path = files("fugal_subnet.benchmarks") / MANIFEST_NAME_V5_4
+        if not path.is_file():
+            return None
+        with open(str(path), encoding="utf-8") as f:
+            _MANIFEST_V5_4 = json.load(f)
+    return _MANIFEST_V5_4
+
+
+def _v5_4_manifest_or_raise() -> dict:
+    m = manifest_v5_4()
+    if m is None:
+        raise ValueError(f"{MANIFEST_NAME_V5_4} is not in this build: protocol v5.4 cannot run")
+    return m
+
+
+def weights_ppm_v5_4() -> dict[str, int]:
+    """The v5.4 exam mix: each RouterArena dataset family's share in ppm (the v5.4
+    manifest's `weights_ppm`)."""
+    return {str(k): int(v) for k, v in sorted(_v5_4_manifest_or_raise()["weights_ppm"].items())}
+
+
+def sub_weights_v5_4() -> dict[str, dict[str, int]]:
+    """{family: {source: ppm inside the family}} (the v5.4 manifest's `sub_weights`). A
+    family it does not name draws from its questions as one stratum."""
+    raw = _v5_4_manifest_or_raise().get("sub_weights") or {}
+    return {str(f): {str(s): int(w) for s, w in sorted(ws.items())}
+            for f, ws in sorted(raw.items())}
 
 
 def weights_ppm() -> dict[str, int]:

@@ -145,6 +145,69 @@ def draw_exam(nonce: bytes, by_dataset: Mapping[str, Sequence[str]],
     return [q for _, q in sorted(chosen)]
 
 
+def _largest_remainder(n: int, weights: Mapping[str, int]) -> dict[str, int]:
+    """n split over `weights` (positive ints) by largest remainder, ties by name."""
+    total = sum(int(w) for w in weights.values())
+    quota = {d: n * int(w) // total for d, w in weights.items()}
+    rest = n - sum(quota.values())
+    for d in sorted(weights, key=lambda d: (-(n * int(weights[d]) % total), d))[:rest]:
+        quota[d] += 1
+    return quota
+
+
+def draw_exam_v54(nonce: bytes, by_dataset: Mapping[str, Sequence[str]],
+                  weights_ppm: Mapping[str, int], n: int,
+                  sub_weights: Mapping[str, Mapping[str, int]],
+                  source_of: Mapping[str, str]) -> list[str]:
+    """Protocol v5.4's exam draw: `n` candidate ids on the family mix, in keyed order.
+
+    The family quotas are draw_exam's (largest remainder over the families with a positive
+    weight and questions, capped at what a family has; no refill across families). Inside
+    a family named in `sub_weights` the family's quota is split over its sources
+    (`source_of`: question id -> source) with a positive sub-weight and questions, by
+    largest remainder; a source short of its share gives the rest to the family's other
+    sources (again by largest remainder over those that still have questions), so a
+    family is filled from its substitutes before it falls short. Questions of a source a
+    family's sub-weights do not name are not drawn. A family not in `sub_weights` draws
+    from all its questions as one stratum, exactly as draw_exam. Each stratum's questions
+    are its lowest HMAC(exam nonce, "q:" + id); the result is ordered by that digest."""
+    if type(n) is not int or n < 0:
+        raise ValueError(f"n must be a non-negative int, got {n!r}")
+    key = exam_nonce(nonce)
+    live = {d: int(w) for d, w in weights_ppm.items()
+            if int(w) > 0 and len(by_dataset.get(d, ())) > 0}
+    if not live or n == 0:
+        return []
+    quota = _largest_remainder(n, live)
+    chosen: list[tuple[bytes, str]] = []
+    for d in sorted(live):
+        ranked = sorted((_rank(key, "q:" + q), q) for q in sorted(set(str(x) for x in by_dataset[d])))
+        subs = sub_weights.get(d)
+        if not subs:
+            chosen.extend(ranked[:quota[d]])
+            continue
+        by_src: dict[str, list[tuple[bytes, str]]] = {}
+        for r, q in ranked:
+            by_src.setdefault(str(source_of.get(q, d)), []).append((r, q))
+        left = quota[d]
+        open_ = {s: int(w) for s, w in subs.items() if int(w) > 0 and by_src.get(s)}
+        taken = dict.fromkeys(open_, 0)
+        while left > 0 and open_:
+            share = _largest_remainder(left, open_)
+            moved = 0
+            for s in sorted(open_):
+                k = min(share[s], len(by_src[s]) - taken[s])
+                taken[s] += k
+                moved += k
+            left -= moved
+            open_ = {s: w for s, w in open_.items() if taken[s] < len(by_src[s])}
+            if moved == 0:
+                break
+        for s, k in taken.items():
+            chosen.extend(by_src[s][:k])
+    return [q for _, q in sorted(chosen)]
+
+
 # --- picks ---------------------------------------------------------------------------------
 
 
@@ -657,26 +720,55 @@ def baseline_items(specs: Sequence[ExamSpec], votes: Iterable[Vote], x: str,
     return out
 
 
+RESERVE_WARN_DAYS = 30      # operational: the reserve alarm's warning ...
+RESERVE_ALERT_DAYS = 14     # ... and its alert, in days of exam draws left
+
+
 def reserve_days_remaining(
     by_dataset: Mapping[str, Sequence[str]],
     used_ids: Iterable[str],
     weights_ppm: Mapping[str, int],
     *,
+    spec_sizes: Sequence[int] = (),
     exam_questions: int = EXAM_QUESTIONS,
     epochs_per_day: int = 20,
 ) -> dict[str, dict[str, float | int]]:
-    """Estimate unused exam reserve and days remaining per weighted dataset so operators
-    are alerted before any stratum (e.g., MMLUPro) silently drains to 0%."""
+    """Operational (never in a reveal or a digest): per weighted dataset (family) of the
+    exam part `by_dataset`, its questions not in `used_ids` (published or held by a spec:
+    what a draw may still take), its total and the days they last.
+
+    What an exam consumes is its spec's questions, so the burn per epoch is the mean of
+    `spec_sizes` (the last epochs' spec question counts; `exam_questions` when none are
+    given), split over the strata that still have questions by their weights (a drained
+    stratum's weight is spread over the rest, as draw_exam does)."""
     used = {str(q) for q in used_ids}
-    out: dict[str, dict[str, float | int]] = {}
+    sizes = [int(x) for x in spec_sizes]
+    per_epoch = (sum(sizes) / len(sizes)) if sizes else float(exam_questions)
+    rem_of = {}
     for ds, w in sorted(weights_ppm.items()):
-        w_int = int(w)
-        if w_int <= 0:
+        if int(w) <= 0:
             continue
         all_ids = by_dataset.get(ds) or ()
-        total = len(all_ids)
-        rem = sum(1 for q in all_ids if str(q) not in used)
-        daily_burn = float(exam_questions) * (w_int / 1_000_000.0) * float(epochs_per_day)
-        days = round(rem / daily_burn, 1) if daily_burn > 0 else float("inf")
-        out[str(ds)] = {"remaining": rem, "total": total, "days_left": days}
+        rem_of[str(ds)] = (sum(1 for q in all_ids if str(q) not in used), len(all_ids))
+    live_w = sum(int(weights_ppm[d]) for d, (rem, _t) in rem_of.items() if rem > 0)
+    out: dict[str, dict[str, float | int]] = {}
+    for ds, (rem, total) in rem_of.items():
+        share = int(weights_ppm[ds]) / live_w if (live_w and rem > 0) else 0.0
+        daily_burn = per_epoch * share * float(epochs_per_day)
+        days = round(rem / daily_burn, 1) if daily_burn > 0 else (0.0 if rem == 0 else float("inf"))
+        out[ds] = {"remaining": rem, "total": total, "days_left": days}
     return out
+
+
+def reserve_alarms(report: Mapping[str, Mapping], *, warn_days: float = RESERVE_WARN_DAYS,
+                   alert_days: float = RESERVE_ALERT_DAYS) -> list[tuple[str, str, float]]:
+    """[(level, dataset, days left)] for each stratum of a reserve_days_remaining report
+    under `warn_days` ("WARNING") or `alert_days` ("ERROR"), lowest first."""
+    out = []
+    for ds, r in report.items():
+        days = float(r["days_left"])
+        if days < alert_days:
+            out.append(("ERROR", ds, days))
+        elif days < warn_days:
+            out.append(("WARNING", ds, days))
+    return sorted(out, key=lambda x: (x[2], x[1]))

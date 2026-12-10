@@ -1143,8 +1143,8 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
               items_of: Callable[[str], dict] | None = None,
               embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None,
               cover_by_dataset: Mapping[str, Sequence[str]] | None = None,
-              v511_block: int | None = None, v52_block: int | None = None
-              ) -> tuple[ExamSpec, dict]:
+              v511_block: int | None = None, v52_block: int | None = None,
+              **v54) -> tuple[ExamSpec, dict]:
     """(the spec of epoch + SPEC_LAG, its pick costs in nanodollars).
 
     The candidate questions are the reserve's (`reserve`: unpublished by
@@ -1184,7 +1184,7 @@ def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
         loaded=loaded, hidden_of=hidden_of, by_dataset=by_dataset, weights_ppm=weights_ppm,
         baseline=baseline, first_published=first_published, used=used, v51_block=v51_block,
         items_of=items_of, embed_of=embed_of, cover_by_dataset=cover_by_dataset,
-        v511_block=v511_block, v52_block=v52_block), state_menu)
+        v511_block=v511_block, v52_block=v52_block, **v54), state_menu)
 
 
 def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
@@ -1196,14 +1196,22 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
                items_of: Callable[[str], dict] | None = None,
                embed_of: Callable[[int, Sequence[str], Sequence[str]], tuple] | None = None,
                cover_by_dataset: Mapping[str, Sequence[str]] | None = None,
-               v511_block: int | None = None, v52_block: int | None = None) -> SpecDraft:
+               v511_block: int | None = None, v52_block: int | None = None,
+               v54_block: int | None = None,
+               sub_weights: Mapping[str, Mapping[str, int]] | None = None,
+               source_of: Mapping[str, str] | None = None) -> SpecDraft:
     """The menu-free half of `next_spec` (same arguments, no menu): the
     candidate questions, the contenders, v5.1's remix and the embeddings the
     picks are made on, the ring. `v52_block` (v5.2) chooses the exam epoch's
     task profile (task_profile.profile_for); the items `items_of` gives are
     that epoch's era's (the v5.2 wording from its block), and the remix renders
     each in its own wording (arena_sets.remix_item), so the route texts the
-    picks are made on are the same in every era."""
+    picks are made on are the same in every era.
+
+    v5.4 (`v54_block`, v0.15.0): from its block the exam epoch's profile is ARENA_V5_4, and
+    with `sub_weights` (the exam epoch's era is v5.4: arena_sets.EraPools.weights) the
+    candidates are drawn by exam_v5.draw_exam_v54 (families, then their sources by
+    `source_of`); without, by exam_v5.draw_exam exactly as before."""
     from fugal_subnet import task_profile
 
     rules = seat_v5.rules_for(epoch, v51_block)
@@ -1211,8 +1219,12 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     spec_epoch = int(epoch) + SPEC_LAG
     key = spec_nonce(nonce, spec_epoch)
     fresh = reserve(by_dataset, first_published, used)
-    pool = exam_v5.draw_exam(key, fresh, weights_ppm,
-                             exam_size(sum(len(v) for v in fresh.values())))
+    size = exam_size(sum(len(v) for v in fresh.values()))
+    if sub_weights is not None:
+        pool = exam_v5.draw_exam_v54(key, fresh, weights_ppm, size, sub_weights,
+                                     source_of or {})
+    else:
+        pool = exam_v5.draw_exam(key, fresh, weights_ppm, size)
     chosen = seat_v5.select(contenders(heads, served, epoch), decision.holder,
                             fallback=decision.fallback, rules=rules)
     v51 = v5_rules.active(spec_epoch, v51_block)
@@ -1223,7 +1235,7 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
         if items_of is None:
             raise ValueError("the v5.1 exam remix needs the pool items (items_of)")
         from fugal_subnet.benchmarks import arena_sets
-        profile = task_profile.profile_for(spec_epoch, v51_block, v52_block)
+        profile = task_profile.profile_for(spec_epoch, v51_block, v52_block, v54_block)
         texts = []
         for q in pool:
             item = items_of(q)

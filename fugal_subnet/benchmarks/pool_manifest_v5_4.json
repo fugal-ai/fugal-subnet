@@ -1,0 +1,1198 @@
+{
+ "added_sha256": "82c8d1f23da494d7e2c685b6470d370760b11ae08aabde5e8a4391492054ebb1",
+ "added_v5_4": {
+  "added": {
+   "ARC-Challenge": 2589,
+   "EleutherAI/hendrycks_math": 983,
+   "GeoBench-NPEE": 115,
+   "MMLU-CF": 9997,
+   "SVAMP": 1000,
+   "SuperGPQA": 26089,
+   "Thytu/ChessInstruct": 2643,
+   "allenai/math_qa": 2822,
+   "allenai/social_i_qa": 1090,
+   "aps/super_glue": 6788,
+   "cais/mmlu": 8804,
+   "community-datasets/qanta": 11500,
+   "deepmind/narrativeqa": 6840,
+   "dreamerdeo/finqa": 1322,
+   "hendrycks/ethics": 5054,
+   "kth8/OpenTriviaQA": 15840,
+   "openai/gsm8k": 429,
+   "openlifescienceai/medmcqa": 5429,
+   "qiaojin/PubMedQA": 8322,
+   "qq8933/AIME_1983_2024": 17,
+   "wmt/wmt19": 3203
+  },
+  "already_in_base": {
+   "AIME": 737,
+   "ChessInstruct": 2542,
+   "Ethics": 1935,
+   "FinQA": 1391,
+   "GSM8K": 453,
+   "GeoBench": 1062,
+   "MATH": 1030,
+   "MMLU": 51,
+   "MMLUPro": 9309,
+   "MathQA": 2976,
+   "MedMCQA": 5730,
+   "MusicTheoryBench": 143,
+   "NarrativeQA": 7218,
+   "OpenTriviaQA": 16716,
+   "PubMedQA": 8783,
+   "QANTA": 12137,
+   "SocialiQA": 1150,
+   "SuperGLUE-CausalReasoning": 471,
+   "SuperGLUE-ClozeTest": 1112,
+   "SuperGLUE-Entailment": 1244,
+   "SuperGLUE-QA": 1298,
+   "SuperGLUE-RC": 1584,
+   "SuperGLUE-Wic": 1922,
+   "SuperGLUE-Wsc": 569,
+   "WMT19-cs-en": 490,
+   "WMT19-de-en": 1168,
+   "WMT19-fi-en": 472,
+   "WMT19-gu-en": 1678,
+   "WMT19-kk-en": 300,
+   "WMT19-lt-en": 302,
+   "WMT19-ru-en": 300,
+   "WMT19-zh-en": 603
+  },
+  "duplicates_mmlupro_stem": {
+   "cais/mmlu": 4302
+  },
+  "duplicates_route_text": {
+   "ARC-Challenge": 1,
+   "EleutherAI/hendrycks_math": 22,
+   "GeoBench-NPEE": 58,
+   "SuperGPQA": 2,
+   "allenai/math_qa": 1,
+   "aps/super_glue": 955,
+   "cais/mmlu": 430,
+   "community-datasets/qanta": 217,
+   "deepmind/narrativeqa": 19,
+   "dreamerdeo/finqa": 8,
+   "hendrycks/ethics": 1,
+   "kth8/OpenTriviaQA": 30,
+   "openlifescienceai/medmcqa": 79,
+   "qiaojin/PubMedQA": 1,
+   "wmt/wmt19": 1689
+  },
+  "excluded_routerarena": {
+   "AIME": {
+    "shingle": 160,
+    "text": 19
+   },
+   "ChessInstruct": {
+    "shingle": 6067,
+    "text": 150
+   },
+   "Ethics": {
+    "shingle": 141,
+    "text": 256
+   },
+   "FinQA": {
+    "letters": 11,
+    "shingle": 78
+   },
+   "GSM8K": {
+    "text": 24
+   },
+   "GeoBench": {
+    "text": 330
+   },
+   "MATH": {
+    "shingle": 108,
+    "text": 71
+   },
+   "MMLU": {
+    "shingle": 25,
+    "text": 188
+   },
+   "MMLU-CF": {
+    "text": 8
+   },
+   "MMLUPro": {
+    "letters": 1,
+    "shingle": 60,
+    "text": 2732
+   },
+   "MathQA": {
+    "letters": 1,
+    "shingle": 381,
+    "text": 168
+   },
+   "MedMCQA": {
+    "shingle": 13,
+    "text": 304
+   },
+   "MusicTheoryBench": {
+    "shingle": 7,
+    "text": 222
+   },
+   "NarrativeQA": {
+    "letters": 4,
+    "shingle": 1,
+    "text": 368
+   },
+   "OpenTriviaQA": {
+    "shingle": 2,
+    "text": 7
+   },
+   "PubMedQA": {
+    "text": 466
+   },
+   "QANTA": {
+    "shingle": 5,
+    "text": 645
+   },
+   "SocialiQA": {
+    "text": 61
+   },
+   "SuperGLUE-CausalReasoning": {
+    "text": 29
+   },
+   "SuperGLUE-ClozeTest": {
+    "shingle": 20,
+    "text": 59
+   },
+   "SuperGLUE-Entailment": {
+    "shingle": 10,
+    "text": 36
+   },
+   "SuperGLUE-QA": {
+    "shingle": 13,
+    "text": 69
+   },
+   "SuperGLUE-RC": {
+    "shingle": 1937,
+    "text": 497
+   },
+   "SuperGLUE-Wic": {
+    "shingle": 13,
+    "text": 102
+   },
+   "SuperGLUE-Wsc": {
+    "shingle": 51,
+    "text": 38
+   },
+   "SuperGPQA": {
+    "shingle": 65,
+    "text": 373
+   },
+   "WMT19-cs-en": {
+    "shingle": 1,
+    "text": 80
+   },
+   "WMT19-de-en": {
+    "shingle": 1,
+    "text": 98
+   },
+   "WMT19-fi-en": {
+    "shingle": 1,
+    "text": 86
+   },
+   "WMT19-gu-en": {
+    "text": 98
+   },
+   "WMT19-kk-en": {
+    "text": 5
+   },
+   "WMT19-lt-en": {
+    "text": 68
+   },
+   "WMT19-ru-en": {
+    "shingle": 1,
+    "text": 73
+   },
+   "WMT19-zh-en": {
+    "shingle": 1,
+    "text": 98
+   },
+   "cais/mmlu": {
+    "shingle": 458,
+    "text": 1864
+   }
+  },
+  "extra_total": 150000,
+  "invalid": {
+   "Ethics": 26374,
+   "FinQA": 74,
+   "GeoBench": 3,
+   "MATH": 18,
+   "NarrativeQA": 2
+  },
+  "loaded": {
+   "AIME": 933,
+   "ARC-Challenge": 2590,
+   "ChessInstruct": 75000,
+   "Ethics": 41777,
+   "FinQA": 8207,
+   "GSM8K": 8792,
+   "GeoBench": 1392,
+   "GeoBench-NPEE": 173,
+   "MATH": 12496,
+   "MMLU": 264,
+   "MMLU-CF": 10005,
+   "MMLUPro": 12102,
+   "MathQA": 36274,
+   "MedMCQA": 123581,
+   "MusicTheoryBench": 372,
+   "NarrativeQA": 46763,
+   "OpenTriviaQA": 49593,
+   "PubMedQA": 212269,
+   "QANTA": 106739,
+   "SVAMP": 1000,
+   "SocialiQA": 35364,
+   "SuperGLUE-CausalReasoning": 500,
+   "SuperGLUE-ClozeTest": 110730,
+   "SuperGLUE-Entailment": 2767,
+   "SuperGLUE-QA": 12697,
+   "SuperGLUE-RC": 32091,
+   "SuperGLUE-Wic": 6066,
+   "SuperGLUE-Wsc": 658,
+   "SuperGPQA": 26529,
+   "WMT19-cs-en": 2983,
+   "WMT19-de-en": 2998,
+   "WMT19-fi-en": 3000,
+   "WMT19-gu-en": 1998,
+   "WMT19-kk-en": 2066,
+   "WMT19-lt-en": 2000,
+   "WMT19-ru-en": 3000,
+   "WMT19-zh-en": 3981,
+   "cais/mmlu": 15858
+  },
+  "target_new_rows": {
+   "AIME": 699,
+   "AsDiv": 1572,
+   "ChessInstruct": 2643,
+   "Ethics": 5054,
+   "FinQA": 1322,
+   "GSM8K": 429,
+   "GeoBench": 6697,
+   "LiveCodeBench": 6875,
+   "MATH": 983,
+   "MMLU": 10304,
+   "MMLUPro": 45143,
+   "MathQA": 2822,
+   "MedMCQA": 5429,
+   "MusicTheoryBench": 3947,
+   "NarrativeQA": 6840,
+   "OpenTDB": 15840,
+   "PubMedQA": 8322,
+   "QANTA": 11500,
+   "SocialiQA": 1090,
+   "SuperGLUE-CausalReasoning": 518,
+   "SuperGLUE-ClozeTest": 1054,
+   "SuperGLUE-Entailment": 1179,
+   "SuperGLUE-QA": 1233,
+   "SuperGLUE-RC": 1500,
+   "SuperGLUE-Wic": 1822,
+   "SuperGLUE-Wsc": 608,
+   "WMT19-cs-en": 465,
+   "WMT19-de-en": 1107,
+   "WMT19-fi-en": 447,
+   "WMT19-gu-en": 1590,
+   "WMT19-kk-en": 90,
+   "WMT19-lt-en": 286,
+   "WMT19-ru-en": 36,
+   "WMT19-zh-en": 572
+  },
+  "total": 120876
+ },
+ "content_hash": "3d086faa366ba0b2039dbabf5e89f7ea82877d2cdec5b000458bcfe3b041ba01",
+ "dedup": {
+  "rules": [
+   "normalised route_text (NFKC, casefold, punctuation stripped, whitespace collapsed) equal to a pool row or an earlier new row",
+   "MMLU-sourced row whose normalised stem (>= 8 words) equals an MMLU-Pro stem"
+  ]
+ },
+ "excluded_from_v5_4": [
+  "arena_AIME_af1cfe877778a5b1",
+  "arena_ChessInstruct_000fab33990bbbb1",
+  "arena_ChessInstruct_0112a7c22d76ba37",
+  "arena_ChessInstruct_0384fa00c460d416",
+  "arena_ChessInstruct_03c8a4dfc8c20e76",
+  "arena_ChessInstruct_04bd7710181ff7f9",
+  "arena_ChessInstruct_04c7cc838196dd56",
+  "arena_ChessInstruct_06d59ace1eef903d",
+  "arena_ChessInstruct_080d0f8f001eeb3d",
+  "arena_ChessInstruct_0895409a523aca68",
+  "arena_ChessInstruct_0901f192403fbf2e",
+  "arena_ChessInstruct_0a28ce162cbf7f28",
+  "arena_ChessInstruct_0aea3bfc0d0aa444",
+  "arena_ChessInstruct_0b14d02d2871bb6c",
+  "arena_ChessInstruct_0b8f5be12cc829ab",
+  "arena_ChessInstruct_0e68cda710a0e5fd",
+  "arena_ChessInstruct_0eeee127ceda1293",
+  "arena_ChessInstruct_103187923b3393ed",
+  "arena_ChessInstruct_10711aedef927e31",
+  "arena_ChessInstruct_11935633a4d724cc",
+  "arena_ChessInstruct_14c2e0f5d6801b5f",
+  "arena_ChessInstruct_156f9f2832473bb9",
+  "arena_ChessInstruct_157a7569882db7b2",
+  "arena_ChessInstruct_17fdaa848344318d",
+  "arena_ChessInstruct_1928bf3e281fdcc8",
+  "arena_ChessInstruct_1c254e8144550cd6",
+  "arena_ChessInstruct_1c442832e8908f1f",
+  "arena_ChessInstruct_1ddf515f6cf91cdb",
+  "arena_ChessInstruct_1e8ec3fff28d8855",
+  "arena_ChessInstruct_20c11cbd4cee99d3",
+  "arena_ChessInstruct_22516a0445825750",
+  "arena_ChessInstruct_23d2f789030d9aa7",
+  "arena_ChessInstruct_245137812a4e4b33",
+  "arena_ChessInstruct_2761652380f676d0",
+  "arena_ChessInstruct_27cb78157f4969be",
+  "arena_ChessInstruct_287226e1ff6cedc0",
+  "arena_ChessInstruct_28f7fef8503cac79",
+  "arena_ChessInstruct_29ac97446aefb2e6",
+  "arena_ChessInstruct_2bae55834250e534",
+  "arena_ChessInstruct_2d5a89b08efa1fca",
+  "arena_ChessInstruct_2e9ceecc5ea3a801",
+  "arena_ChessInstruct_32a992713709d464",
+  "arena_ChessInstruct_32de2f9bbcd9a6ff",
+  "arena_ChessInstruct_32e24cf9c5c7fc14",
+  "arena_ChessInstruct_32f7b22012e2d3ee",
+  "arena_ChessInstruct_33793c70f81bd864",
+  "arena_ChessInstruct_337c6291ff0d4c58",
+  "arena_ChessInstruct_342fcf32cc0a4f10",
+  "arena_ChessInstruct_34b3504c24bb48dd",
+  "arena_ChessInstruct_34eed9bab00d674c",
+  "arena_ChessInstruct_35ae7c935bd744dc",
+  "arena_ChessInstruct_378b04bc26dbdab5",
+  "arena_ChessInstruct_37d4f54a3118b25d",
+  "arena_ChessInstruct_380978ebbcfee755",
+  "arena_ChessInstruct_3a527ce618ec9d41",
+  "arena_ChessInstruct_3a82ac580955ffb3",
+  "arena_ChessInstruct_3beeb3abd67fda98",
+  "arena_ChessInstruct_3c2d48ad13eaa329",
+  "arena_ChessInstruct_3d773bc527b1b7b2",
+  "arena_ChessInstruct_3e06b79b6b4a4da8",
+  "arena_ChessInstruct_3ebc46f2278b93df",
+  "arena_ChessInstruct_3ed41eea174c4a09",
+  "arena_ChessInstruct_4094d54633467423",
+  "arena_ChessInstruct_40f9b0140c6a55da",
+  "arena_ChessInstruct_412746178f5a9888",
+  "arena_ChessInstruct_413d043456026d46",
+  "arena_ChessInstruct_42661bc63d34dc1f",
+  "arena_ChessInstruct_42e303f58ef6da57",
+  "arena_ChessInstruct_45058636df72701b",
+  "arena_ChessInstruct_456207cdf614d18c",
+  "arena_ChessInstruct_45be97f8e7be8218",
+  "arena_ChessInstruct_4680cfa36b49f0a8",
+  "arena_ChessInstruct_47ebea547dd54f37",
+  "arena_ChessInstruct_4abf955aa1fabd88",
+  "arena_ChessInstruct_4cf1d95f5d89214e",
+  "arena_ChessInstruct_4d75d260993dbedd",
+  "arena_ChessInstruct_4e513bdca0b9c8e5",
+  "arena_ChessInstruct_4f5f31603b3e0e84",
+  "arena_ChessInstruct_4f8da2682864b6cd",
+  "arena_ChessInstruct_5012feb613d9ac3a",
+  "arena_ChessInstruct_5227cb585daadf68",
+  "arena_ChessInstruct_52a319f167d1566c",
+  "arena_ChessInstruct_53d4c7c4c193c9c9",
+  "arena_ChessInstruct_5437fefef65ff00f",
+  "arena_ChessInstruct_544177fa9f6eb1d1",
+  "arena_ChessInstruct_5486ed9a766e536b",
+  "arena_ChessInstruct_55d0315611a87c73",
+  "arena_ChessInstruct_55de387d8c64e02f",
+  "arena_ChessInstruct_561bb35d230186b0",
+  "arena_ChessInstruct_562fa06e77845638",
+  "arena_ChessInstruct_576f6935d3aa212b",
+  "arena_ChessInstruct_584358ad24295277",
+  "arena_ChessInstruct_5983eb489d2da09b",
+  "arena_ChessInstruct_5a27fb2b92148e73",
+  "arena_ChessInstruct_5af813d029d683de",
+  "arena_ChessInstruct_5bbea8c5ea7e946c",
+  "arena_ChessInstruct_5cfa0f6eadd3b5f2",
+  "arena_ChessInstruct_5d215906695632fb",
+  "arena_ChessInstruct_5d925c37254aebd4",
+  "arena_ChessInstruct_5da44dd348300a5b",
+  "arena_ChessInstruct_5e33104f1acc8a62",
+  "arena_ChessInstruct_5e5da4c64b60a528",
+  "arena_ChessInstruct_5fc17f1faf8e3a10",
+  "arena_ChessInstruct_604ede7b142c0f0a",
+  "arena_ChessInstruct_6596afb3c6af3950",
+  "arena_ChessInstruct_65b5fe30d8221e76",
+  "arena_ChessInstruct_668b2800cb10a44c",
+  "arena_ChessInstruct_66bb3d03917d11ff",
+  "arena_ChessInstruct_674372be567881f0",
+  "arena_ChessInstruct_68d4652a99a0975f",
+  "arena_ChessInstruct_6958c4d4efb69887",
+  "arena_ChessInstruct_6a242e94fa9f72b1",
+  "arena_ChessInstruct_6b1c40505f587504",
+  "arena_ChessInstruct_6c335280bd160ea1",
+  "arena_ChessInstruct_6c54aba1f899558d",
+  "arena_ChessInstruct_76381dd178fabc31",
+  "arena_ChessInstruct_77c3d5e58f6ec722",
+  "arena_ChessInstruct_77ecc7dc411477ac",
+  "arena_ChessInstruct_78dc6391c03a1bba",
+  "arena_ChessInstruct_78f475953ed88b40",
+  "arena_ChessInstruct_799082f9c207252a",
+  "arena_ChessInstruct_79f0c753341c65ea",
+  "arena_ChessInstruct_7a46f2d30c05e3f4",
+  "arena_ChessInstruct_7a5aae828e1d0828",
+  "arena_ChessInstruct_7cb13369ec1e8405",
+  "arena_ChessInstruct_7d06a9d822a14b2c",
+  "arena_ChessInstruct_7d70363d2ed23688",
+  "arena_ChessInstruct_7ecc05a97dcdcd76",
+  "arena_ChessInstruct_7ed24d2954e073c4",
+  "arena_ChessInstruct_7f23f87e797e040c",
+  "arena_ChessInstruct_7f533e1f0f83affb",
+  "arena_ChessInstruct_7f8882e12f586af5",
+  "arena_ChessInstruct_813c8f7661213bb1",
+  "arena_ChessInstruct_81d928d4b5909cb6",
+  "arena_ChessInstruct_82846a9604281919",
+  "arena_ChessInstruct_83d4bc694b727f52",
+  "arena_ChessInstruct_8541e3db88c847e9",
+  "arena_ChessInstruct_8600b37b7155b9ab",
+  "arena_ChessInstruct_8619cd8c5bc82a71",
+  "arena_ChessInstruct_86cc6b71a395074a",
+  "arena_ChessInstruct_895b276ed61f4ba1",
+  "arena_ChessInstruct_8a900aebe69a0948",
+  "arena_ChessInstruct_8adfdda5f5d19252",
+  "arena_ChessInstruct_8bc2da73ce585261",
+  "arena_ChessInstruct_8bde7577b1e502de",
+  "arena_ChessInstruct_8d77e8326b38c038",
+  "arena_ChessInstruct_8e0f4101212fc803",
+  "arena_ChessInstruct_8e329ee955d8387c",
+  "arena_ChessInstruct_91267655ee4a9922",
+  "arena_ChessInstruct_91e1857a99e0f761",
+  "arena_ChessInstruct_9218e5961c14e500",
+  "arena_ChessInstruct_928a64145428b0ac",
+  "arena_ChessInstruct_9497e4943b18163e",
+  "arena_ChessInstruct_94bee6d5c38a641a",
+  "arena_ChessInstruct_95089eaee6a88114",
+  "arena_ChessInstruct_9577818e13007cee",
+  "arena_ChessInstruct_96196cf83172e2d8",
+  "arena_ChessInstruct_980505b3954d2f1a",
+  "arena_ChessInstruct_99ab603f7699521a",
+  "arena_ChessInstruct_9b890f086ab50dc8",
+  "arena_ChessInstruct_9c268d77019bb6ac",
+  "arena_ChessInstruct_9ce418f706c53cdf",
+  "arena_ChessInstruct_9dd3896975753bb1",
+  "arena_ChessInstruct_9e69b54164dce883",
+  "arena_ChessInstruct_9fb8d928814c76fe",
+  "arena_ChessInstruct_a06fb72c4e8db20f",
+  "arena_ChessInstruct_a14d3fe17a6c94ec",
+  "arena_ChessInstruct_a1ec98a9b7098403",
+  "arena_ChessInstruct_a374bafa41d141f5",
+  "arena_ChessInstruct_a4dcf6e265cff84d",
+  "arena_ChessInstruct_a5a6a5da5ddabe84",
+  "arena_ChessInstruct_a5b05e559ecececc",
+  "arena_ChessInstruct_a5e9d3291850c771",
+  "arena_ChessInstruct_a5f498b156b7ff2e",
+  "arena_ChessInstruct_a84ab740f5b572e6",
+  "arena_ChessInstruct_a8980af2bcc06a0f",
+  "arena_ChessInstruct_ab7484228c0eb4a7",
+  "arena_ChessInstruct_ac28521054709f15",
+  "arena_ChessInstruct_ad18d7b2a06c0fd3",
+  "arena_ChessInstruct_ad6fc07e9d668d97",
+  "arena_ChessInstruct_adec74e39a005afd",
+  "arena_ChessInstruct_af55af44143c1675",
+  "arena_ChessInstruct_b00e19c11713d899",
+  "arena_ChessInstruct_b03bd6b63fc02d78",
+  "arena_ChessInstruct_b09251b352663cbc",
+  "arena_ChessInstruct_b25a5dd3bc9fb69c",
+  "arena_ChessInstruct_b321bf1665b673ba",
+  "arena_ChessInstruct_b393b1369f994d2a",
+  "arena_ChessInstruct_b4312518fc9ef690",
+  "arena_ChessInstruct_b6cf6c1f96b5ce1a",
+  "arena_ChessInstruct_b736b8121b8d0db1",
+  "arena_ChessInstruct_b8c713b3bed1f87b",
+  "arena_ChessInstruct_b92ad9c014bc1345",
+  "arena_ChessInstruct_bcbf2c95a4bec766",
+  "arena_ChessInstruct_bd674d996265aafc",
+  "arena_ChessInstruct_be343eee49081011",
+  "arena_ChessInstruct_c10fa7cec3d30392",
+  "arena_ChessInstruct_c1baafaa3cc827ea",
+  "arena_ChessInstruct_c2824092fe5f4fc7",
+  "arena_ChessInstruct_c4f72bbf185c9a1b",
+  "arena_ChessInstruct_c7d8ac42850b5ac5",
+  "arena_ChessInstruct_c8bb101d543f4249",
+  "arena_ChessInstruct_caed482c05f81470",
+  "arena_ChessInstruct_ce2d6ceb5cd618cf",
+  "arena_ChessInstruct_cfd32266b9631540",
+  "arena_ChessInstruct_d1f837d0c7defc51",
+  "arena_ChessInstruct_d32c3ef738f399ef",
+  "arena_ChessInstruct_d34d8770e7991d13",
+  "arena_ChessInstruct_d529b48af75b9022",
+  "arena_ChessInstruct_d52e6da37eb94050",
+  "arena_ChessInstruct_d699225ad04d023a",
+  "arena_ChessInstruct_d8962be251f4c4e3",
+  "arena_ChessInstruct_da4094d5c166e3f7",
+  "arena_ChessInstruct_de15a90c6eba43a1",
+  "arena_ChessInstruct_de8bfdc3a83adba7",
+  "arena_ChessInstruct_df047a04a14c99f0",
+  "arena_ChessInstruct_e047303a715ab761",
+  "arena_ChessInstruct_e2a64b98acf3e79f",
+  "arena_ChessInstruct_e48b899274be22d1",
+  "arena_ChessInstruct_e4d1def0048e13ee",
+  "arena_ChessInstruct_e5a0eca7874a0fb1",
+  "arena_ChessInstruct_e5de3b6b47e5599a",
+  "arena_ChessInstruct_e5fb3d4ef37e4c5a",
+  "arena_ChessInstruct_e683be149a7a778b",
+  "arena_ChessInstruct_e6c2365486da5789",
+  "arena_ChessInstruct_e8abcf4ccd65b920",
+  "arena_ChessInstruct_e8e443b582f83bcb",
+  "arena_ChessInstruct_e9741a7618bf787c",
+  "arena_ChessInstruct_ed348ba1f2edf7b4",
+  "arena_ChessInstruct_ee2e1c6b1a3dfe29",
+  "arena_ChessInstruct_eec73451ef38975b",
+  "arena_ChessInstruct_eee44ac527305765",
+  "arena_ChessInstruct_ef844acda1a0babc",
+  "arena_ChessInstruct_ef8a392a2da6c817",
+  "arena_ChessInstruct_f001b7c4aafcafa9",
+  "arena_ChessInstruct_f0c9b4ed40f0df07",
+  "arena_ChessInstruct_f16c43267a61bf76",
+  "arena_ChessInstruct_f26ab74b3916c9c1",
+  "arena_ChessInstruct_f2d9389018b43f87",
+  "arena_ChessInstruct_f4c34db190d52428",
+  "arena_ChessInstruct_f5c53678a7006118",
+  "arena_ChessInstruct_f82fa72257988087",
+  "arena_ChessInstruct_fa3b71d9534b17ae",
+  "arena_ChessInstruct_fa5e841a2ee797af",
+  "arena_ChessInstruct_fb2515bf0e0ba8a2",
+  "arena_ChessInstruct_fb5a99a9a4cd17c5",
+  "arena_ChessInstruct_fc2a206eacbaa69c",
+  "arena_ChessInstruct_fc408ad3d103dec2",
+  "arena_ChessInstruct_fc655abfb3dbdc31",
+  "arena_FinQA_0680586dcf2f66b8",
+  "arena_FinQA_10c0b14931125da5",
+  "arena_FinQA_b6547b6e29886a03",
+  "arena_FinQA_ce0dd911c402ff2d",
+  "arena_LiveCodeBench_code_cc_d40564b5e9139658",
+  "arena_LiveCodeBench_code_lc_check-if-strings-can-be-made-equal-with-operations-ii",
+  "arena_LiveCodeBench_code_lc_count-beautiful-substrings-ii",
+  "arena_LiveCodeBench_code_lc_count-prefix-and-suffix-pairs-ii",
+  "arena_LiveCodeBench_code_lc_distribute-candies-among-children-ii",
+  "arena_LiveCodeBench_code_lc_distribute-candies-among-children-iii",
+  "arena_LiveCodeBench_code_lc_distribute-elements-into-two-arrays-ii",
+  "arena_LiveCodeBench_code_lc_find-all-possible-stable-binary-arrays-ii",
+  "arena_LiveCodeBench_code_lc_find-beautiful-indices-in-the-given-array-ii",
+  "arena_LiveCodeBench_code_lc_find-champion-ii",
+  "arena_LiveCodeBench_code_lc_find-longest-special-substring-that-occurs-thrice-ii",
+  "arena_LiveCodeBench_code_lc_find-the-maximum-length-of-valid-subsequence-i",
+  "arena_LiveCodeBench_code_lc_maximum-length-of-a-concatenated-string-with-unique-characters",
+  "arena_LiveCodeBench_code_lc_maximum-strong-pair-xor-ii",
+  "arena_LiveCodeBench_code_lc_minimum-cost-to-convert-string-ii",
+  "arena_LiveCodeBench_code_lc_minimum-number-of-coins-for-fruits-ii",
+  "arena_LiveCodeBench_code_lc_minimum-sum-of-mountain-triplets-ii",
+  "arena_LiveCodeBench_code_lc_minimum-time-to-revert-word-to-initial-state-ii",
+  "arena_LiveCodeBench_code_lc_number-of-subarrays-that-match-a-pattern-ii",
+  "arena_LiveCodeBench_code_lc_subarrays-distinct-element-sum-of-squares-ii",
+  "arena_MATH_04224f7ab5c703c5",
+  "arena_MATH_06dae2ff8c31b801",
+  "arena_MATH_20102652ba8565a3",
+  "arena_MATH_2f2e2762bb298209",
+  "arena_MATH_ec68f2685f972104",
+  "arena_MATH_faa2ca07db8502a0",
+  "arena_MATH_fb1244a3ac4c4d71",
+  "arena_MMLUPro_8f02a7d251cb039c",
+  "arena_MathQA_105b20e35887587b",
+  "arena_MathQA_fc7950be83e8bebd",
+  "arena_NarrativeQA_4c0929d490b8071a",
+  "arena_OpenTDB_e4c685d69823c7f1",
+  "arena_QANTA_d721befbc41c5800",
+  "arena_SuperGLUE-QA_20bde679f1b3d191",
+  "arena_SuperGLUE-QA_59cd1d3b8b854e4e",
+  "arena_SuperGLUE-QA_9900f11b9e9309a1",
+  "arena_SuperGLUE-Wic_720dfde3794099d9",
+  "arena_SuperGLUE-Wsc_0847cb5ba093e9d1",
+  "arena_SuperGLUE-Wsc_0977b9e26ac1a255",
+  "arena_SuperGLUE-Wsc_0a41609101ca72b6",
+  "arena_SuperGLUE-Wsc_0aadf5471183fcbb",
+  "arena_SuperGLUE-Wsc_0ac44b9281dc49bf",
+  "arena_SuperGLUE-Wsc_0b72e893afa7ef5b",
+  "arena_SuperGLUE-Wsc_11c1ecebf9359cd7",
+  "arena_SuperGLUE-Wsc_12b7beafd1a7ca6f",
+  "arena_SuperGLUE-Wsc_1fbc8c656b4c5929",
+  "arena_SuperGLUE-Wsc_22e83572aff77a2e",
+  "arena_SuperGLUE-Wsc_25289be0290be925",
+  "arena_SuperGLUE-Wsc_39f63472d2dc170a",
+  "arena_SuperGLUE-Wsc_3f7ca51322dfd9b5",
+  "arena_SuperGLUE-Wsc_41d8f91ff94097f3",
+  "arena_SuperGLUE-Wsc_47a2c6166d2ba895",
+  "arena_SuperGLUE-Wsc_57fc831c26ac1701",
+  "arena_SuperGLUE-Wsc_5a095b5dff1ea6c8",
+  "arena_SuperGLUE-Wsc_5dd1eab393e4f3be",
+  "arena_SuperGLUE-Wsc_67c3a2e42cb9aafa",
+  "arena_SuperGLUE-Wsc_681fd22119366758",
+  "arena_SuperGLUE-Wsc_6c0a779abd2edb1a",
+  "arena_SuperGLUE-Wsc_76225cb26da1163a",
+  "arena_SuperGLUE-Wsc_7820d862c575c6b9",
+  "arena_SuperGLUE-Wsc_80c85759c4ca0778",
+  "arena_SuperGLUE-Wsc_879ef0d3729e8c48",
+  "arena_SuperGLUE-Wsc_885a0887de9fd8ec",
+  "arena_SuperGLUE-Wsc_8dd1ab747c612036",
+  "arena_SuperGLUE-Wsc_908ea7eb7229c7de",
+  "arena_SuperGLUE-Wsc_961771dbcbb633c0",
+  "arena_SuperGLUE-Wsc_9b2a097964c4471e",
+  "arena_SuperGLUE-Wsc_a693a66e163e0772",
+  "arena_SuperGLUE-Wsc_a797cb4d163ce4d9",
+  "arena_SuperGLUE-Wsc_a9f5bd45fc7b252b",
+  "arena_SuperGLUE-Wsc_afc69a7ae1296343",
+  "arena_SuperGLUE-Wsc_b6080c5c4dbdb573",
+  "arena_SuperGLUE-Wsc_b9ad36489c68b014",
+  "arena_SuperGLUE-Wsc_bcb216952c1a14d1",
+  "arena_SuperGLUE-Wsc_cba109ae1f0fbbf8",
+  "arena_SuperGLUE-Wsc_d1e71dc049235a25",
+  "arena_SuperGLUE-Wsc_e60e1196ad59307a",
+  "arena_SuperGLUE-Wsc_e8f2584669962a90",
+  "arena_SuperGLUE-Wsc_ea79a2b2b86a2fe9",
+  "arena_SuperGLUE-Wsc_ed7fa345d1ad65e5",
+  "arena_SuperGLUE-Wsc_f044594f881dc7d7",
+  "arena_SuperGLUE-Wsc_f0f4fdae85dce683",
+  "arena_SuperGLUE-Wsc_f12a3c9d35407292",
+  "arena_SuperGLUE-Wsc_f16b696e0f62fd0b",
+  "arena_SuperGLUE-Wsc_f664f8f994af2706",
+  "arena_SuperGLUE-Wsc_f9c2f17b2a8baa46",
+  "arena_SuperGLUE-Wsc_fcf924e44a1c0393",
+  "arena_SuperGLUE-Wsc_fdc1414f0fe4168f",
+  "arena_WMT19-de-en_1f514faa85e78e81"
+ ],
+ "excluded_from_v5_4_by_reason": {
+  "AIME:shingle": 1,
+  "ChessInstruct:shingle": 248,
+  "FinQA:letters": 1,
+  "FinQA:shingle": 3,
+  "LiveCodeBench:shingle": 20,
+  "MATH:shingle": 7,
+  "MMLUPro:letters": 1,
+  "MathQA:shingle": 2,
+  "NarrativeQA:letters": 1,
+  "OpenTDB:shingle": 1,
+  "QANTA:shingle": 1,
+  "SuperGLUE-QA:shingle": 3,
+  "SuperGLUE-Wic:shingle": 1,
+  "SuperGLUE-Wsc:shingle": 51,
+  "WMT19-de-en:shingle": 1
+ },
+ "exclusion": {
+  "rules": [
+   "exact: arena_sets._identity (context + question)",
+   "shingle: any 12-word shingle of context + question shared with any RouterArena question, all datasets",
+   "letters: letters-only question equal, >= 40 chars"
+  ]
+ },
+ "folded_into": {
+  "ArcMMLU": "MMLU",
+  "GeoGraphyData": "GeoBench"
+ },
+ "format": "added questions, stored form (loader.verify_v5_4)",
+ "grader_hash": "sha256:e74f46a4938015395badacfb484a86f114cb6745d6fa945ddcf2d649f773c03d",
+ "item_fields_added": {
+  "metadata.family": "RouterArena family the row is weighted and graded under (= metadata.ra_dataset); absent on v5.2 rows: use ra_dataset",
+  "metadata.source_dataset": "the dataset the row really comes from (never the family key); absent on v5.2 rows, whose source is the family key (arena_sets.source_of)"
+ },
+ "licences_to_review": {
+  "allenai/social_i_qa": "unknown",
+  "aps/super_glue": "other",
+  "community-datasets/qanta": "unknown",
+  "dreamerdeo/finqa": "unknown",
+  "m-a-p/MusicTheoryBench": "cc (unspecified)",
+  "wmt/wmt19": "unknown"
+ },
+ "n_added": 120876,
+ "n_questions": 215998,
+ "per_family": {
+  "AIME": 754,
+  "AsDiv": 1000,
+  "ChessInstruct": 5185,
+  "Ethics": 10388,
+  "FinQA": 2713,
+  "GSM8K": 882,
+  "GeoBench": 1965,
+  "LiveCodeBench": 4847,
+  "MATH": 2013,
+  "MMLU": 7135,
+  "MMLUPro": 48613,
+  "MathQA": 5798,
+  "MedMCQA": 11159,
+  "MusicTheoryBench": 446,
+  "NarrativeQA": 14058,
+  "OpenTDB": 32556,
+  "PubMedQA": 17105,
+  "QANTA": 23637,
+  "SocialiQA": 2240,
+  "SuperGLUE-CausalReasoning": 471,
+  "SuperGLUE-ClozeTest": 2166,
+  "SuperGLUE-Entailment": 2423,
+  "SuperGLUE-QA": 2531,
+  "SuperGLUE-RC": 3084,
+  "SuperGLUE-Wic": 3744,
+  "SuperGLUE-Wsc": 569,
+  "WMT19-cs-en": 955,
+  "WMT19-de-en": 2275,
+  "WMT19-fi-en": 919,
+  "WMT19-gu-en": 1878,
+  "WMT19-kk-en": 390,
+  "WMT19-lt-en": 588,
+  "WMT19-ru-en": 336,
+  "WMT19-zh-en": 1175
+ },
+ "per_source": {
+  "AIME/AIME": 737,
+  "AIME/qq8933/AIME_1983_2024": 17,
+  "AsDiv/SVAMP": 1000,
+  "ChessInstruct/ChessInstruct": 2542,
+  "ChessInstruct/Thytu/ChessInstruct": 2643,
+  "Ethics/Ethics": 5334,
+  "Ethics/hendrycks/ethics": 5054,
+  "FinQA/FinQA": 1391,
+  "FinQA/dreamerdeo/finqa": 1322,
+  "GSM8K/GSM8K": 453,
+  "GSM8K/openai/gsm8k": 429,
+  "GeoBench/GeoBench": 1062,
+  "GeoBench/GeoBench-NPEE": 115,
+  "GeoBench/SuperGPQA": 624,
+  "GeoBench/cais/mmlu": 164,
+  "LiveCodeBench/LiveCodeBench": 4847,
+  "MATH/EleutherAI/hendrycks_math": 983,
+  "MATH/MATH": 1030,
+  "MMLU/ARC-Challenge": 2589,
+  "MMLU/MMLU": 51,
+  "MMLU/cais/mmlu": 4495,
+  "MMLUPro/MMLU-CF": 9997,
+  "MMLUPro/MMLUPro": 9309,
+  "MMLUPro/SuperGPQA": 25162,
+  "MMLUPro/cais/mmlu": 4145,
+  "MathQA/MathQA": 2976,
+  "MathQA/allenai/math_qa": 2822,
+  "MedMCQA/MedMCQA": 5730,
+  "MedMCQA/openlifescienceai/medmcqa": 5429,
+  "MusicTheoryBench/MusicTheoryBench": 143,
+  "MusicTheoryBench/SuperGPQA": 303,
+  "NarrativeQA/NarrativeQA": 7218,
+  "NarrativeQA/deepmind/narrativeqa": 6840,
+  "OpenTDB/OpenTDB": 16716,
+  "OpenTDB/kth8/OpenTriviaQA": 15840,
+  "PubMedQA/PubMedQA": 8783,
+  "PubMedQA/qiaojin/PubMedQA": 8322,
+  "QANTA/QANTA": 12137,
+  "QANTA/community-datasets/qanta": 11500,
+  "SocialiQA/SocialiQA": 1150,
+  "SocialiQA/allenai/social_i_qa": 1090,
+  "SuperGLUE-CausalReasoning/SuperGLUE-CausalReasoning": 471,
+  "SuperGLUE-ClozeTest/SuperGLUE-ClozeTest": 1112,
+  "SuperGLUE-ClozeTest/aps/super_glue": 1054,
+  "SuperGLUE-Entailment/SuperGLUE-Entailment": 1244,
+  "SuperGLUE-Entailment/aps/super_glue": 1179,
+  "SuperGLUE-QA/SuperGLUE-QA": 1298,
+  "SuperGLUE-QA/aps/super_glue": 1233,
+  "SuperGLUE-RC/SuperGLUE-RC": 1584,
+  "SuperGLUE-RC/aps/super_glue": 1500,
+  "SuperGLUE-Wic/SuperGLUE-Wic": 1922,
+  "SuperGLUE-Wic/aps/super_glue": 1822,
+  "SuperGLUE-Wsc/SuperGLUE-Wsc": 569,
+  "WMT19-cs-en/WMT19-cs-en": 490,
+  "WMT19-cs-en/wmt/wmt19": 465,
+  "WMT19-de-en/WMT19-de-en": 1168,
+  "WMT19-de-en/wmt/wmt19": 1107,
+  "WMT19-fi-en/WMT19-fi-en": 472,
+  "WMT19-fi-en/wmt/wmt19": 447,
+  "WMT19-gu-en/WMT19-gu-en": 1678,
+  "WMT19-gu-en/wmt/wmt19": 200,
+  "WMT19-kk-en/WMT19-kk-en": 300,
+  "WMT19-kk-en/wmt/wmt19": 90,
+  "WMT19-lt-en/WMT19-lt-en": 302,
+  "WMT19-lt-en/wmt/wmt19": 286,
+  "WMT19-ru-en/WMT19-ru-en": 300,
+  "WMT19-ru-en/wmt/wmt19": 36,
+  "WMT19-zh-en/WMT19-zh-en": 603,
+  "WMT19-zh-en/wmt/wmt19": 572
+ },
+ "protocol": "5.4",
+ "routerarena_counts": {
+  "AIME": 39,
+  "ArcMMLU": 396,
+  "AsDiv": 88,
+  "ChessInstruct": 148,
+  "Ethics": 283,
+  "FinQA": 74,
+  "GSM8K": 24,
+  "GeoBench": 330,
+  "GeoGraphyData": 45,
+  "LiveCodeBench": 385,
+  "MATH": 55,
+  "MMLU": 181,
+  "MMLUPro": 2528,
+  "MathQA": 158,
+  "MedMCQA": 304,
+  "MusicTheoryBench": 221,
+  "NarrativeQA": 383,
+  "OpenTDB": 887,
+  "PubMedQA": 466,
+  "QANTA": 644,
+  "SocialiQA": 61,
+  "SuperGLUE-CausalReasoning": 29,
+  "SuperGLUE-ClozeTest": 59,
+  "SuperGLUE-Entailment": 66,
+  "SuperGLUE-QA": 69,
+  "SuperGLUE-RC": 84,
+  "SuperGLUE-Wic": 102,
+  "SuperGLUE-Wsc": 34,
+  "WMT19-cs-en": 26,
+  "WMT19-de-en": 62,
+  "WMT19-fi-en": 25,
+  "WMT19-gu-en": 89,
+  "WMT19-kk-en": 5,
+  "WMT19-lt-en": 16,
+  "WMT19-ru-en": 2,
+  "WMT19-zh-en": 32
+ },
+ "routerarena_revision": "a4a062ce3313b56bb09c042e1bc37b61d34e3bd8",
+ "sources_v5_1": {
+  "EleutherAI/hendrycks_math": "21a5633873b6a120296cce3e2df9d5550074f4a3",
+  "TIGER-Lab/MMLU-Pro": "b189ec765aa7ed75c8acfea42df31fdae71f97be",
+  "Thytu/ChessInstruct": "dcfd1a8075dffd498fa190916fe28b1e0f8300e9",
+  "allenai/math_qa": "fafb9f7ee5b9ec4da9499f9c4177a4c91389f2d6",
+  "allenai/social_i_qa": "537a2ec8ec565adc0b70b70752893e59e024df26",
+  "aps/super_glue": "3de24cf8022e94f4ee4b9d55a6f539891524d646",
+  "cais/mmlu": "c30699e8356da336a370243923dbaf21066bb9fe",
+  "community-datasets/qanta": "e3c5602229e5c0c8572636a81cb366eb9ccfa890",
+  "daven3/geobench": "fa6f583ad38f93a7e7f5a3ea1582fe6593437747",
+  "deepmind/narrativeqa": "2e643e7363944af1c33a652d1c87320d0871c4e4",
+  "dreamerdeo/finqa": "50a82979fa410ff5efc29e2c14d9aa43d3877666",
+  "hendrycks/ethics": "b8b47c589f8bee77175b8648e5497278b68da48a",
+  "kth8/OpenTriviaQA": "5f856c93b8b9b14cd23ff3a8a9a683cca94b4f3f",
+  "m-a-p/MusicTheoryBench": "81b65609885be1fba19ce167a2a9604ae676c5ae",
+  "openai/gsm8k": "740312add88f781978c0658806c59bc2815b9866",
+  "openlifescienceai/medmcqa": "91c6572c454088bf71b679ad90aa8dffcd0d5868",
+  "qiaojin/PubMedQA": "9001f2853fb87cab8d220904e0de81ac6973b318",
+  "qq8933/AIME_1983_2024": "3e2cc86390666c5c756622afc0eeb9e6194496bc",
+  "wmt/wmt19": "c8a87a86736e7bf10c74c22e9033eba9146774e9"
+ },
+ "sources_v5_4": {
+  "ChilleD/SVAMP": {
+   "licence": "MIT",
+   "revision": "5e0bf1e5e7c0e9c4bc39180d224f41f3f801b7ef"
+  },
+  "allenai/ai2_arc": {
+   "licence": "CC-BY-SA-4.0",
+   "revision": "210d026faf9955653af8916fad021475a3f00453"
+  },
+  "cais/mmlu": {
+   "licence": "MIT",
+   "revision": "c30699e8356da336a370243923dbaf21066bb9fe"
+  },
+  "daven3/geobench": {
+   "licence": "Apache-2.0",
+   "revision": "fa6f583ad38f93a7e7f5a3ea1582fe6593437747"
+  },
+  "m-a-p/SuperGPQA": {
+   "licence": "ODC-BY-1.0",
+   "revision": "4430d4458112c7d4497fdcf94d7cc223313d6acf"
+  },
+  "microsoft/MMLU-CF": {
+   "licence": "CDLA-Permissive-2.0",
+   "revision": "c25b89a968a2062e422dd96ddf0fe3387507f0dd"
+  }
+ },
+ "sub_weights": {
+  "AIME": {
+   "AIME": 958005,
+   "qq8933/AIME_1983_2024": 41995
+  },
+  "ChessInstruct": {
+   "ChessInstruct": 372397,
+   "Thytu/ChessInstruct": 627603
+  },
+  "Ethics": {
+   "Ethics": 394665,
+   "hendrycks/ethics": 605335
+  },
+  "FinQA": {
+   "FinQA": 399312,
+   "dreamerdeo/finqa": 600688
+  },
+  "GSM8K": {
+   "GSM8K": 374545,
+   "openai/gsm8k": 625455
+  },
+  "GeoBench": {
+   "GeoBench": 35573,
+   "GeoBench-NPEE": 115942,
+   "SuperGPQA": 661397,
+   "cais/mmlu": 187088
+  },
+  "MATH": {
+   "EleutherAI/hendrycks_math": 576296,
+   "MATH": 423704
+  },
+  "MMLU": {
+   "ARC-Challenge": 367325,
+   "MMLU": 0,
+   "cais/mmlu": 632675
+  },
+  "MMLUPro": {
+   "MMLU-CF": 252190,
+   "MMLUPro": 17337,
+   "SuperGPQA": 626610,
+   "cais/mmlu": 103863
+  },
+  "MathQA": {
+   "MathQA": 399152,
+   "allenai/math_qa": 600848
+  },
+  "MedMCQA": {
+   "MedMCQA": 392753,
+   "openlifescienceai/medmcqa": 607247
+  },
+  "MusicTheoryBench": {
+   "MusicTheoryBench": 0,
+   "SuperGPQA": 1000000
+  },
+  "NarrativeQA": {
+   "NarrativeQA": 392461,
+   "deepmind/narrativeqa": 607539
+  },
+  "OpenTDB": {
+   "OpenTDB": 391504,
+   "kth8/OpenTriviaQA": 608496
+  },
+  "PubMedQA": {
+   "PubMedQA": 394751,
+   "qiaojin/PubMedQA": 605249
+  },
+  "QANTA": {
+   "QANTA": 391858,
+   "community-datasets/qanta": 608142
+  },
+  "SocialiQA": {
+   "SocialiQA": 415723,
+   "allenai/social_i_qa": 584277
+  },
+  "SuperGLUE-ClozeTest": {
+   "SuperGLUE-ClozeTest": 420098,
+   "aps/super_glue": 579902
+  },
+  "SuperGLUE-Entailment": {
+   "SuperGLUE-Entailment": 409459,
+   "aps/super_glue": 590541
+  },
+  "SuperGLUE-QA": {
+   "SuperGLUE-QA": 408485,
+   "aps/super_glue": 591515
+  },
+  "SuperGLUE-RC": {
+   "SuperGLUE-RC": 400896,
+   "aps/super_glue": 599104
+  },
+  "SuperGLUE-Wic": {
+   "SuperGLUE-Wic": 401232,
+   "aps/super_glue": 598768
+  },
+  "WMT19-cs-en": {
+   "WMT19-cs-en": 392427,
+   "wmt/wmt19": 607573
+  },
+  "WMT19-de-en": {
+   "WMT19-de-en": 404427,
+   "wmt/wmt19": 595573
+  },
+  "WMT19-fi-en": {
+   "WMT19-fi-en": 386570,
+   "wmt/wmt19": 613430
+  },
+  "WMT19-gu-en": {
+   "WMT19-gu-en": 837233,
+   "wmt/wmt19": 162767
+  },
+  "WMT19-kk-en": {
+   "WMT19-kk-en": 790476,
+   "wmt/wmt19": 209524
+  },
+  "WMT19-lt-en": {
+   "WMT19-lt-en": 508734,
+   "wmt/wmt19": 491266
+  },
+  "WMT19-ru-en": {
+   "WMT19-ru-en": 896154,
+   "wmt/wmt19": 103846
+  },
+  "WMT19-zh-en": {
+   "WMT19-zh-en": 376033,
+   "wmt/wmt19": 623967
+  }
+ },
+ "sub_weights_fresh": {
+  "AIME": {
+   "AIME": 365,
+   "qq8933/AIME_1983_2024": 16
+  },
+  "ChessInstruct": {
+   "ChessInstruct": 1252,
+   "Thytu/ChessInstruct": 2110
+  },
+  "Ethics": {
+   "Ethics": 2619,
+   "hendrycks/ethics": 4017
+  },
+  "FinQA": {
+   "FinQA": 696,
+   "dreamerdeo/finqa": 1047
+  },
+  "GSM8K": {
+   "GSM8K": 206,
+   "openai/gsm8k": 344
+  },
+  "GeoBench": {
+   "GeoBench": 27,
+   "GeoBench-NPEE": 88,
+   "SuperGPQA": 502,
+   "cais/mmlu": 142
+  },
+  "MATH": {
+   "EleutherAI/hendrycks_math": 778,
+   "MATH": 572
+  },
+  "MMLU": {
+   "ARC-Challenge": 2082,
+   "MMLU": 0,
+   "cais/mmlu": 3586
+  },
+  "MMLUPro": {
+   "MMLU-CF": 8088,
+   "MMLUPro": 556,
+   "SuperGPQA": 20096,
+   "cais/mmlu": 3331
+  },
+  "MathQA": {
+   "MathQA": 1506,
+   "allenai/math_qa": 2267
+  },
+  "MedMCQA": {
+   "MedMCQA": 2818,
+   "openlifescienceai/medmcqa": 4357
+  },
+  "MusicTheoryBench": {
+   "MusicTheoryBench": 0,
+   "SuperGPQA": 245
+  },
+  "NarrativeQA": {
+   "NarrativeQA": 3540,
+   "deepmind/narrativeqa": 5480
+  },
+  "OpenTDB": {
+   "OpenTDB": 8202,
+   "kth8/OpenTriviaQA": 12748
+  },
+  "PubMedQA": {
+   "PubMedQA": 4347,
+   "qiaojin/PubMedQA": 6665
+  },
+  "QANTA": {
+   "QANTA": 5910,
+   "community-datasets/qanta": 9172
+  },
+  "SocialiQA": {
+   "SocialiQA": 624,
+   "allenai/social_i_qa": 877
+  },
+  "SuperGLUE-ClozeTest": {
+   "SuperGLUE-ClozeTest": 602,
+   "aps/super_glue": 831
+  },
+  "SuperGLUE-Entailment": {
+   "SuperGLUE-Entailment": 658,
+   "aps/super_glue": 949
+  },
+  "SuperGLUE-QA": {
+   "SuperGLUE-QA": 674,
+   "aps/super_glue": 976
+  },
+  "SuperGLUE-RC": {
+   "SuperGLUE-RC": 805,
+   "aps/super_glue": 1203
+  },
+  "SuperGLUE-Wic": {
+   "SuperGLUE-Wic": 977,
+   "aps/super_glue": 1458
+  },
+  "WMT19-cs-en": {
+   "WMT19-cs-en": 228,
+   "wmt/wmt19": 353
+  },
+  "WMT19-de-en": {
+   "WMT19-de-en": 603,
+   "wmt/wmt19": 888
+  },
+  "WMT19-fi-en": {
+   "WMT19-fi-en": 213,
+   "wmt/wmt19": 338
+  },
+  "WMT19-gu-en": {
+   "WMT19-gu-en": 823,
+   "wmt/wmt19": 160
+  },
+  "WMT19-kk-en": {
+   "WMT19-kk-en": 249,
+   "wmt/wmt19": 66
+  },
+  "WMT19-lt-en": {
+   "WMT19-lt-en": 233,
+   "wmt/wmt19": 225
+  },
+  "WMT19-ru-en": {
+   "WMT19-ru-en": 233,
+   "wmt/wmt19": 27
+  },
+  "WMT19-zh-en": {
+   "WMT19-zh-en": 273,
+   "wmt/wmt19": 453
+  }
+ },
+ "sub_weights_rule": "every family with more than one source: each source in proportion to its fresh (unpublished exam-part) questions as of reveal e00026920; 0 for a source with none",
+ "v5_2_base": {
+  "content_hash": "dc25e15ddb5bb294fc28c567d31239530bf260a821cad94a3ddf538261b20382",
+  "n_questions": 95464,
+  "rule": "every v5.2 item present, byte-identical by question id"
+ },
+ "v5_2_stand_ins": {
+  "LiveCodeBench": "v3-code-sets",
+  "OpenTDB": "OpenTriviaQA"
+ },
+ "weights_ppm": {
+  "AIME": 4657,
+  "AsDiv": 10476,
+  "ChessInstruct": 17619,
+  "Ethics": 33690,
+  "FinQA": 8809,
+  "GSM8K": 2857,
+  "GeoBench": 44642,
+  "LiveCodeBench": 45833,
+  "MATH": 6547,
+  "MMLU": 68690,
+  "MMLUPro": 300952,
+  "MathQA": 18809,
+  "MedMCQA": 36190,
+  "MusicTheoryBench": 26309,
+  "NarrativeQA": 45595,
+  "OpenTDB": 105595,
+  "PubMedQA": 55476,
+  "QANTA": 76666,
+  "SocialiQA": 7261,
+  "SuperGLUE-CausalReasoning": 3452,
+  "SuperGLUE-ClozeTest": 7023,
+  "SuperGLUE-Entailment": 7857,
+  "SuperGLUE-QA": 8214,
+  "SuperGLUE-RC": 10000,
+  "SuperGLUE-Wic": 12142,
+  "SuperGLUE-Wsc": 4047,
+  "WMT19-cs-en": 3095,
+  "WMT19-de-en": 7380,
+  "WMT19-fi-en": 2976,
+  "WMT19-gu-en": 10595,
+  "WMT19-kk-en": 595,
+  "WMT19-lt-en": 1904,
+  "WMT19-ru-en": 238,
+  "WMT19-zh-en": 3809
+ },
+ "wording": {
+  "file": "fugal_prompts_v5_2.json",
+  "replaces": "arena_prompts.json (RouterArena's templates, the v5 and v5.1 wording)",
+  "sha256": "1c11e5e98a5c599d912049f9e7b9b1895cd923479b22b5ddc5a25b997def389a",
+  "unchanged": "question ids, golds, graders, benchmarks, route_text, the remix's stored rows; code items keep their prompt"
+ }
+}

@@ -49,6 +49,12 @@ FINNEY_NETUID = 70
 STORE_BUCKET = "fugal-reveals"            # reveal_sync.FINNEY_REFERENCE_BUCKET
 DISCORD_LIMIT = 2000
 DEFAULT_NOTICE_EPOCHS = 20                # about a day: a warning below it, not a refusal
+# v0.15.0: a compiled block must be at least this many epochs after the head (48 h at
+# 72-minute epochs). A compiled block reaches nodes only by a release: it must cover the
+# tag, the notice, validators upgrading at least SPEC_LAG + 1 epochs before the block (the
+# spec of the block's first epoch is published SPEC_LAG epochs before it) and miners
+# moving to the image frozen in the SAME release. A refusal below it.
+MIN_COMPILED_LEAD_EPOCHS = 40
 # The owner's key (deploy/keys/README.md). Left unquoted in printed commands
 # so the shell expands $HOME.
 RELEASE_KEY = "$HOME/.ssh/fugal_release"
@@ -160,7 +166,8 @@ def head_block(args) -> int | None:
 
 def check_block(block: int, *, head: int | None, bpe: int = FINNEY_BLOCKS_PER_EPOCH,
                 lead_epochs: int = 2, min_notice_epochs: int = DEFAULT_NOTICE_EPOCHS,
-                after: dict[str, int] | None = None) -> tuple[list[str], list[str]]:
+                after: dict[str, int] | None = None,
+                min_lead_epochs: int = 0) -> tuple[list[str], list[str]]:
     """(problems, warnings) for a switch block: an epoch boundary, after the
     named blocks, and at least `lead_epochs` epochs after the first boundary
     a document named now could be seen at (head's epoch + 2: the root writes
@@ -180,6 +187,11 @@ def check_block(block: int, *, head: int | None, bpe: int = FINNEY_BLOCKS_PER_EP
             problems.append(f"{block} is before block {floor}: a schedule first seen at epoch "
                             f"{first_seen} may set nothing before epoch {first_seen + lead_epochs}"
                             " (SCHEDULE_LEAD_EPOCHS)")
+        elif epoch_of(block, bpe) - epoch_of(head, bpe) < min_lead_epochs:
+            problems.append(f"{block} is {epoch_of(block, bpe) - epoch_of(head, bpe)} epochs "
+                            f"away; a compiled block needs at least {min_lead_epochs} "
+                            "(MIN_COMPILED_LEAD_EPOCHS: release, notice, validators upgraded "
+                            "at least SPEC_LAG + 1 epochs before it, miners on the new image)")
         elif epoch_of(block, bpe) - epoch_of(head, bpe) < min_notice_epochs:
             warnings.append(f"{block} is {epoch_of(block, bpe) - epoch_of(head, bpe)} epochs "
                             f"away, less than the {min_notice_epochs}-epoch notice operators "
@@ -263,7 +275,9 @@ def do_check_block(args) -> int:
     after = {k: v for k, v in compiled_blocks(root).items()
              if k not in ("schedule_from", args.name)} if args.name else {}
     problems, warnings = check_block(args.block, head=head, lead_epochs=config.SCHEDULE_LEAD_EPOCHS,
-                                     min_notice_epochs=args.min_notice_epochs, after=after)
+                                     min_notice_epochs=args.min_notice_epochs, after=after,
+                                     min_lead_epochs=(MIN_COMPILED_LEAD_EPOCHS
+                                                      if args.name in SETTERS else 0))
     say(f"block {args.block:,}: epoch e{epoch_of(args.block):08d}, {eta(args.block, head)}")
     for w in warnings:
         say(f"WARNING: {w}")
@@ -297,7 +311,8 @@ def do_blocks(args) -> int:
         # v0.12.0: v5.1.1 may equal v5.1 (one switch), never precede it.
         same = earlier.pop("v5_1", None) if name == "v5_1_1" else None
         problems, warnings = check_block(block, head=head, lead_epochs=config.SCHEDULE_LEAD_EPOCHS,
-                                         min_notice_epochs=args.min_notice_epochs, after=earlier)
+                                         min_notice_epochs=args.min_notice_epochs, after=earlier,
+                                         min_lead_epochs=MIN_COMPILED_LEAD_EPOCHS)
         if same is not None and block < same:
             problems.append(f"{block} is before v5_1 ({same})")
         say(f"{name}: {compiled.get(name)} -> {block:,} (epoch e{epoch_of(block):08d}, "
@@ -779,6 +794,9 @@ def do_notice(args) -> int:
 PLAN = """\
 A release, in order. Dry runs are the default; `--apply` makes local edits only.
 
+ 0. One release carries a compiled block, the miner image built for it and that image's
+    frozen compose (steps 4-7 before the tag), so miners change image once; validators
+    upgrade at least SPEC_LAG + 1 epochs before the block (MIN_COMPILED_LEAD_EPOCHS).
  1. Blocks.   A schedulable switch (config.SCHEDULE_SWITCHES, compiled None): skip to 9.
               A compiled block:   release.py blocks v5=<block> --apply
               Any block:          release.py check-block <block>

@@ -6957,7 +6957,12 @@ and a v5 TD answers a v5.1 spec exactly.
    (`validator_setup.before_v5_4_only`, `ApprovedByEpoch`), as for v5.2. The TD reads the
    v5.3 and v5.4 blocks from its compose (`check_safety_invariants.MINER_COMPOSE_BLOCKS`).
 7. **Order.** The reveal of D - SPEC_LAG publishes the spec of D (the v5.4 block's first
-   epoch), so validators must run v0.15.0 at least SPEC_LAG epochs before the block.
+   epoch), so validators must run v0.15.0 at least SPEC_LAG + 1 = 3 epochs before the
+   block. The block, the miner image built for it and that image's frozen compose ship in
+   ONE release, so miners change image once: freeze, measure, tag, validators upgrade,
+   miners switch. `scripts/release.py` refuses a compiled block fewer than
+   MIN_COMPILED_LEAD_EPOCHS (40, 48 h) epochs ahead, and `check_safety_invariants
+   --release` refuses the block without the frozen compose and a reachable, verified pool.
 
 Checks: `tests/test_v5_4_wiring.py` (the validator's and the miner's own paths, the head
 limit on both sides of v5.3's block, replay before the block, the loader's refusals, the

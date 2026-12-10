@@ -33,7 +33,8 @@ the 128-unit head limit on validators (v5.3).
 - **Release order.** The v5.4 block, the miner image built for it and its frozen compose
   ship in one release (one image change for miners). Validators upgrade at least 3 epochs
   before the block: the spec of its first epoch is published 2 epochs before it.
-  `release.py` refuses a compiled block less than 40 epochs (48 h) ahead.
+  `release.py` refuses a compiled block less than 8 epochs ahead (release work, validators
+  3 epochs early, margin) and warns under 20 epochs.
 - **Exam reserve alarm (operational).** Each epoch the validator logs the days of exam
   questions left per family (WARNING under 30, ERROR under 14), and
   `scripts/watch_subnet.py --reserve-warn-days N` fails below N. The burn is the mean spec

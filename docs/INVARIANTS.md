@@ -6977,7 +6977,7 @@ and a v5 TD answers a v5.1 spec exactly.
    block. The block, the miner image built for it and that image's frozen compose ship in
    ONE release, so miners change image once: freeze, measure, tag, validators upgrade,
    miners switch. `scripts/release.py` refuses a compiled block fewer than
-   MIN_COMPILED_LEAD_EPOCHS (40, 48 h) epochs ahead, and `check_safety_invariants
+   MIN_COMPILED_LEAD_EPOCHS (8) epochs ahead (warns under 20), and `check_safety_invariants
    --release` refuses the block without the frozen compose and a reachable, verified pool.
 
 Checks: `tests/test_v5_4_wiring.py` (the validator's and the miner's own paths, the head

@@ -49,12 +49,13 @@ FINNEY_NETUID = 70
 STORE_BUCKET = "fugal-reveals"            # reveal_sync.FINNEY_REFERENCE_BUCKET
 DISCORD_LIMIT = 2000
 DEFAULT_NOTICE_EPOCHS = 20                # about a day: a warning below it, not a refusal
-# v0.15.0: a compiled block must be at least this many epochs after the head (48 h at
-# 72-minute epochs). A compiled block reaches nodes only by a release: it must cover the
-# tag, the notice, validators upgrading at least SPEC_LAG + 1 epochs before the block (the
-# spec of the block's first epoch is published SPEC_LAG epochs before it) and miners
-# moving to the image frozen in the SAME release. A refusal below it.
-MIN_COMPILED_LEAD_EPOCHS = 40
+# v0.15.0: the hard floor for a compiled block, in epochs after the head. The block is
+# compiled into the miner image's compose before the image is built, frozen and measured
+# and before the validator tag exists (about 3 h of release work: 3 epochs); validators
+# must then run the release at least SPEC_LAG + 1 = 3 epochs before the block (the spec of
+# its first epoch is published SPEC_LAG = 2 epochs ahead); plus 2 epochs of margin. Below
+# it a release cannot be safe and is refused; under DEFAULT_NOTICE_EPOCHS it is a warning.
+MIN_COMPILED_LEAD_EPOCHS = 8
 # The owner's key (deploy/keys/README.md). Left unquoted in printed commands
 # so the shell expands $HOME.
 RELEASE_KEY = "$HOME/.ssh/fugal_release"
@@ -195,7 +196,9 @@ def check_block(block: int, *, head: int | None, bpe: int = FINNEY_BLOCKS_PER_EP
         elif epoch_of(block, bpe) - epoch_of(head, bpe) < min_notice_epochs:
             warnings.append(f"{block} is {epoch_of(block, bpe) - epoch_of(head, bpe)} epochs "
                             f"away, less than the {min_notice_epochs}-epoch notice operators "
-                            "expect")
+                            "expect. A short notice costs: a validator not upgraded at least "
+                            "3 epochs before the block diverges from then on; a miner still "
+                            "on the old image at the block gets no proofs until it redeploys")
     return problems, warnings
 
 

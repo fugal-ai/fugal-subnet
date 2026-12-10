@@ -443,7 +443,12 @@ def test_a_compiled_block_needs_the_minimum_lead():
     """v0.15.0: a compiled block is refused under MIN_COMPILED_LEAD_EPOCHS epochs ahead
     (release, notice, validators SPEC_LAG + 1 epochs early, miners on the new image)."""
     n = rt.MIN_COMPILED_LEAD_EPOCHS
-    assert n >= 3
+    assert n == 8
     p, _ = rt.check_block(HEAD + (n - 1) * BPE, head=HEAD, min_lead_epochs=n)
     assert p and "MIN_COMPILED_LEAD_EPOCHS" in p[0]
     assert rt.check_block(HEAD + n * BPE, head=HEAD, min_lead_epochs=n)[0] == []
+
+
+def test_a_short_notice_above_the_floor_is_a_warning_that_says_what_it_costs():
+    p, w = rt.check_block(HEAD + 10 * BPE, head=HEAD, min_lead_epochs=rt.MIN_COMPILED_LEAD_EPOCHS)
+    assert p == [] and w and "diverges" in w[0] and "redeploys" in w[0]

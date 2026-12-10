@@ -1142,3 +1142,21 @@ def test_the_early_step_stops_asking_at_the_deadline(monkeypatch):
                                              True, EPOCH, BPE, settle=True,
                                              sleep=lambda s: None)
     assert len(calls) == 2 and retry is not None
+
+
+def test_the_early_step_survives_a_failed_block_read(monkeypatch):
+    """A chain read that raises inside the early step's loop is caught by the step's own
+    try/except: it returns (no retry) and never raises into the router's epoch."""
+    from neurons import validator
+
+    calls = []
+    monkeypatch.setattr(inference, "epoch_step",
+                        lambda *a, **k: calls.append(k) or SimpleNamespace(retry=True))
+
+    def boom():
+        raise ConnectionError("websocket closed")
+    chain = SimpleNamespace(get_current_block=boom)
+    took, retry = validator._inference_step(chain, "wallet", NETUID, BOUNDARY, "metagraph",
+                                            True, EPOCH, BPE, settle=True,
+                                            sleep=lambda s: None)
+    assert len(calls) == 1 and retry is None and took >= 0.0

@@ -6922,6 +6922,49 @@ by referees, referees off their own picks); the TD and verification read it
 from the spec as before (`exam_v5.assigned_cells`), so they need no change
 and a v5 TD answers a v5.1 spec exactly.
 
+### I1/I5/I8 — v5.3 and v5.4: the head limit, then the v5.4 pool (v0.15.0)
+
+1. **v5.3 is a head limit only** (`FINNEY_V5_3_BLOCK` = 9,689,760, e00026916). From its first
+   epoch a format-2 head may have up to 128 hidden units (`head_v2.max_hidden`), on the
+   validator (`_v5_score`, `verify.expected_v5`) and, from v0.15.0, in the miner's TD
+   (`miner._v5_session` passes the block to `td_v5.V5Session`). It is not a pool era:
+   `arena_sets.era_of` has no v5.3 branch, so its epochs read the v5.2 pool and profile
+   exactly as they ran. v0.14.0's `pool_manifest_v5_3.json` and `menu_v5_3_seed.json` stay
+   pinned as history; no node reads them.
+2. **v5.4 is a pool era** (`config.v5_4_block`; `FINNEY_V5_4_BLOCK`, None until a release
+   sets it; never without a v5.3 block, and at or after it). `era_of(epoch, v51, v52, v54)`
+   gives `ERA_V5_4` from its first epoch, served by `arena_sets.EraPools` from
+   `view_v5_4`: the v5.2 view of the stored pool plus the added questions, less
+   `excluded_from_v5_4`. The v5, v5.1 and v5.2 views are unchanged (still their manifests'
+   pools), every v5.2 question but the excluded keeps its id (checked at load), so `used`
+   and the published set carry over by id.
+3. **One pinned pool, or no start.** The added questions are verified against
+   `pool_manifest_v5_4.json` (`loader.verify_v5_4`: the base is pool_manifest_v5_2's pool,
+   each added question names its own source and a weighted family the grader and wording
+   know, weights and sub-weights sum to 1,000,000 ppm, the view's count and content hash;
+   a download must also have the manifest's `added_sha256`). A validator or miner with a
+   v5.4 block that cannot have them refuses to start (`loader.PoolV54Unavailable`); there
+   is no fallback to the v5.2 pool.
+4. **The family draw.** The spec of an epoch in the v5.4 era is drawn by
+   `exam_v5.draw_exam_v54` on the manifest's family weights and each family's source
+   sub-weights (a short source's share goes to the family's other sources); before it,
+   `draw_exam` on RouterArena's shares, unchanged (`validator._v5_draw_inputs`).
+5. **No embeddings pin.** From v5.1 an exam's picks are made on the epoch's own embeddings
+   (`epoch_embeddings`, `_v5_score`'s `embed_of`), so no static embeddings file is a v5.4
+   consensus input.
+6. **The image.** From v5.4's first epoch the validator approves, of the entries it takes
+   from the code, only those whose frozen compose sets `FUGAL_V5_4_BLOCK` to the block
+   (`validator_setup.before_v5_4_only`, `ApprovedByEpoch`), as for v5.2. The TD reads the
+   v5.3 and v5.4 blocks from its compose (`check_safety_invariants.MINER_COMPOSE_BLOCKS`).
+7. **Order.** The reveal of D - SPEC_LAG publishes the spec of D (the v5.4 block's first
+   epoch), so validators must run v0.15.0 at least SPEC_LAG epochs before the block.
+
+Checks: `tests/test_v5_4_wiring.py` (the validator's and the miner's own paths, the head
+limit on both sides of v5.3's block, replay before the block, the loader's refusals, the
+draw, the reserve alarm, the image cut), `scripts/rehearsal_v015.py`
+(`tests/test_rehearsal_v015.py`: root, follower and a v0.14.0 node through `_v5_score`
+across both blocks), `tests/test_v5_3.py`.
+
 ### I8 — v5.2: an image is approved by epoch (v0.13.0; from `FINNEY_V5_2_BLOCK`)
 
 A v5 proof binds the menu, the spec and its cells, not the pool version or

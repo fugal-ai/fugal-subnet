@@ -404,14 +404,21 @@ def test_an_image_without_the_v5_4_block_is_approved_only_before_it():
     assert off.for_epoch(10**9) == {old, new}
 
 
-def test_the_v5_4_block_is_off_until_a_release_sets_it():
-    assert config.FINNEY_V5_4_BLOCK is None
-    assert "FUGAL_V5_4_BLOCK" in config.CONSENSUS_ENV_INPUTS_V5
+def test_the_compiled_v5_4_block_is_a_released_one():
+    """None until a release sets it; once set: an epoch boundary after the v5.3 block, the
+    v5.4 manifest shipped, the release check requiring a frozen finney compose with it."""
     import scripts.check_safety_invariants as chk
+    assert "FUGAL_V5_4_BLOCK" in config.CONSENSUS_ENV_INPUTS_V5
     assert ("FUGAL_V5_3_BLOCK", "FINNEY_V5_3_BLOCK") in chk.MINER_COMPOSE_BLOCKS
     assert ("FUGAL_V5_4_BLOCK", "FINNEY_V5_4_BLOCK") in chk.MINER_COMPOSE_BLOCKS
-
-
+    b = config.FINNEY_V5_4_BLOCK
+    if b is None:
+        return
+    assert b % 360 == 0 and b > config.FINNEY_V5_3_BLOCK
+    assert (ROOT / "fugal_subnet/benchmarks/pool_manifest_v5_4.json").is_file()
+    errors: list[str] = []
+    chk.check_v5_4_release(errors, ROOT / "no-such-tree", config)
+    assert any("FUGAL_V5_4_BLOCK" in e for e in errors)
 def test_the_miner_td_gets_the_v5_3_block(monkeypatch):
     """The v0.14.0 failure on its own (no v5.4 block): the miner's session must give its
     TD the 128-unit limit from v5.3's first epoch, as validators apply it."""

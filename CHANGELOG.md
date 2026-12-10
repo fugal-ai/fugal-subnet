@@ -23,6 +23,13 @@ the 128-unit head limit on validators (v5.3).
   sub-weights (`exam_v5.draw_exam_v54`). Validators and miners load and verify the pool at
   start-up and refuse to start without it once the block is set. From the block only miner
   images whose compose sets `FUGAL_V5_4_BLOCK` are approved.
+- **Consensus digest.** A v0.15.0 node's `consensus_digest` (and `environment.v5`)
+  differs from a v0.14.0 node's from the moment it upgrades, before any block: the
+  registered v5 names changed (the unread v5.3 names out, the v5.4 names in). It is a
+  diagnostic only: no score, weight, spec or re-anchor reads it (`v2_sync.consensus_view`
+  compares the seat state, weights and menu). While versions are mixed,
+  `scripts/watch_subnet.py` reports "validators share one consensus environment digest"
+  as failed; that is expected until every validator runs v0.15.0.
 - **Release order.** The v5.4 block, the miner image built for it and its frozen compose
   ship in one release (one image change for miners). Validators upgrade at least 3 epochs
   before the block: the spec of its first epoch is published 2 epochs before it.

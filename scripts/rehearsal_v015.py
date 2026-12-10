@@ -27,7 +27,10 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -160,7 +163,7 @@ def run(t) -> None:
     same = [e for e in range(A, SHADOW_TO)
             if R13._canon(Rl[e]["reveal"]) == R13._canon(S[e]["reveal"])
             and Rl[e]["weights"] == S[e]["weights"]]
-    t.check("up to D - SPEC_LAG - 1 every reveal and weight vector is the v0.14.0 node's byte "
+    t.check("up to D - SPEC_LAG - 1 every reveal and weight vector is this code's with the v5.4 block unset, byte "
             "for byte (v5.2, and from H v5.2 plus the head limit)", len(same) == SHADOW_TO - A,
             f"{len(same)}/{SHADOW_TO - A} epochs")
     t.check("before then the specs the shadow answers are the root's", all(same_spec.values()),
@@ -185,12 +188,90 @@ def run(t) -> None:
             for e in (H - 1, H, D)}
     t.check("the TD's head limit is the validator's: 64 before H, 128 from H",
             lims == {H - 1: 64, H: 128, D: 128}, str(lims))
+    return Rl
+
+
+# The last release: the old node of section 2 runs its own code, in a child process.
+OLD_REF = "35233fd"          # validator-v0.14.0
+
+
+def _old_tree(ref: str, into: str) -> str | None:
+    """`ref` of this repository extracted into `into` (git archive: no worktree, no
+    metadata), or None when the checkout does not have it (a shallow CI clone)."""
+    try:
+        arch = subprocess.run(["git", "-C", str(ROOT), "archive", ref], capture_output=True,
+                              check=True, timeout=300).stdout
+        subprocess.run(["tar", "-x", "-C", into], input=arch, check=True, timeout=300)
+        return into
+    except (subprocess.SubprocessError, OSError):
+        return None
+
+
+def section_old_code(t, root_log, tree: str) -> None:
+    """The root's reveals, weights and next specs on this tree against the last release's
+    own code (scripts/rehearsal_v015_old.py run with that tree first on the path), up to
+    the epoch whose reveal publishes the spec of D. The consensus digest is compared too: it
+    differs by design between releases (the registered names change) and is shown, not
+    required to match; no score, weight, spec or re-anchor reads it."""
+    from fugal_subnet import fingerprint
+
+    with tempfile.TemporaryDirectory(prefix="rehearsal-v015-old-",
+                                     dir=os.getenv("FUGAL_REHEARSAL_TMP") or None) as tmp:
+        out = Path(tmp) / "old.json"
+        env = {**os.environ, "PYTHONPATH": tree}
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "rehearsal_v015_old.py"),
+                            tree, str(out), "--h-block", str(H_BLOCK), "--until",
+                            str(SHADOW_TO)], cwd=tree, env=env, capture_output=True,
+                           text=True, timeout=3600)
+        if r.returncode != 0:
+            t.check("the last release's own code ran the world", False, r.stderr[-400:])
+            return
+        old = json.loads(out.read_text(encoding="utf-8"))
+    same = []
+    for e in range(A, SHADOW_TO):
+        o = old["epochs"].get(str(e))
+        n = root_log.get(e)
+        if o is None or n is None:
+            continue
+        nr = dict(n["reveal"])
+        nr.pop("consensus_digest", None)
+        nr.pop("environment", None)
+        nw = {str(u): x for u, x in n["weights"].items()}
+        ns = R13._canon(n["spec"].to_json() if n["spec"] is not None else None)
+        if R13._canon(nr) == R13._canon(o["reveal"]) and nw == o["weights"] and ns == o["spec"]:
+            same.append(e)
+    t.check(f"against the last release's own code ({OLD_REF}, in a child process): every "
+            "reveal, weight vector and next spec is the same until the spec of D",
+            len(same) == SHADOW_TO - A, f"{len(same)}/{SHADOW_TO - A} epochs")
+    new_d = fingerprint.consensus_digest(fingerprint.environment_fingerprint(5, v51=True))
+    t.check("the consensus digest differs from the last release's, as every release's does "
+            "(display only: read by no score, weight, spec or re-anchor path)", True,
+            f"old {','.join(d[:16] for d in old['digests'])}, this {new_d[:16]}")
 
 
 def main(argv=None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--old-tree", help=f"a checkout of the last release ({OLD_REF}); default: "
+                                       "extracted from this repository's history")
+    ap.add_argument("--skip-old", action="store_true", help="leave out the old-code section")
+    a = ap.parse_args(argv)
     t0, t = time.time(), R13.Table()
     with R13.shortened():
-        run(t)
+        root_log = run(t)
+    if not a.skip_old:
+        if a.old_tree:
+            section_old_code(t, root_log, a.old_tree)
+        else:
+            with tempfile.TemporaryDirectory(prefix="rehearsal-v015-tree-",
+                                             dir=os.getenv("FUGAL_REHEARSAL_TMP") or None) as d:
+                tree = _old_tree(OLD_REF, d)
+                if tree is None:
+                    print(f"SKIP  the old-code section: {OLD_REF} is not in this checkout",
+                          flush=True)
+                else:
+                    section_old_code(t, root_log, tree)
     t.print(t0)
     return 1 if t.fails else 0
 

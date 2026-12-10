@@ -890,32 +890,260 @@
   }
  },
  "sub_weights": {
-  "AsDiv": {
-   "SVAMP": 1000000
+  "AIME": {
+   "AIME": 958005,
+   "qq8933/AIME_1983_2024": 41995
+  },
+  "ChessInstruct": {
+   "ChessInstruct": 372397,
+   "Thytu/ChessInstruct": 627603
+  },
+  "Ethics": {
+   "Ethics": 394665,
+   "hendrycks/ethics": 605335
+  },
+  "FinQA": {
+   "FinQA": 399312,
+   "dreamerdeo/finqa": 600688
+  },
+  "GSM8K": {
+   "GSM8K": 374545,
+   "openai/gsm8k": 625455
   },
   "GeoBench": {
-   "GeoBench": 500000,
-   "GeoBench-NPEE": 60109,
-   "SuperGPQA": 342896,
-   "cais/mmlu": 96995
+   "GeoBench": 35573,
+   "GeoBench-NPEE": 115942,
+   "SuperGPQA": 661397,
+   "cais/mmlu": 187088
+  },
+  "MATH": {
+   "EleutherAI/hendrycks_math": 576296,
+   "MATH": 423704
   },
   "MMLU": {
-   "ARC-Challenge": 183663,
-   "MMLU": 500000,
-   "cais/mmlu": 316337
+   "ARC-Challenge": 367325,
+   "MMLU": 0,
+   "cais/mmlu": 632675
   },
   "MMLUPro": {
-   "MMLU-CF": 128320,
-   "MMLUPro": 500000,
-   "SuperGPQA": 318832,
-   "cais/mmlu": 52848
+   "MMLU-CF": 252190,
+   "MMLUPro": 17337,
+   "SuperGPQA": 626610,
+   "cais/mmlu": 103863
+  },
+  "MathQA": {
+   "MathQA": 399152,
+   "allenai/math_qa": 600848
+  },
+  "MedMCQA": {
+   "MedMCQA": 392753,
+   "openlifescienceai/medmcqa": 607247
   },
   "MusicTheoryBench": {
-   "MusicTheoryBench": 500000,
-   "SuperGPQA": 500000
+   "MusicTheoryBench": 0,
+   "SuperGPQA": 1000000
+  },
+  "NarrativeQA": {
+   "NarrativeQA": 392461,
+   "deepmind/narrativeqa": 607539
+  },
+  "OpenTDB": {
+   "OpenTDB": 391504,
+   "kth8/OpenTriviaQA": 608496
+  },
+  "PubMedQA": {
+   "PubMedQA": 394751,
+   "qiaojin/PubMedQA": 605249
+  },
+  "QANTA": {
+   "QANTA": 391858,
+   "community-datasets/qanta": 608142
+  },
+  "SocialiQA": {
+   "SocialiQA": 415723,
+   "allenai/social_i_qa": 584277
+  },
+  "SuperGLUE-ClozeTest": {
+   "SuperGLUE-ClozeTest": 420098,
+   "aps/super_glue": 579902
+  },
+  "SuperGLUE-Entailment": {
+   "SuperGLUE-Entailment": 409459,
+   "aps/super_glue": 590541
+  },
+  "SuperGLUE-QA": {
+   "SuperGLUE-QA": 408485,
+   "aps/super_glue": 591515
+  },
+  "SuperGLUE-RC": {
+   "SuperGLUE-RC": 400896,
+   "aps/super_glue": 599104
+  },
+  "SuperGLUE-Wic": {
+   "SuperGLUE-Wic": 401232,
+   "aps/super_glue": 598768
+  },
+  "WMT19-cs-en": {
+   "WMT19-cs-en": 392427,
+   "wmt/wmt19": 607573
+  },
+  "WMT19-de-en": {
+   "WMT19-de-en": 404427,
+   "wmt/wmt19": 595573
+  },
+  "WMT19-fi-en": {
+   "WMT19-fi-en": 386570,
+   "wmt/wmt19": 613430
+  },
+  "WMT19-gu-en": {
+   "WMT19-gu-en": 837233,
+   "wmt/wmt19": 162767
+  },
+  "WMT19-kk-en": {
+   "WMT19-kk-en": 790476,
+   "wmt/wmt19": 209524
+  },
+  "WMT19-lt-en": {
+   "WMT19-lt-en": 508734,
+   "wmt/wmt19": 491266
+  },
+  "WMT19-ru-en": {
+   "WMT19-ru-en": 896154,
+   "wmt/wmt19": 103846
+  },
+  "WMT19-zh-en": {
+   "WMT19-zh-en": 376033,
+   "wmt/wmt19": 623967
   }
  },
- "sub_weights_rule": "families ['AsDiv', 'GeoBench', 'MMLU', 'MMLUPro', 'MusicTheoryBench']: the original source 500000 ppm, substitutes the rest in proportion to their exam-part questions; other families draw as one stratum",
+ "sub_weights_fresh": {
+  "AIME": {
+   "AIME": 365,
+   "qq8933/AIME_1983_2024": 16
+  },
+  "ChessInstruct": {
+   "ChessInstruct": 1252,
+   "Thytu/ChessInstruct": 2110
+  },
+  "Ethics": {
+   "Ethics": 2619,
+   "hendrycks/ethics": 4017
+  },
+  "FinQA": {
+   "FinQA": 696,
+   "dreamerdeo/finqa": 1047
+  },
+  "GSM8K": {
+   "GSM8K": 206,
+   "openai/gsm8k": 344
+  },
+  "GeoBench": {
+   "GeoBench": 27,
+   "GeoBench-NPEE": 88,
+   "SuperGPQA": 502,
+   "cais/mmlu": 142
+  },
+  "MATH": {
+   "EleutherAI/hendrycks_math": 778,
+   "MATH": 572
+  },
+  "MMLU": {
+   "ARC-Challenge": 2082,
+   "MMLU": 0,
+   "cais/mmlu": 3586
+  },
+  "MMLUPro": {
+   "MMLU-CF": 8088,
+   "MMLUPro": 556,
+   "SuperGPQA": 20096,
+   "cais/mmlu": 3331
+  },
+  "MathQA": {
+   "MathQA": 1506,
+   "allenai/math_qa": 2267
+  },
+  "MedMCQA": {
+   "MedMCQA": 2818,
+   "openlifescienceai/medmcqa": 4357
+  },
+  "MusicTheoryBench": {
+   "MusicTheoryBench": 0,
+   "SuperGPQA": 245
+  },
+  "NarrativeQA": {
+   "NarrativeQA": 3540,
+   "deepmind/narrativeqa": 5480
+  },
+  "OpenTDB": {
+   "OpenTDB": 8202,
+   "kth8/OpenTriviaQA": 12748
+  },
+  "PubMedQA": {
+   "PubMedQA": 4347,
+   "qiaojin/PubMedQA": 6665
+  },
+  "QANTA": {
+   "QANTA": 5910,
+   "community-datasets/qanta": 9172
+  },
+  "SocialiQA": {
+   "SocialiQA": 624,
+   "allenai/social_i_qa": 877
+  },
+  "SuperGLUE-ClozeTest": {
+   "SuperGLUE-ClozeTest": 602,
+   "aps/super_glue": 831
+  },
+  "SuperGLUE-Entailment": {
+   "SuperGLUE-Entailment": 658,
+   "aps/super_glue": 949
+  },
+  "SuperGLUE-QA": {
+   "SuperGLUE-QA": 674,
+   "aps/super_glue": 976
+  },
+  "SuperGLUE-RC": {
+   "SuperGLUE-RC": 805,
+   "aps/super_glue": 1203
+  },
+  "SuperGLUE-Wic": {
+   "SuperGLUE-Wic": 977,
+   "aps/super_glue": 1458
+  },
+  "WMT19-cs-en": {
+   "WMT19-cs-en": 228,
+   "wmt/wmt19": 353
+  },
+  "WMT19-de-en": {
+   "WMT19-de-en": 603,
+   "wmt/wmt19": 888
+  },
+  "WMT19-fi-en": {
+   "WMT19-fi-en": 213,
+   "wmt/wmt19": 338
+  },
+  "WMT19-gu-en": {
+   "WMT19-gu-en": 823,
+   "wmt/wmt19": 160
+  },
+  "WMT19-kk-en": {
+   "WMT19-kk-en": 249,
+   "wmt/wmt19": 66
+  },
+  "WMT19-lt-en": {
+   "WMT19-lt-en": 233,
+   "wmt/wmt19": 225
+  },
+  "WMT19-ru-en": {
+   "WMT19-ru-en": 233,
+   "wmt/wmt19": 27
+  },
+  "WMT19-zh-en": {
+   "WMT19-zh-en": 273,
+   "wmt/wmt19": 453
+  }
+ },
+ "sub_weights_rule": "every family with more than one source: each source in proportion to its fresh (unpublished exam-part) questions as of reveal e00026920; 0 for a source with none",
  "v5_2_base": {
   "content_hash": "dc25e15ddb5bb294fc28c567d31239530bf260a821cad94a3ddf538261b20382",
   "n_questions": 95464,

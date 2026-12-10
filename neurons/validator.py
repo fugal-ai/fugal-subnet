@@ -4564,6 +4564,36 @@ def _v5_weights(v5_inputs: _V5Inputs, epoch: int) -> tuple[dict, dict | None]:
     return dict(weights), subs
 
 
+def weights_subs_v54(v5_inputs: _V5Inputs, epoch: int) -> bool:
+    """Whether epoch `epoch` draws by the v5.4 rule (its era has sub-weights)."""
+    return _v5_weights(v5_inputs, epoch)[1] is not None
+
+
+def _v5_reuse_log(v5_inputs: _V5Inputs, spec, first_published) -> dict:
+    """Operational: {family: questions of `spec` already published} (reused under the v5.4
+    rule), logged per family. Derivable by anyone from the published history: a spec
+    question is reused when an earlier reveal published an outcome on it. Never raises."""
+    from fugal_subnet.benchmarks import arena_sets
+
+    try:
+        if spec is None or not weights_subs_v54(v5_inputs, int(spec.epoch)):
+            return {}
+        gold = _v5_era(v5_inputs, int(spec.epoch)).gold
+        out: dict[str, int] = {}
+        for q in spec.questions:
+            if first_published(q) is not None:
+                fam = arena_sets.dataset_key(gold.get(q) or {})
+                out[fam] = out.get(fam, 0) + 1
+        if out:
+            logger.warning("Exam spec of epoch %d reuses published questions (v5.4: the mix "
+                           "holds): %s", int(spec.epoch),
+                           ", ".join(f"{f} {n}" for f, n in sorted(out.items())))
+        return out
+    except Exception as e:  # noqa: BLE001 - an operator's log line, never the epoch
+        logger.warning("Exam reuse could not be counted: %s: %s", type(e).__name__, e)
+        return {}
+
+
 def _v5_draw_inputs(v5_inputs: _V5Inputs, spec_epoch: int) -> dict:
     """What the exam draw of epoch `spec_epoch` reads (v5_epoch.spec_draft's keywords), all
     of that epoch's era: its exam part by family, its mix, from the v5.4 block its sources'
@@ -4601,6 +4631,11 @@ def _v5_reserve_log(v5_inputs: _V5Inputs, epoch: int, *, used, first_published,
         logger.info("Exam reserve for epoch %d: %d questions left, lowest family %.1f days",
                     epoch, sum(int(r["remaining"]) for r in report.values()), low)
         for level, ds, days in alarms:
+            if int(report[ds]["remaining"]) == 0 and weights_subs_v54(v5_inputs, epoch):
+                logger.error("Exam reserve: family %s is now on reuse (no unpublished "
+                             "question left; v5.4 reuses its published ones to hold the mix)",
+                             ds)
+                continue
             (logger.error if level == "ERROR" else logger.warning)(
                 "Exam reserve: %s has %.1f days of exam questions left (%d of %d)", ds, days,
                 int(report[ds]["remaining"]), int(report[ds]["total"]))
@@ -5018,6 +5053,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     reveal = dict(result.reveal)
     if next_spec is not None:
         reveal.update(v5_epoch.spec_reveal(next_spec, next_costs))
+        _v5_reuse_log(v5_inputs, next_spec, first_published)
     built = {"spec": next_spec, "costs": next_costs}
 
     def finish_spec(menu_next) -> None:
@@ -5039,6 +5075,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             return
         built["spec"], built["costs"] = got, costs
         reveal.update(v5_epoch.spec_reveal(got, costs))
+        _v5_reuse_log(v5_inputs, got, first_published)
         logger.info("Epoch %d: the exam spec of epoch %d is built on the menu of epoch %d "
                     "(%d entries, %d candidate questions)", epoch_index, spec_epoch,
                     epoch_index + 1, len(menu_next.entries), len(got.questions))

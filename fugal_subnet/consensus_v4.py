@@ -654,6 +654,7 @@ NOT_V4.setdefault("fugal_subnet.head_v2", {}).update({
 # manifest's weights are checked against; the compose variable of v5.4's image cut.
 _V5_NAMES["fugal_subnet.benchmarks.loader"] += ("DEFAULT_POOL_FILE_V5_4", "_PPM")
 _V5_NAMES["fugal_subnet.validator_setup"] += ("V5_4_COMPOSE_VARIABLE",)
+_V5_NAMES["fugal_subnet.exam_v5"] += ("ORDER_SPAN_V5_4", "_PPM")
 for _module, _names in _V5_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _V5_ONLY))
 
@@ -906,7 +907,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.epoch_plan": ("924655747f80455e", "4f53cda18c2baa0c"),
     # v0.15.0: the menu lint (operational)
     "fugal_subnet.menu_lint": ("54dd0d077db6c3e8", "4f53cda18c2baa0c"),
-    "fugal_subnet.exam_v5": ("a31ba9100d07fcbe", "4f53cda18c2baa0c"),  # v0.15.0: the reserve alarm
+    "fugal_subnet.exam_v5": ("cd3d2c437cea170f", "4f53cda18c2baa0c"),  # v0.15.0: the reserve alarm; the v5.4 exam order
     "fugal_subnet.head_archive": ("1ee99a516c64ffb9", "4f53cda18c2baa0c"),
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
     # v0.12.0: head format 2 (v5 only, from the v5.1.1 block; registered by consensus_v5;

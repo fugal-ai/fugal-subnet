@@ -178,61 +178,118 @@ def _fill(n: int, weights: Mapping[str, int], have: Mapping[str, int]) -> dict[s
     return taken
 
 
+# v0.15.0 (v5.4): the exam order's span (prime, about a spec's size, so no share's period
+# locks onto it). Epoch k of the v5.4 era starts its order at slot
+# k * ORDER_SPAN_V5_4 of every family's endless slot sequence, so the rounding of small
+# shares carries from epoch to epoch as a function of the epoch index alone.
+ORDER_SPAN_V5_4 = 97
+_PPM = 1_000_000
+
+
+def _first_slot(weight: int, start: int) -> int:
+    """The first slot j of a stream of weight `weight` ppm whose position (2j + 1) / (2 w)
+    x 1e6 is at or after `start` (integer arithmetic)."""
+    num = 2 * int(weight) * int(start) - _PPM
+    return 0 if num <= 0 else -(-num // (2 * _PPM))
+
+
+def _merge(streams: Mapping[str, tuple[int, int, int]]) -> list[str]:
+    """The keys of `streams` ({key: (weight ppm, first slot, how many)}) in slot order: the
+    j-th slot of a stream of weight w sits at (2j + 1) / (2w) (Webster's divisors), ties by
+    key. Exact: positions compare as Fractions."""
+    from fractions import Fraction
+
+    order = []
+    for key, (w, j0, k) in streams.items():
+        order.extend((Fraction(2 * (j0 + i) + 1, 2 * int(w)), key) for i in range(int(k)))
+    order.sort()
+    return [key for _pos, key in order]
+
+
 def draw_exam_v54(nonce: bytes, by_dataset: Mapping[str, Sequence[str]],
                   weights_ppm: Mapping[str, int], n: int,
                   sub_weights: Mapping[str, Mapping[str, int]],
-                  source_of: Mapping[str, str]) -> list[str]:
-    """Protocol v5.4's exam draw: `n` candidate ids on the family mix, in keyed order.
+                  source_of: Mapping[str, str], *, era_epoch: int = 0,
+                  reusable: Mapping[str, Sequence[str]] | None = None) -> list[str]:
+    """Protocol v5.4's exam: `n` candidate ids in EXAM ORDER, an order in which every
+    prefix holds the family mix.
 
-    The rule, and why. The exam's size is what the seat's evidence accrues by, so it must
-    not shrink because one family ran dry, and every node must get the same draw: so the
-    size is min(n, questions available), and all arithmetic is integer, keys sorted.
-    1. Families: n is split over the families with a positive weight and questions by
-       largest remainder; a family short of its quota gives the rest to the families that
-       still have questions, in proportion to their weights (`_fill`, repeated until n is
-       placed). The mix then degrades visibly (the dry family's share moves to the others)
-       instead of the exam shrinking; the reserve alarm (reserve_days_remaining) warns
-       weeks before a family is dry.
-    2. Sources: inside a family named in `sub_weights` its quota is split over its sources
-       (`source_of`: question id -> source) the same way, a short source's rest going to
-       the family's other sources. The manifest names every source of the family
-       (loader.verify_v5_4), so no question is left out by omission. A family not in
-       `sub_weights` is one stratum.
-    Each stratum's questions are its lowest HMAC(exam nonce, "q:" + id); the result is
-    ordered by that digest."""
+    Why an order and not a set: the spec examines a prefix of the candidates whose length
+    the referee budget decides (build_spec: it stops at the first question whose cells no
+    longer fit EXAM_CALLS_PER_HOTKEY x hotkeys calls), and that length depends on the
+    contenders' picks, so it is not known when the candidates are drawn. The family shares
+    must hold on that prefix, whatever its length. The rule, from first principles:
+    - every family is an endless stream of slots, its j-th slot at position
+      (2j + 1) / (2 w) x 1e6 (w its ppm weight: Webster's divisor sequence), so any prefix
+      of the merged streams gives each family its share of the prefix to within one
+      question;
+    - epoch `era_epoch` (its index since the v5.4 block's first epoch) starts every stream
+      at the first slot at or after position era_epoch x ORDER_SPAN_V5_4, so a family whose
+      share is under one question an exam gets its slot in the epochs its position falls
+      in: over a long run every family's count is its weight times the questions examined,
+      to within one question; no state but the epoch index (a re-anchored follower draws
+      the same);
+    - the family mix always holds (owner, 2026-12-10, above never-reuse): a source's
+      unpublished questions come first; when they run out its stream continues with its
+      already-published questions (`reusable`: every exam-part question of the family,
+      by source; less the unpublished ones and any in `by_dataset`'s exclusions the
+      caller already removed), ordered by HMAC(exam nonce, "r:" + id), so the reused
+      ones change every epoch with no per-question history; no question twice in one
+      order. Only a source with no question at all has no stream (its share passes to
+      the family's other sources by sub-weight), and only a family with none passes its
+      share to the other families in proportion. The reserve alarm warns weeks before a
+      source goes to reuse, and the validator logs every reused question;
+    - inside a family the same with its sources by `sub_weights` (source streams start at
+      the family's first slot); a family not in `sub_weights` is one stream;
+    - inside a source, its questions by HMAC(exam nonce, "q:" + id), unpublished only (the
+      caller's reserve).
+    Integers and Fractions only, keys sorted: the same on every node and platform."""
     if type(n) is not int or n < 0:
         raise ValueError(f"n must be a non-negative int, got {n!r}")
     key = exam_nonce(nonce)
-    fams = {d: int(w) for d, w in weights_ppm.items()
-            if int(w) > 0 and len(by_dataset.get(d, ())) > 0}
+    start = int(era_epoch) * ORDER_SPAN_V5_4
+    reuse = reusable or {}
+    fams = {d: int(w) for d, w in sorted(weights_ppm.items())
+            if int(w) > 0 and (len(by_dataset.get(d, ())) > 0 or len(reuse.get(d, ())) > 0)}
     if not fams or n == 0:
         return []
-    ranked_of = {d: sorted((_rank(key, "q:" + q), q)
-                           for q in sorted(set(str(x) for x in by_dataset[d]))) for d in fams}
-    subs_of: dict[str, dict[str, list]] = {}
-    room: dict[str, int] = {}
-    for d in sorted(fams):
-        subs = sub_weights.get(d)
+    queues: dict[str, list[str]] = {}
+    for d in fams:
+        fresh = set(str(x) for x in by_dataset.get(d, ()))
+        ranked = [q for _r, q in sorted((_rank(key, "q:" + q), q) for q in sorted(fresh))]
+        # per source: fresh first, then (reuse) its published questions, epoch-keyed
+        again = [q for _r, q in sorted((_rank(key, "r:" + q), q)
+                                       for q in sorted(set(str(x) for x in reuse.get(d, ()))
+                                                       - fresh))]
+        subs = {s: int(w) for s, w in (sub_weights.get(d) or {}).items() if int(w) > 0}
+        j0 = _first_slot(fams[d], start)
         if not subs:
-            room[d] = len(ranked_of[d])
+            queues[d] = ranked + again
             continue
-        by_src: dict[str, list] = {}
-        for r, q in ranked_of[d]:
-            by_src.setdefault(str(source_of.get(q, d)), []).append((r, q))
-        by_src = {s: v for s, v in by_src.items() if int(subs.get(s, 0)) > 0}
-        subs_of[d] = by_src
-        room[d] = sum(len(v) for v in by_src.values())
-    quota = _fill(n, {d: w for d, w in fams.items() if room[d] > 0}, room)
-    chosen: list[tuple[bytes, str]] = []
-    for d in sorted(quota):
-        if d not in subs_of:
-            chosen.extend(ranked_of[d][:quota[d]])
-            continue
-        by_src = subs_of[d]
-        w = {s: int(sub_weights[d][s]) for s in by_src}
-        for s, k in _fill(quota[d], w, {s: len(v) for s, v in by_src.items()}).items():
-            chosen.extend(by_src[s][:k])
-    return [q for _, q in sorted(chosen)]
+        by_src: dict[str, list[str]] = {}
+        for q in ranked + again:
+            src = str(source_of.get(q, d))
+            if src in subs:
+                by_src.setdefault(src, []).append(q)
+        streams = {s: (subs[s], _first_slot(subs[s], j0), min(len(qs), n))
+                   for s, qs in by_src.items()}
+        pos = dict.fromkeys(by_src, 0)
+        out = []
+        for s in _merge(streams):
+            out.append(by_src[s][pos[s]])
+            pos[s] += 1
+        queues[d] = out
+    total = sum(len(v) for v in queues.values())
+    streams = {d: (fams[d], _first_slot(fams[d], start), min(len(queues[d]), n))
+               for d in queues}
+    pos = dict.fromkeys(queues, 0)
+    order = []
+    for d in _merge(streams):
+        if len(order) >= min(n, total):
+            break
+        order.append(queues[d][pos[d]])
+        pos[d] += 1
+    return order
 
 
 # --- picks ---------------------------------------------------------------------------------

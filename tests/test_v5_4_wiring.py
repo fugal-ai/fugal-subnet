@@ -111,14 +111,14 @@ def _inputs(w, v54=B54):
                                           v54_block=v54, added_v5_4=added)
 
 
-def _draft(inputs, spec_epoch, v54=B54):
+def _draft(inputs, spec_epoch, v54=B54, first_published=lambda q: None):
     from neurons import validator
     d = validator._v5_draw_inputs(inputs, spec_epoch)
     decision = SimpleNamespace(holder=None, fallback=None)
     return v5_epoch.spec_draft(
         epoch=spec_epoch - v5_epoch.SPEC_LAG, nonce=b"\x07" * 32, decision=decision, heads={},
         served=[], loaded={}, hidden_of=lambda qids: None, by_dataset=d["by_dataset"],
-        weights_ppm=d["weights_ppm"], baseline="", first_published=lambda q: None,
+        weights_ppm=d["weights_ppm"], baseline="", first_published=first_published,
         v51_block=B51, cover_by_dataset=d["cover_by_dataset"], v511_block=B51, v52_block=B52,
         v54_block=v54, sub_weights=d["sub_weights"], source_of=d["source_of"])
 
@@ -335,24 +335,6 @@ def test_a_download_is_checked_by_its_sha256(world, tmp_path, monkeypatch):
 
 
 # --- the family draw ----------------------------------------------------------------------
-def test_draw_v54_without_sub_weights_is_draw_exam():
-    by = {"A": [f"a{i}" for i in range(50)], "B": [f"b{i}" for i in range(50)]}
-    w = {"A": 600_000, "B": 400_000}
-    assert exam_v5.draw_exam_v54(b"n", by, w, 37, {}, {}) == exam_v5.draw_exam(b"n", by, w, 37)
-
-
-def test_draw_v54_fills_a_family_from_its_other_sources():
-    by = {"F": [f"o{i}" for i in range(3)] + [f"s{i}" for i in range(100)],
-          "G": [f"g{i}" for i in range(100)]}
-    src = {q: ("orig" if q.startswith("o") else "sub") for q in by["F"]}
-    got = exam_v5.draw_exam_v54(b"n", by, {"F": 500_000, "G": 500_000}, 40,
-                                {"F": {"orig": 500_000, "sub": 500_000}}, src)
-    f = [q for q in got if q in src]
-    assert len(f) == 20 and sum(q.startswith("o") for q in f) == 3   # short: the rest from sub
-    assert len(got) == 40
-
-
-# --- the reserve alarm ----------------------------------------------------------------------
 def test_reserve_alarm_logs_and_watch_fails(world, caplog):
     import scripts.watch_subnet as watch
     from neurons import validator
@@ -448,19 +430,6 @@ def test_the_miner_td_gets_the_v5_3_block(monkeypatch):
     assert session.inputs_for(E53).head_v2_hidden_max == 128
 
 
-def test_draw_v54_a_dry_family_passes_its_share_on():
-    """The exam size stays min(n, available): a short family's rest goes to the others in
-    proportion to their weights."""
-    by = {"A": [f"a{i}" for i in range(100)], "B": [f"b{i}" for i in range(7)],
-          "C": [f"c{i}" for i in range(100)]}
-    w = {"A": 300_000, "B": 300_000, "C": 600_000}
-    got = exam_v5.draw_exam_v54(b"n", by, w, 40, {}, {})
-    assert len(got) == 40 and sum(q.startswith("b") for q in got) == 7
-    a, c = sum(q.startswith("a") for q in got), sum(q.startswith("c") for q in got)
-    assert (a, c) == (11, 22)
-    assert len(exam_v5.draw_exam_v54(b"n", by, w, 500, {}, {})) == 207
-
-
 @pytest.mark.parametrize("subs, why", [
     ({"MMLUPro": {"SuperGPQA": 500_000, "cais/mmlu": 500_000}}, "its sources are"),
     ({"MMLUPro": {"MMLUPro": 200_000, "SuperGPQA": 400_000, "cais/mmlu": 300_000,
@@ -510,3 +479,108 @@ def test_the_live_check_loads_the_v5_4_pool_before_ready():
     refuse = src.index('raise click.ClickException(f"protocol v5 inputs could not be loaded')
     ready = src.index("print(ready_text, flush=True)")
     assert load < refuse < ready
+
+
+# --- the v5.4 exam order: every prefix holds the mix; reuse keeps it ------------------------
+MIX = {"A": 301_000, "B": 105_600, "C": 76_700, "D": 3_000, "E": 44_600, "F": 469_100}
+
+
+def _supply(n=300):
+    return {d: [f"{d}{i:05d}" for i in range(n)] for d in MIX}
+
+
+def test_every_prefix_holds_the_mix():
+    order = exam_v5.draw_exam_v54(b"n", _supply(), MIX, 300, {}, {}, era_epoch=7)
+    assert len(order) == 300 and len(set(order)) == 300
+    counts = dict.fromkeys(MIX, 0)
+    for k, q in enumerate(order, 1):
+        counts[q[0]] += 1
+        assert all(c >= 0 for c in counts.values())
+        assert all(abs(counts[f] - k * w / 1e6) < 2 for f, w in MIX.items())
+
+
+@pytest.mark.parametrize("n", [60, 96, 140])
+def test_the_long_run_share_is_the_weight_for_every_family(n):
+    """Over 300 epochs of prefixes of n, every family (the 0.3% one too) is within 0.1
+    percentage point of its weight."""
+    supply, tot = _supply(), dict.fromkeys(MIX, 0)
+    for e in range(300):
+        for q in exam_v5.draw_exam_v54(b"n", supply, MIX, 300, {}, {}, era_epoch=e)[:n]:
+            tot[q[0]] += 1
+    for f, w in MIX.items():
+        assert abs(tot[f] / (300 * n) - w / 1e6) < 0.001, (f, tot[f])
+
+
+def test_the_order_ignores_key_order_and_hash_seed():
+    import subprocess
+    import sys
+    a = exam_v5.draw_exam_v54(b"n", _supply(50), dict(reversed(list(MIX.items()))), 120, {}, {},
+                              era_epoch=3)
+    b = exam_v5.draw_exam_v54(b"n", _supply(50), MIX, 120, {}, {}, era_epoch=3)
+    assert a == b
+    code = ("from fugal_subnet import exam_v5; import json; "
+            f"M={MIX!r}; S={{d: [f'{{d}}{{i:05d}}' for i in range(50)] for d in M}}; "
+            "print(json.dumps(exam_v5.draw_exam_v54(b'n', S, M, 120, {}, {}, era_epoch=3)))")
+    outs = {subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           env={**__import__("os").environ, "PYTHONHASHSEED": seed},
+                           cwd=str(ROOT)).stdout for seed in ("0", "1", "77")}
+    assert len(outs) == 1 and json.loads(outs.pop()) == b
+
+
+def test_a_dry_source_reuses_and_keeps_its_family_share():
+    """Fresh first; a source with no unpublished question left reuses its published ones
+    (epoch-keyed), so the family keeps its share and the order its size."""
+    full = _supply(400)
+    fresh = {d: (ids if d != "B" else ids[:3]) for d, ids in full.items()}
+    tot, reused = dict.fromkeys(MIX, 0), 0
+    seen_reused = set()
+    for e in range(60):
+        order = exam_v5.draw_exam_v54(bytes([e]), fresh, MIX, 96, {}, {}, era_epoch=e,
+                                      reusable=full)
+        assert len(order) == 96 and len(set(order)) == 96
+        for q in order:
+            tot[q[0]] += 1
+        b = [q for q in order if q[0] == "B"]
+        r = [q for q in b if q not in fresh["B"]]
+        reused += len(r)
+        seen_reused |= set(r)
+    assert abs(tot["B"] / (60 * 96) - MIX["B"] / 1e6) < 0.003
+    assert reused > 0 and len(seen_reused) > 10           # the reused ones change by epoch
+
+
+def test_fresh_questions_come_before_reused_ones_in_a_source():
+    full = _supply(100)
+    fresh = {d: ids[:5] for d, ids in full.items()}
+    order = exam_v5.draw_exam_v54(b"n", fresh, MIX, 200, {}, {}, reusable=full)
+    for d in MIX:
+        mine = [q for q in order if q[0] == d]
+        k = min(5, len(mine))
+        assert set(mine[:k]) <= set(fresh[d])
+
+
+def test_only_a_family_with_no_question_passes_its_share():
+    supply = _supply(400)
+    supply["D"] = []
+    order = exam_v5.draw_exam_v54(b"n", supply, MIX, 300, {}, {}, reusable=supply)
+    assert len(order) == 300 and not any(q[0] == "D" for q in order)
+    a = sum(q[0] == "A" for q in order)
+    assert abs(a - 300 * MIX["A"] / (1e6 - MIX["D"])) < 2
+
+
+def test_sources_inside_a_family_follow_their_sub_weights():
+    by = {"F": [f"o{i}" for i in range(200)] + [f"s{i}" for i in range(200)]}
+    src = {q: ("orig" if q.startswith("o") else "sub") for q in by["F"]}
+    order = exam_v5.draw_exam_v54(b"n", by, {"F": 1_000_000}, 100,
+                                  {"F": {"orig": 300_000, "sub": 700_000}}, src)
+    assert sum(q.startswith("o") for q in order) == 30
+
+
+def test_a_reanchored_follower_draws_the_same_spec_across_the_first_reuse(world):
+    """A source whose unpublished questions are gone is reused; two nodes built from
+    scratch (a follower re-anchoring holds nothing else) draw the same order."""
+    gone = {q["question_id"] for q in world.added if A.source_of(q) == "SuperGPQA"}
+    pub = (lambda q: 26_000 if q in gone else None)
+    a = _draft(_inputs(world), R, first_published=pub).pool
+    b = _draft(_inputs(world), R, first_published=pub).pool
+    assert a == b and len(set(a)) == len(a)
+    assert set(a) & gone                              # SuperGPQA keeps its share by reuse

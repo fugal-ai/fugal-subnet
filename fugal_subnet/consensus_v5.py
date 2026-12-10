@@ -106,7 +106,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     ),
     # A cell whose usable votes all failed counts as a wrong answer at no cost
     # only with this many coldkeys among them.
-    "fugal_subnet.exam_v5": ("FAILED_CELL_MIN_VOTERS",),
+    "fugal_subnet.exam_v5": ("FAILED_CELL_MIN_VOTERS",
+                             # v0.15.0 (v5.4): the exam order's span and ppm total
+                             "ORDER_SPAN_V5_4", "_PPM"),
     # v0.11.0: the v5.1 switch (its block is FINNEY_V5_1_BLOCK, above).
     "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
     # v0.13.0 (v5.2): a failed call counts against the model only when it timed out:

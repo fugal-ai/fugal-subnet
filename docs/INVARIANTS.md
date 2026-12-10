@@ -6807,6 +6807,22 @@ reveal's exam and coverage votes are published outcomes too,
   and reuses it freely (`td_v5.coverage_v5`). Coverage labels being public
   therefore never shrinks the exam's reserve.
 
+- **From the v5.4 block: fresh first, reuse to hold the mix (owner, 2026-12-10).**
+  Before the v5.4 block the exam is fresh as above, unchanged (replay:
+  `scripts/replay_mainnet_v5.py`, `scripts/rehearsal_v015.py`). From it the family mix
+  always holds: the exam order (`exam_v5.draw_exam_v54`) takes a source's unpublished
+  questions first and, once they run out, its already-published ones (epoch-keyed, never
+  one a held spec has, never twice in one spec). Only a source with no question at all
+  passes its share to its family's other sources, and only an empty family to the
+  others. Per-comparison eligibility (above) is unchanged: a reused question counts in a
+  comparison only for heads committed before its labels were published, so no head is
+  scored on labels it could have read; for newer heads a reused question is spent exam
+  budget, not evidence. Reuse is visible: the validator logs per family how many of each
+  spec's questions were already published and when a family goes on reuse, the reserve
+  alarm warns weeks before, and anyone can derive it from the published history (a spec
+  question is reused when an earlier reveal published an outcome on it). No published
+  format changes.
+
 So memorisation gains nothing by construction; v4's statistical per-head
 refusal is not used. The reserve is the evidence's budget: it shrinks by about
 1/FRESH_RESERVE_EPOCHS_V5 an epoch, and a release that adds questions raises

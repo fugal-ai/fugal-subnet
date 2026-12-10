@@ -1211,7 +1211,9 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     v5.4 (`v54_block`, v0.15.0): from its block the exam epoch's profile is ARENA_V5_4, and
     with `sub_weights` (the exam epoch's era is v5.4: arena_sets.EraPools.weights) the
     candidates are drawn by exam_v5.draw_exam_v54 (families, then their sources by
-    `source_of`); without, by exam_v5.draw_exam exactly as before."""
+    `source_of`, in an order whose every prefix holds the mix, reusing a source's
+    published questions once its unpublished ones run out); without, by exam_v5.draw_exam
+    exactly as before."""
     from fugal_subnet import task_profile
 
     rules = seat_v5.rules_for(epoch, v51_block)
@@ -1221,8 +1223,18 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
     fresh = reserve(by_dataset, first_published, used)
     size = exam_size(sum(len(v) for v in fresh.values()))
     if sub_weights is not None:
+        era_epoch = (spec_epoch - v5_rules.first_epoch(v54_block, name="v5.4")
+                     if v54_block is not None else 0)
+        # v5.4: the mix always holds; a source past its unpublished questions reuses its
+        # published ones (exam_v5.draw_exam_v54), never one a held spec has. So the
+        # candidate count no longer shrinks with the unpublished reserve.
+        held = set(str(q) for q in used)
+        reusable = {d: [str(q) for q in ids if str(q) not in held]
+                    for d, ids in sorted(by_dataset.items())}
+        size = min(exam_v5.EXAM_QUESTIONS, sum(len(v) for v in reusable.values()))
         pool = exam_v5.draw_exam_v54(key, fresh, weights_ppm, size, sub_weights,
-                                     source_of or {})
+                                     source_of or {}, era_epoch=max(0, era_epoch),
+                                     reusable=reusable)
     else:
         pool = exam_v5.draw_exam(key, fresh, weights_ppm, size)
     chosen = seat_v5.select(contenders(heads, served, epoch), decision.holder,

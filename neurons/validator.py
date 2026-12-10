@@ -6296,6 +6296,9 @@ def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, 
         # stops. It also never asks within MECH1_SETTLE_MARGIN_BLOCKS of the next
         # boundary, so the router's read of the next menu at that boundary
         # (_v5_spec_menu) is never delayed by this loop.
+        # Holding until the cutoff starves nothing: this step runs after the router's
+        # weights and reveal are done, and the only router work left in the epoch is the
+        # wait for the next boundary (_v5_spec_menu), which this loop never crosses.
         from fugal_subnet.inference import ledger_scorer
         cutoff = deadline - int(ledger_scorer.CUTOFF_BLOCKS)
         last_ask = (epoch_index + 1) * int(blocks_per_epoch) - MECH1_SETTLE_MARGIN_BLOCKS

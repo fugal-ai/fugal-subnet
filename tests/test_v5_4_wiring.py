@@ -588,3 +588,27 @@ def test_a_reanchored_follower_draws_the_same_spec_across_the_first_reuse(world)
 def test_a_family_without_sub_weights_draws_all_its_sources(world):
     m = dict(world.manifest, sub_weights={})
     loader.verify_v5_4(world.stored, world.added, m)          # accepted: one stream
+
+
+def test_a_reused_question_gives_no_item_to_a_head_committed_after_its_publication():
+    """The memorisation guard on the scoring path every v5 epoch uses (v5_epoch.item_sources
+    -> eligible_after -> exam_v5.comparison_items / baseline_items): a question first
+    published at epoch f counts only for comparisons whose later head was committed at or
+    before f. A reused question (published earlier) therefore gives a head committed after
+    that no credit and no penalty; an older head is scored on it. A family entirely on reuse
+    is absent from the newer head's items (its strata have no item)."""
+    from tests.test_v5_epoch import Book, make_record, stratum
+
+    book = Book()
+    book.add("old", "ck-old", 1, 10, "m/good")                   # committed in epoch 0
+    book.add("new", "ck-new", 2, 60 * BPE + 1, "m/best")         # committed in epoch 60
+    rec, spec = make_record(100, book, ["old", "new"])
+    heads = {n: v5_epoch.HeadFacts(n, book.h[n][0], book.h[n][1], book.h[n][3], 100)
+             for n in ("old", "new")}
+    published_at = {q: 50 for q in spec.questions}              # reused: first published at 50
+    items, base = v5_epoch.item_sources([rec], heads, stratum, published_at.get)
+    assert sum(len(v) for v in base("old").values()) > 0
+    assert sum(len(v) for v in base("new").values()) == 0
+    assert sum(len(v) for v in items("old", "new").values()) == 0
+    fresh_items, fresh_base = v5_epoch.item_sources([rec], heads, stratum, lambda q: None)
+    assert sum(len(v) for v in fresh_base("new").values()) > 0

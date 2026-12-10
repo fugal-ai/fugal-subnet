@@ -145,39 +145,6 @@ def draw_exam(nonce: bytes, by_dataset: Mapping[str, Sequence[str]],
     return [q for _, q in sorted(chosen)]
 
 
-def _largest_remainder(n: int, weights: Mapping[str, int]) -> dict[str, int]:
-    """n split over `weights` (positive ints) by largest remainder, ties by name."""
-    total = sum(int(w) for w in weights.values())
-    quota = {d: n * int(w) // total for d, w in weights.items()}
-    rest = n - sum(quota.values())
-    for d in sorted(weights, key=lambda d: (-(n * int(weights[d]) % total), d))[:rest]:
-        quota[d] += 1
-    return quota
-
-
-def _fill(n: int, weights: Mapping[str, int], have: Mapping[str, int]) -> dict[str, int]:
-    """n split over the keys of `weights` (positive ints) by largest remainder, each capped
-    at `have[key]`; what a capped key cannot take is split again, the same way, over the
-    keys that still have room, until n is placed or every key is full. Integers only, keys
-    in sorted order: the same on every node."""
-    taken = {k: 0 for k in weights if have.get(k, 0) > 0}
-    left = int(n)
-    while left > 0:
-        open_ = {k: int(weights[k]) for k in taken if taken[k] < have[k]}
-        if not open_:
-            break
-        share = _largest_remainder(left, open_)
-        moved = 0
-        for k in sorted(open_):
-            take = min(share[k], have[k] - taken[k])
-            taken[k] += take
-            moved += take
-        left -= moved
-        if moved == 0:
-            break
-    return taken
-
-
 # v0.15.0 (v5.4): the exam order's span (prime, about a spec's size, so no share's period
 # locks onto it). Epoch k of the v5.4 era starts its order at slot
 # k * ORDER_SPAN_V5_4 of every family's endless slot sequence, so the rounding of small
@@ -226,9 +193,14 @@ def draw_exam_v54(nonce: bytes, by_dataset: Mapping[str, Sequence[str]],
     - epoch `era_epoch` (its index since the v5.4 block's first epoch) starts every stream
       at the first slot at or after position era_epoch x ORDER_SPAN_V5_4, so a family whose
       share is under one question an exam gets its slot in the epochs its position falls
-      in: over a long run every family's count is its weight times the questions examined,
-      to within one question; no state but the epoch index (a re-anchored follower draws
-      the same);
+      in; no state but the epoch index (a re-anchored follower draws the same). What holds:
+      inside one spec every prefix holds the mix to within about one question; across
+      epochs the shares track the weights closely but NOT exactly, because the spec is cut
+      at a budget-dependent length while every start advances by the fixed span, so slots
+      past the cut are skipped (measured over 300 epochs on the real weights: within 0.04
+      percentage point at a cut of 96; up to about 16 questions for the largest family
+      with cuts varying 40..140; a family under one question per spec can be under-drawn,
+      e.g. 0.011% for a 0.024% weight);
     - the family mix always holds (owner, 2026-12-10, above never-reuse): a source's
       unpublished questions come first; when they run out its stream continues with its
       already-published questions (`reusable`: every exam-part question of the family,

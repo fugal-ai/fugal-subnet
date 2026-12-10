@@ -30,6 +30,13 @@ the 128-unit head limit on validators (v5.3).
   compares the seat state, weights and menu). While versions are mixed,
   `scripts/watch_subnet.py` reports "validators share one consensus environment digest"
   as failed; that is expected until every validator runs v0.15.0.
+- **The v5.4 exam order.** The candidates come in an order whose every prefix holds the
+  family mix to within about one question, since the spec examines a budget-cut prefix.
+  Across epochs the shares track RouterArena's closely but not exactly (a family under
+  one question per spec can be under-drawn). A source with no unpublished question left
+  reuses its published ones so the mix holds; the validator logs reused questions per
+  family. A reused question never counts for a head committed after its labels were
+  published (the existing per-comparison rule).
 - **Release order.** The v5.4 block, the miner image built for it and its frozen compose
   ship in one release (one image change for miners). Validators upgrade at least 3 epochs
   before the block: the spec of its first epoch is published 2 epochs before it.

@@ -53,6 +53,19 @@ LIST = "https://storage.googleapis.com/storage/v1/b/fugal-reveals/o"
 RPC = os.getenv("FUGAL_REPLAY_RPC", "https://archive.chain.opentensor.ai")
 BPE = 360
 
+# Known divergences of the live root from this code, each with the evidence that explains
+# it. An epoch here passes only if the evidence reproduces: (epoch, check) -> (the held
+# specs whose absence reproduces the published spec exactly, the reason).
+# e00026916 (the first v5.3 epoch, the v0.14.0 upgrade): its published spec of e00026918
+# has one question this code's draw does not give with every held spec in `used`; it is
+# reproduced exactly when the spec of e00026916 or of e00026917 is left out of `used`,
+# i.e. the root did not hold one of its own specs ahead when it drew (its state across the
+# upgrade restart), not a difference in the draw. Falsified if no single held spec's
+# absence reproduces it, or if the same mismatch appears at an epoch with no restart.
+KNOWN_DIVERGENCES = {
+    (26916, "draw"): ((26916, 26917), "the live root's held specs at the v0.14.0 upgrade"),
+}
+
 
 def _get(url: str, timeout: float = 120.0) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "fugal-replay"})
@@ -175,6 +188,7 @@ def main(argv=None) -> int:
                 if set(sq) <= set(cand) and [pos[q] for q in sq] == sorted(pos[q] for q in sq):
                     got = (lag, len(cand))
                     break
+            explained = set()
             if got is None:                # say what would reproduce it
                 for lag in lags:
                     view = folded.get(E - lag + 1)
@@ -194,10 +208,16 @@ def main(argv=None) -> int:
                         c2 = exam_v5.draw_exam(key, f2, weights, v5_epoch.exam_size(
                             sum(len(v) for v in f2.values())))
                         if set(spec.questions) <= set(c2):
+                            explained.add(drop)
                             print(f"  debug: reproduced without the spec of e{drop:08d}",
                                   flush=True)
-            line.append(("draw", got is not None,
-                         f"lag {got[0]}, {got[1]} candidates" if got else "not reproduced"))
+            known = KNOWN_DIVERGENCES.get((E, "draw"))
+            if got is None and known is not None and explained & set(known[0]):
+                line.append(("draw", True, f"KNOWN DIVERGENCE: {known[1]}; reproduced "
+                                           f"without the spec of {sorted(explained)}"))
+            else:
+                line.append(("draw", got is not None,
+                             f"lag {got[0]}, {got[1]} candidates" if got else "not reproduced"))
             # 4. remix
             bad = [q for q, perm in spec.remix.items()
                    if tuple(arena_sets.remix_perm(key, q, len(

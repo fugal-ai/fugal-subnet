@@ -6961,10 +6961,16 @@ and a v5 TD answers a v5.1 spec exactly.
    a download must also have the manifest's `added_sha256`). A validator or miner with a
    v5.4 block that cannot have them refuses to start (`loader.PoolV54Unavailable`); there
    is no fallback to the v5.2 pool.
-4. **The family draw.** The spec of an epoch in the v5.4 era is drawn by
-   `exam_v5.draw_exam_v54` on the manifest's family weights and each family's source
-   sub-weights (a short source's share goes to the family's other sources); before it,
-   `draw_exam` on RouterArena's shares, unchanged (`validator._v5_draw_inputs`).
+4. **The family draw.** The spec of an epoch in the v5.4 era is a prefix (its length set
+   by the referee budget, `build_spec`) of the order `exam_v5.draw_exam_v54` gives on the
+   manifest's family weights and each family's source sub-weights; before it, `draw_exam`
+   on RouterArena's shares, unchanged (`validator._v5_draw_inputs`). What holds: inside
+   one spec every prefix holds the family mix to within about one question; across epochs
+   the shares track the weights closely but not exactly (the fixed per-epoch span skips
+   slots past a budget-dependent cut: within 0.04 percentage point over 300 simulated
+   epochs on the real pool at a cut of 96, up to about 16 questions off for the largest
+   family with cuts varying 40..140), and a family under one question per spec can be
+   under-drawn. Sources past their unpublished questions reuse published ones (I5).
 5. **No embeddings pin.** From v5.1 an exam's picks are made on the epoch's own embeddings
    (`epoch_embeddings`, `_v5_score`'s `embed_of`), so no static embeddings file is a v5.4
    consensus input.

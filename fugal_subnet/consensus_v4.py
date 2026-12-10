@@ -566,7 +566,10 @@ _CLOSURE_NOT_V4: dict[str, dict[str, str]] = {
     "neurons.validator": {
         "STATE_PATH": "a path (FUGAL_STATE_PATH, operational): where the validator keeps its state",
         "_ACTIVATION_HASH": "a per-process cache of the hash of each activation block's block",
-        "_COLLECTION_LINE_UIDS": "how many uids a log line lists"},
+        "_COLLECTION_LINE_UIDS": "how many uids a log line lists",
+        "MECH1_SETTLE_MARGIN_BLOCKS": "operational (v0.15.0): how close to the next boundary "
+                                      "mechanism 1's settle loop may still ask; mechanism 1 "
+                                      "only, no mechanism-0 score, proof, reveal or digest"},
 }
 for _module, _names in _CLOSURE_REGISTERED.items():
     REGISTERED[_module] = tuple(REGISTERED.get(_module, ())) + _names
@@ -638,14 +641,20 @@ NOT_V4.setdefault("fugal_subnet.menu_state", {}).update({
 _V5_NAMES["fugal_subnet.config"] += ("HEAD_ROW_NORM_CAP_LINEAR", "HEAD_ROW_NORM_CAP_HIDDEN",
                                      "HEAD_V2_TRIAL_EPOCHS", "FINNEY_V5_3_BLOCK",
                                      "V5_3_BLOCK_ENV", "V5_3_BLOCK_MALFORMED",
-                                     "EMBEDDINGS_V5_3_SHA256", "EMBEDDINGS_V5_3_URL",
-                                     "POOL_V5_3_URL")
+                                     # v0.15.0 (v5.4): its block and its pool's URL
+                                     "FINNEY_V5_4_BLOCK", "V5_4_BLOCK_ENV",
+                                     "V5_4_BLOCK_MALFORMED", "POOL_V5_4_URL")
 _V5_NAMES["fugal_subnet.head_v2"] = (
     "HEAD_FORMAT", "HIDDEN_MAX", "HIDDEN_MAX_V5_3", "_DIM", "V2_REQUIRED_FIELDS", "V2_PARAM_FIELDS",
     "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN", "TRIAL_EPOCHS", "_ROUNDING_CASES")
 NOT_V4.setdefault("fugal_subnet.head_v2", {}).update({
     "_ROUNDING_OK": "a cache: the host's binary32 rounding was checked",
 })
+# v0.15.0 (protocol v5.4): the v5.4 pool's default file and the ppm total its
+# manifest's weights are checked against; the compose variable of v5.4's image cut.
+_V5_NAMES["fugal_subnet.benchmarks.loader"] += ("DEFAULT_POOL_FILE_V5_4", "_PPM")
+_V5_NAMES["fugal_subnet.validator_setup"] += ("V5_4_COMPOSE_VARIABLE",)
+_V5_NAMES["fugal_subnet.exam_v5"] += ("ORDER_SPAN_V5_4", "_PPM")
 for _module, _names in _V5_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _V5_ONLY))
 
@@ -744,6 +753,14 @@ NOT_V4.setdefault("fugal_subnet.config", {}).update({
         "mechanism 1 (inference) only: the relay's approved-list variable, read by "
         "fugal_subnet/inference/approved.py; no mechanism-0 score, proof, reveal or digest "
         "reads it")})
+# v0.15.0 (protocol v5.4 and its operational reserve alarm and menu lint): v5 only.
+NOT_V4.setdefault("fugal_subnet.exam_v5", {}).update(dict.fromkeys(
+    ("RESERVE_WARN_DAYS", "RESERVE_ALERT_DAYS"),
+    "operational (v0.15.0): the exam reserve alarm's thresholds, read only by the "
+    "validator's log line and scripts/watch_subnet.py; no score, proof, reveal or digest"))
+NOT_V4.setdefault("fugal_subnet.menu_lint", {})["MIN_HOSTS"] = (
+    "operational (v0.15.0): a lint on seeds and proposals (check_safety_invariants, the "
+    "miner's warning); no rule, score, proof, reveal or digest reads it")
 NOT_V4["fugal_subnet.config"]["SUBNET_PAUSED"] = (
     "the subnet pause (v0.10.1): while True the validator never runs an epoch, it only "
     "burns; no score, proof, reveal or digest is computed or read")
@@ -829,7 +846,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.benchmarks.gpqa": ("00069def9aadd4c0", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.livecode": ("1ac5675e8cb17526", "4f53cda18c2baa0c"),
     # v5: DEFAULT_POOL_FILE_V5 added to NOT_V4 (v5 only)
-    "fugal_subnet.benchmarks.loader": ("973c4dc0e93d75ae", "4f53cda18c2baa0c"),
+    "fugal_subnet.benchmarks.loader": ("15f551a6ffc42e4f", "4f53cda18c2baa0c"),  # v0.15.0: the v5.4 pool file
     "fugal_subnet.benchmarks.math_": ("d9a4e097379678c2", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.mmlu": ("35614e83f6cc1105", "4f53cda18c2baa0c"),
     "fugal_subnet.benchmarks.v2_sets": ("688a22339353c2e5", "4f53cda18c2baa0c"),
@@ -876,7 +893,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # v5.1.1 block, registered by consensus_v5)
     # and (v0.13.0) POOL_V5_URL (where the stored v5 pool is downloaded from:
     # operational, verified against the pinned manifests; v5 only)
-    "fugal_subnet.config": ("7218a8eb49ce8d26", "2b9b61905b4c5c4f"),  # v5.3: FINNEY_V5_3_BLOCK, EMBEDDINGS_V5_3_*, POOL_V5_3_URL
+    "fugal_subnet.config": ("43dcb44fe396ced6", "2b9b61905b4c5c4f"),  # v0.15.0: FINNEY_V5_4_BLOCK, POOL_V5_4_URL; the unread EMBEDDINGS_V5_3_*, POOL_V5_3_URL dropped
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
@@ -888,7 +905,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.determinism": ("ea226adaa11ca2b1", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_logger": ("eaa876bbf2003294", "4f53cda18c2baa0c"),
     "fugal_subnet.epoch_plan": ("924655747f80455e", "4f53cda18c2baa0c"),
-    "fugal_subnet.exam_v5": ("324515b25eb537cb", "4f53cda18c2baa0c"),
+    # v0.15.0: the menu lint (operational)
+    "fugal_subnet.menu_lint": ("54dd0d077db6c3e8", "4f53cda18c2baa0c"),
+    "fugal_subnet.exam_v5": ("cd3d2c437cea170f", "4f53cda18c2baa0c"),  # v0.15.0: the reserve alarm; the v5.4 exam order
     "fugal_subnet.head_archive": ("1ee99a516c64ffb9", "4f53cda18c2baa0c"),
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
     # v0.12.0: head format 2 (v5 only, from the v5.1.1 block; registered by consensus_v5;
@@ -960,12 +979,12 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.v4_replay": ("4acd41d1fd7315e3", "4f53cda18c2baa0c"),
     # v0.13.0 (v5.2): V5_2_COMPOSE_VARIABLE and _COMPOSE_ENV, v5-only names
     # (NOT_V4), registered by consensus_v5 (the approved set by epoch).
-    "fugal_subnet.validator_setup": ("3e6af21cac727189", "4f53cda18c2baa0c"),
+    "fugal_subnet.validator_setup": ("b4505eca72d37f05", "4f53cda18c2baa0c"),  # v0.15.0: V5_4_COMPOSE_VARIABLE
     "neurons.miner": ("cd54bd02c0ef3108", "4f53cda18c2baa0c"),
     # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
     # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,
     # registered by consensus_v5 there, so the v5 section never imports this script)
-    "neurons.validator": ("fc0d1bd92ad244c9", "4f53cda18c2baa0c"),
+    "neurons.validator": ("7e342c0d04610040", "4f53cda18c2baa0c"),  # v0.15.0: MECH1_SETTLE_MARGIN_BLOCKS
 }
 
 # Every module whose constants are classified above: the v4 modules, and the

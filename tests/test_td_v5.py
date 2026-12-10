@@ -408,6 +408,10 @@ def test_the_miner_builds_a_v5_session_on_its_v4_session(monkeypatch):
 
     monkeypatch.setattr(miner, "_protocol_of_boundary",
                         lambda g: (lambda b: 5 if b >= 104 * 360 else 4))
+    # This test is about the v4 session's gating on a tiny fixture pool, not the v5.4
+    # pool: the released tree compiles a v5.4 block whose pinned pool this fixture is not
+    # the base of, so the block is off here (tests/test_v5_4_wiring.py covers v5.4).
+    monkeypatch.setattr(miner, "_v5_4_block", lambda genesis: None)
     v4 = V4()
     session = miner._v5_session(None, netuid=70, v4_session=v4, first_epoch=104,
                                 blocks_per_epoch=360, hotkey=HOTKEY, genesis=None,

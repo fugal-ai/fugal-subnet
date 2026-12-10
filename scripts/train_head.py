@@ -125,6 +125,16 @@ def main_v5(p, args):
     max_h = head_v2.HIDDEN_MAX_V5_3
     if not 0 <= args.hidden_units <= max_h:
         p.error(f"--hidden-units must be 0..{max_h}")
+    if args.hidden_units > head_v2.HIDDEN_MAX:
+        # Tell the truth about where such a head is accepted (head_v2.max_hidden).
+        from fugal_subnet import config
+        block = config.FINNEY_V5_3_BLOCK
+        print(f"WARNING: {args.hidden_units} hidden units is over {head_v2.HIDDEN_MAX}. "
+              f"Validators accept it only from protocol v5.3's first epoch (finney block "
+              f"{block if block is not None else 'not set'}), and a miner proves it only on an "
+              "image whose TD is given that block (the image released with validator-v0.15.0 "
+              f"or later); an older image refuses it. Keep --hidden-units <= {head_v2.HIDDEN_MAX} "
+              "on an older image.", file=sys.stderr)
     if args.synthetic:
         rng = np.random.default_rng(args.seed)
         questions = [f"test-only-{i}" for i in range(args.n_questions)]

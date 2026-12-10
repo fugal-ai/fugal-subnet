@@ -49,6 +49,13 @@ FINNEY_NETUID = 70
 STORE_BUCKET = "fugal-reveals"            # reveal_sync.FINNEY_REFERENCE_BUCKET
 DISCORD_LIMIT = 2000
 DEFAULT_NOTICE_EPOCHS = 20                # about a day: a warning below it, not a refusal
+# v0.15.0: the hard floor for a compiled block, in epochs after the head. The block is
+# compiled into the miner image's compose before the image is built, frozen and measured
+# and before the validator tag exists (about 3 h of release work: 3 epochs); validators
+# must then run the release at least SPEC_LAG + 1 = 3 epochs before the block (the spec of
+# its first epoch is published SPEC_LAG = 2 epochs ahead); plus 2 epochs of margin. Below
+# it a release cannot be safe and is refused; under DEFAULT_NOTICE_EPOCHS it is a warning.
+MIN_COMPILED_LEAD_EPOCHS = 8
 # The owner's key (deploy/keys/README.md). Left unquoted in printed commands
 # so the shell expands $HOME.
 RELEASE_KEY = "$HOME/.ssh/fugal_release"
@@ -62,12 +69,13 @@ COMPOSE_IMAGE_RE = re.compile(r"^(    image: )ghcr\.io/fugal-ai/fugal-miner@sha2
 # writes each everywhere it is written (config.py, the finney compose, docs).
 SETTERS = {"v4": "set_v4_activation_block.py", "v5": "set_v5_activation_block.py",
            "v5_1": "set_v5_1_block.py", "v5_1_1": "set_v5_1_1_block.py",
-           "v5_2": "set_v5_2_block.py"}
+           "v5_2": "set_v5_2_block.py", "v5_4": "set_v5_4_block.py"}
 COMPILED = (("v2", "FINNEY_V2_ACTIVATION_BLOCK"), ("v3", "FINNEY_V3_ACTIVATION_BLOCK"),
             ("odds_seat", "FINNEY_ODDS_SEAT_BLOCK"), ("menu_b", "FINNEY_MENU_B_BLOCK"),
             ("v4", "FINNEY_V4_ACTIVATION_BLOCK"), ("v5", "FINNEY_V5_ACTIVATION_BLOCK"),
             ("v5_commit_fix", "FINNEY_V5_COMMIT_FIX_BLOCK"), ("v5_1", "FINNEY_V5_1_BLOCK"),
             ("v5_1_1", "FINNEY_V5_1_1_BLOCK"), ("v5_2", "FINNEY_V5_2_BLOCK"),
+            ("v5_3", "FINNEY_V5_3_BLOCK"), ("v5_4", "FINNEY_V5_4_BLOCK"),
             ("schedule_from", "FINNEY_SCHEDULE_FROM_BLOCK"))
 
 
@@ -159,7 +167,8 @@ def head_block(args) -> int | None:
 
 def check_block(block: int, *, head: int | None, bpe: int = FINNEY_BLOCKS_PER_EPOCH,
                 lead_epochs: int = 2, min_notice_epochs: int = DEFAULT_NOTICE_EPOCHS,
-                after: dict[str, int] | None = None) -> tuple[list[str], list[str]]:
+                after: dict[str, int] | None = None,
+                min_lead_epochs: int = 0) -> tuple[list[str], list[str]]:
     """(problems, warnings) for a switch block: an epoch boundary, after the
     named blocks, and at least `lead_epochs` epochs after the first boundary
     a document named now could be seen at (head's epoch + 2: the root writes
@@ -179,10 +188,17 @@ def check_block(block: int, *, head: int | None, bpe: int = FINNEY_BLOCKS_PER_EP
             problems.append(f"{block} is before block {floor}: a schedule first seen at epoch "
                             f"{first_seen} may set nothing before epoch {first_seen + lead_epochs}"
                             " (SCHEDULE_LEAD_EPOCHS)")
+        elif epoch_of(block, bpe) - epoch_of(head, bpe) < min_lead_epochs:
+            problems.append(f"{block} is {epoch_of(block, bpe) - epoch_of(head, bpe)} epochs "
+                            f"away; a compiled block needs at least {min_lead_epochs} "
+                            "(MIN_COMPILED_LEAD_EPOCHS: release, notice, validators upgraded "
+                            "at least SPEC_LAG + 1 epochs before it, miners on the new image)")
         elif epoch_of(block, bpe) - epoch_of(head, bpe) < min_notice_epochs:
             warnings.append(f"{block} is {epoch_of(block, bpe) - epoch_of(head, bpe)} epochs "
                             f"away, less than the {min_notice_epochs}-epoch notice operators "
-                            "expect")
+                            "expect. A short notice costs: a validator not upgraded at least "
+                            "3 epochs before the block diverges from then on; a miner still "
+                            "on the old image at the block gets no proofs until it redeploys")
     return problems, warnings
 
 
@@ -262,7 +278,9 @@ def do_check_block(args) -> int:
     after = {k: v for k, v in compiled_blocks(root).items()
              if k not in ("schedule_from", args.name)} if args.name else {}
     problems, warnings = check_block(args.block, head=head, lead_epochs=config.SCHEDULE_LEAD_EPOCHS,
-                                     min_notice_epochs=args.min_notice_epochs, after=after)
+                                     min_notice_epochs=args.min_notice_epochs, after=after,
+                                     min_lead_epochs=(MIN_COMPILED_LEAD_EPOCHS
+                                                      if args.name in SETTERS else 0))
     say(f"block {args.block:,}: epoch e{epoch_of(args.block):08d}, {eta(args.block, head)}")
     for w in warnings:
         say(f"WARNING: {w}")
@@ -296,7 +314,8 @@ def do_blocks(args) -> int:
         # v0.12.0: v5.1.1 may equal v5.1 (one switch), never precede it.
         same = earlier.pop("v5_1", None) if name == "v5_1_1" else None
         problems, warnings = check_block(block, head=head, lead_epochs=config.SCHEDULE_LEAD_EPOCHS,
-                                         min_notice_epochs=args.min_notice_epochs, after=earlier)
+                                         min_notice_epochs=args.min_notice_epochs, after=earlier,
+                                         min_lead_epochs=MIN_COMPILED_LEAD_EPOCHS)
         if same is not None and block < same:
             problems.append(f"{block} is before v5_1 ({same})")
         say(f"{name}: {compiled.get(name)} -> {block:,} (epoch e{epoch_of(block):08d}, "
@@ -778,6 +797,9 @@ def do_notice(args) -> int:
 PLAN = """\
 A release, in order. Dry runs are the default; `--apply` makes local edits only.
 
+ 0. One release carries a compiled block, the miner image built for it and that image's
+    frozen compose (steps 4-7 before the tag), so miners change image once; validators
+    upgrade at least SPEC_LAG + 1 epochs before the block (MIN_COMPILED_LEAD_EPOCHS).
  1. Blocks.   A schedulable switch (config.SCHEDULE_SWITCHES, compiled None): skip to 9.
               A compiled block:   release.py blocks v5=<block> --apply
               Any block:          release.py check-block <block>

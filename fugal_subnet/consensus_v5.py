@@ -48,8 +48,6 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "COVERAGE_PARTITION_V5", "EMBEDDINGS_V5_SHA256",
         # v0.11.0: the v5.1 pool's embeddings (rows for the v5 pool's questions copied)
         "EMBEDDINGS_V5_1_SHA256",
-        # protocol v5.3: refilled pool embeddings (all 63,411 v5 rows copied + 12k fresh)
-        "EMBEDDINGS_V5_3_SHA256",
         # v0.8.1: raw commitment blocks from this block
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         # v0.11.0: protocol v5.1 from this block (v5_rules)
@@ -57,8 +55,10 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_1_1_BLOCK",
         # v0.13.0: protocol v5.2 from this block (v5_rules; None until a release sets it)
         "FINNEY_V5_2_BLOCK",
-        # protocol v5.3 from this block (H=128 format-2 heads, refilled pool, v5.3 menu seed)
+        # protocol v5.3 from this block (format-2 heads up to 128 hidden units)
         "FINNEY_V5_3_BLOCK",
+        # v0.15.0: protocol v5.4 from this block (the v5.4 pool view and its family draw)
+        "FINNEY_V5_4_BLOCK",
         # v5.1's seat: the minimum paired questions and the reverted heads kept
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         # v5.1: the plausibility test's noise floor (v5_epoch.implausible)
@@ -88,7 +88,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
                                            # wording, the wording file and the v5.2
                                            # manifest's names, and route_text's frozen
                                            # field order (the same in every era)
-                                           "ERA_V5_2", "ERA_V5_3", "CAP_TOTAL_V5_3",
+                                           "ERA_V5_2",
+                                           # v0.15.0 (v5.4): its era and manifest's name
+                                           "ERA_V5_4", "MANIFEST_NAME_V5_4",
                                            "WORDING_OF_ERA", "PROMPTS_V5_2_NAME",
                                            "MANIFEST_NAME_V5_2", "_ROUTE_FIELDS"),
     # v5.1: the task profiles (pool era, remix, answer budget, deadline, coverage layout)
@@ -104,7 +106,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     ),
     # A cell whose usable votes all failed counts as a wrong answer at no cost
     # only with this many coldkeys among them.
-    "fugal_subnet.exam_v5": ("FAILED_CELL_MIN_VOTERS",),
+    "fugal_subnet.exam_v5": ("FAILED_CELL_MIN_VOTERS",
+                             # v0.15.0 (v5.4): the exam order's span and ppm total
+                             "ORDER_SPAN_V5_4", "_PPM"),
     # v0.11.0: the v5.1 switch (its block is FINNEY_V5_1_BLOCK, above).
     "fugal_subnet.v5_rules": ("BLOCKS_PER_EPOCH",),
     # v0.13.0 (v5.2): a failed call counts against the model only when it timed out:
@@ -113,7 +117,9 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     # v0.13.0 (v5.2): which frozen composes stay approved from v5.2's first epoch
     # (validator_setup.ApprovedByEpoch): the variable a compose must set to the v5.2
     # block, and the parser that reads it.
-    "fugal_subnet.validator_setup": ("V5_2_COMPOSE_VARIABLE", "_COMPOSE_ENV"),
+    "fugal_subnet.validator_setup": ("V5_2_COMPOSE_VARIABLE", "_COMPOSE_ENV",
+                                     # v0.15.0: the same cut at v5.4's first epoch
+                                     "V5_4_COMPOSE_VARIABLE"),
     # v0.11.0 (v5.1): a failed call is priced at what it could have produced
     # while it ran (honest_cost.ran_tokens).
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
@@ -171,9 +177,14 @@ PINNED_FILES: dict[str, tuple[str, bool]] = {
     "pool_manifest_v5_2": ("benchmarks/pool_manifest_v5_2.json", True),
     # v0.13.0 (v5.2): the menu of the first v5.2 epoch (menu_state.reseed_state)
     "menu_v5_2_seed": ("routing_data/menu_v5_2_seed.json", True),
-    # protocol v5.3: Vertex-first 30-entry seed + refilled 75,411-question pool manifest
+    # v0.14.0 shipped these two; no node loads either (v5.3 changed only the head limit).
+    # Kept pinned as history: their bytes are what v0.14.0 published.
     "menu_v5_3_seed": ("routing_data/menu_v5_3_seed.json", True),
     "pool_manifest_v5_3": ("benchmarks/pool_manifest_v5_3.json", True),
+    # v0.15.0 (v5.4): the v5.4 pool's manifest (its view's content hash, the added
+    # questions' sha256, the family weights and sub-weights). Not required until a
+    # release ships it: without it no node can run v5.4 (loader.load_pool_v5_4_added).
+    "pool_manifest_v5_4": ("benchmarks/pool_manifest_v5_4.json", False),
     "exclusions_routerarena": ("benchmarks/exclusions_routerarena.json", True),
 }
 

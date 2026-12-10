@@ -248,7 +248,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
     if check:
         # --check: the head is checked only when given as a file; nothing is
         # provisioned.
-        head_data = _load_head_file(head_path, protocol) if head_path else None
+        head_data = (_load_head_file(head_path, protocol, v53_block=_v5_3_block(genesis))
+                     if head_path else None)
     elif await_provisioning:
         # The wallet arrives over the same channel: the TD signs serve_axon and
         # the head commitment itself, so the keyfile has to be inside it, and
@@ -267,14 +268,15 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
         except ValueError as e:
             raise click.ClickException(str(e)) from e
     elif head_path:
-        head_data = _load_head_file(head_path, protocol)
+        head_data = _load_head_file(head_path, protocol, v53_block=_v5_3_block(genesis))
     else:
         raise click.ClickException(
             "--head-path is required unless --await-provisioning is set"
         )
     if head_data is not None:
         _startup_head_check(head_data, protocol, mock=mock, menu_b_block=menu_b_block,
-                            v52_block=_v5_2_block(genesis) if protocol >= 5 else None)
+                            v52_block=_v5_2_block(genesis) if protocol >= 5 else None,
+                            v53_block=_v5_3_block(genesis) if protocol >= 5 else None)
     weights_hash = hashlib.sha256(head_data or b"").hexdigest()
 
     # The pool is consensus state: the slice is drawn from it, so the miner and
@@ -960,9 +962,15 @@ def _parse_v4_proposal(text):
     admission, against the menu, the list in force and the listing."""
     if text is None or not str(text).strip():
         return None
+    from fugal_subnet import menu_lint
     from fugal_subnet.tee import v4_options
 
-    return v4_options.parse_proposal(str(text).strip())
+    spec = v4_options.parse_proposal(str(text).strip())
+    # v0.15.0 (a lint, not a rule: the root still judges it): warn on a single host.
+    problem = menu_lint.proposal_problem(spec.provider_order)
+    if problem is not None:
+        logger.warning("Proposal %s: %s", spec.id, problem)
+    return spec
 
 
 def _v4_pushed_options(pushed, protocol, *, env, v4_from):
@@ -1351,6 +1359,12 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
     # pool (every templated item keeps its row) and the calls from the block read
     # its v5.2 view: the same questions in Fugal's own wording.
     v52_block = _v5_2_block(genesis)
+    # v0.15.0: protocol v5.3's block (the TD's format-2 head limit, head_v2.max_hidden:
+    # 128 hidden units from its first epoch) and v5.4's (the v5.4 pool view from its
+    # first epoch; its added questions are loaded and verified here, or the miner does
+    # not start).
+    v53_block = _v5_3_block(genesis)
+    v54_block = _v5_4_block(genesis)
     if pool is None:
         from fugal_subnet.benchmarks.loader import load_pool
         pool = load_pool(5, v52_block=v52_block)
@@ -1358,6 +1372,13 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
                     "pool_manifest_v5 content hashes verified%s)", len(pool),
                     "" if v52_block is None else "; the stored pool's v5.2 view against "
                     "pool_manifest_v5_2")
+    added_v5_4, excluded_v5_4 = None, ()
+    if v54_block is not None:
+        from fugal_subnet.benchmarks.loader import PoolV54Unavailable, load_pool_v5_4_added
+        try:
+            added_v5_4, excluded_v5_4 = load_pool_v5_4_added(list(pool))
+        except PoolV54Unavailable as e:
+            raise click.ClickException(f"protocol v5.4 from block {v54_block}: {e}") from e
     # v0.11.0: each epoch's calls read the pool of its era (the v5 view
     # before the v5.1 block, td_v5.V5Session.pool_for).
     return td_v5.V5Session(v4_session=v4_session, exam=policy, first_epoch=first_epoch,
@@ -1367,7 +1388,32 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
                            # v0.12.0: the head rules (format 2, row caps) from v5.1.1's block
                            v511_block=(cfg.v5_1_1_block(genesis)
                                        if cfg.v5_1_block(genesis) is not None else None),
-                           v52_block=v52_block)
+                           v52_block=v52_block, v53_block=v53_block, v54_block=v54_block,
+                           added_v5_4=added_v5_4, excluded_v5_4=excluded_v5_4)
+
+
+def _v5_3_block(genesis):
+    """Protocol v5.3's block on this chain (config.v5_3_block), or None: off. Read only
+    with a v5.2 block, as validators read it."""
+    from fugal_subnet import config as cfg
+    if _v5_2_block(genesis) is None:
+        return None
+    try:
+        return cfg.v5_3_block(genesis)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+
+
+def _v5_4_block(genesis):
+    """Protocol v5.4's block on this chain (config.v5_4_block), or None: off. Read only
+    with a v5.3 block, as validators read it."""
+    from fugal_subnet import config as cfg
+    if _v5_3_block(genesis) is None:
+        return None
+    try:
+        return cfg.v5_4_block(genesis)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
 
 
 def _v5_2_block(genesis):
@@ -2180,7 +2226,8 @@ def _is_unroutable(ip: str) -> bool:
     return addr.is_loopback or addr.is_unspecified
 
 
-def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=None):
+def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=None,
+                        v53_block=None):
     """Validate the head against the protocol this image serves, before any
     epoch's inference bill: better refused here than by every validator.
 
@@ -2200,6 +2247,9 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=No
       pinned v5.2 seed (menu_state.reseed_state), so the head is checked against
       it instead of the v4 seed: a head with no row for any seed entry routes
       nothing from then on.
+    - v5.3 (`v53_block`): a format-2 head may have up to 128 hidden units from v5.3's
+      first epoch, which this image's TD proves (v0.15.0); with no v5.3 block on this
+      chain the limit is 64, as validators and the TD hold it (_hidden_limit).
     """
     from fugal_subnet.head_odds import check_head_bounds
 
@@ -2213,8 +2263,7 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=No
             start = menu_state.reseed_state(v5_rules.first_epoch(v52_block))
         else:
             start = menu_state.load_seed()
-        from fugal_subnet import head_v2 as _hv2
-        max_h = _hv2.HIDDEN_MAX_V5_3 if rules else None
+        max_h = _hidden_limit(v53_block) if rules else None
         why = v4_head_verdict(head_data, start, v2_rules=rules, hidden_max=max_h)
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
@@ -2235,6 +2284,12 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=No
         if _head.mlp is not None:
             click.echo("Note: a format-2 (hidden-layer) head verifies only from the v5.1.1 "
                        "block.")
+            from fugal_subnet import head_v2 as _hv2
+            hidden = int(_head.mlp.W1.shape[0])
+            if hidden > _hv2.HIDDEN_MAX and v53_block is not None:
+                click.echo(f"Note: {hidden} hidden units are accepted from protocol v5.3's "
+                           f"first epoch (block {int(v53_block)}); before it validators and "
+                           "this TD refuse the head.")
             return
     else:
         from fugal_subnet.head_eval import load_head_from_npz
@@ -2259,7 +2314,15 @@ def _head_v2_format(data: bytes) -> bool:
         return False
 
 
-def _load_head_file(path, protocol: int = 1):
+def _hidden_limit(v53_block) -> int:
+    """The most hidden units a format-2 head may have on this chain with this image: 128
+    with a v5.3 block (validators accept them from its first epoch and this image's TD is
+    given the block, v0.15.0), 64 without (head_v2.max_hidden)."""
+    from fugal_subnet import head_v2 as _hv2
+    return _hv2.HIDDEN_MAX_V5_3 if v53_block is not None else _hv2.HIDDEN_MAX
+
+
+def _load_head_file(path, protocol: int = 1, v53_block=None):
     """Load and validate the head .npz file, in the format of the protocol
     this image serves: head_eval.load_head_v4 from v4 (token means optional),
     load_head_from_npz before it. The v1-v3 loader refused every v4 head
@@ -2269,8 +2332,7 @@ def _load_head_file(path, protocol: int = 1):
         data = f.read()
     try:
         if int(protocol) >= 5 and _head_v2_format(data):
-            from fugal_subnet import head_v2 as _hv2
-            load_head_v4(data, v2_rules=True, hidden_max=_hv2.HIDDEN_MAX_V5_3)
+            load_head_v4(data, v2_rules=True, hidden_max=_hidden_limit(v53_block))
         else:
             (load_head_v4 if int(protocol) >= 4 else load_head_from_npz)(data)
     except ValueError as e:

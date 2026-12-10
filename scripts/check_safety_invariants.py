@@ -1918,6 +1918,10 @@ MINER_COMPOSE_BLOCKS = (
     ("FUGAL_V5_1_1_BLOCK", "FINNEY_V5_1_1_BLOCK"),
     # v0.13.0: the TD keys v5.2's pool version and starting menu on this block.
     ("FUGAL_V5_2_BLOCK", "FINNEY_V5_2_BLOCK"),
+    # v0.15.0: the TD keys the format-2 head's hidden-unit limit on v5.3's block and the
+    # v5.4 pool view on v5.4's (v0.14.0's image read neither: it capped heads at 64).
+    ("FUGAL_V5_3_BLOCK", "FINNEY_V5_3_BLOCK"),
+    ("FUGAL_V5_4_BLOCK", "FINNEY_V5_4_BLOCK"),
 )
 
 
@@ -1979,6 +1983,103 @@ def check_v5_2_image_approved_from_code(errors: list[str], root: Path | None = N
             "FINNEY_V5_2_BLOCK: from v5.2's first epoch validators on this release approve "
             "no miner image from the code. Build the image, freeze its compose and commit "
             "the frozen file (docs/APPROVED_ENTRY_ROTATION.md)")
+
+
+def check_v5_4_release(errors: list[str], root: Path | None = None, cfg=None) -> None:
+    """A release that compiles FINNEY_V5_4_BLOCK must ship pool_manifest_v5_4.json (without
+    it no node can run v5.4) and a frozen finney compose that sets FUGAL_V5_4_BLOCK to it
+    (from v5.4's first epoch validators approve only such an image,
+    validator_setup.ApprovedByEpoch). A failure at --release, a warning otherwise."""
+    import sys
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    block = getattr(cfg, "FINNEY_V5_4_BLOCK", None)
+    if block is None:
+        return
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import validator_setup as vs
+
+    root = ROOT if root is None else Path(root)
+    if not (root / "fugal_subnet" / "benchmarks" / "pool_manifest_v5_4.json").is_file():
+        errors.append(f"FINNEY_V5_4_BLOCK = {block} is compiled but "
+                      "fugal_subnet/benchmarks/pool_manifest_v5_4.json is not shipped: no node "
+                      "could run protocol v5.4")
+    code = vs.frozen_compose_entries("finney", str(root))
+    if len(vs.before_v5_4_only(code, block, str(root))) == len(code):
+        errors.append(
+            f"no frozen finney compose sets {vs.V5_4_COMPOSE_VARIABLE}={block}, the compiled "
+            "FINNEY_V5_4_BLOCK: from v5.4's first epoch validators on this release approve no "
+            "miner image from the code. Build the image, freeze its compose and commit it")
+
+
+def check_v5_4_pool_published(errors: list[str], cfg=None, *, stored=None) -> None:
+    """At --release with FINNEY_V5_4_BLOCK compiled: the v5.4 pool's added questions are
+    downloaded from their pinned URL (loader.pool_url_v5_4), must have the manifest's
+    `added_sha256`, and must verify against the manifest and the v5.2 stored pool
+    (loader.verify_v5_4) exactly as a node checks them at start-up. A node with the block
+    refuses to start without them, so a release that ships a wrong URL or hash would stop
+    every upgraded validator and miner. `stored`: the v5.2 stored pool (default: loaded
+    and verified as a validator loads it, loader.load_pool(5, v52_block=...))."""
+    import sys
+    import tempfile
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    block = getattr(cfg, "FINNEY_V5_4_BLOCK", None)
+    if block is None:
+        return
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet.benchmarks import arena_sets, loader
+    from fugal_subnet.embeddings_file import download
+
+    m = arena_sets.manifest_v5_4()
+    url = loader.pool_url_v5_4()
+    if m is None or not url:
+        errors.append("FINNEY_V5_4_BLOCK is compiled but the v5.4 pool has no manifest or "
+                      "download URL")
+        return
+    with tempfile.TemporaryDirectory(prefix="v54-release-") as tmp:
+        try:
+            path, sha = download(url, str(Path(tmp) / "added.json.gz"),
+                                 max_bytes=1024 * 1024 * 1024, suffix=".json.gz")
+            if sha != m.get("added_sha256"):
+                errors.append(f"{url}: sha256 {sha[:16]} is not the manifest's "
+                              f"added_sha256 {str(m.get('added_sha256'))[:16]}")
+                return
+            added = loader._read_pool_file(path)
+            if stored is None:
+                from fugal_subnet import config as _c
+                stored = loader.load_pool(5, v52_block=_c.FINNEY_V5_2_BLOCK)
+            loader.verify_v5_4(stored, added, m)
+        except Exception as e:  # noqa: BLE001 - reported as the release failure it is
+            errors.append(f"the v5.4 pool at {url} could not be fetched and verified: "
+                          f"{type(e).__name__}: {str(e)[:300]}")
+
+
+# Menu seeds shipped before the single-host lint (v0.15.0): pinned history, not re-linted.
+SEEDS_BEFORE_HOST_LINT = frozenset({"menu_v4_seed.json", "menu_v5_2_seed.json",
+                                    "menu_v5_3_seed.json"})
+
+
+def check_menu_seeds_not_single_host(errors: list[str], root: Path | None = None) -> None:
+    """Every menu seed shipped from v0.15.0 lists at least two hosts for each entry whose
+    fallbacks are off (fugal_subnet.menu_lint). Seeds pinned before the lint are history."""
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import menu_lint
+
+    root = ROOT if root is None else Path(root)
+    for path in sorted((root / "fugal_subnet" / "routing_data").glob("menu_*seed*.json")):
+        if path.name in SEEDS_BEFORE_HOST_LINT:
+            continue
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        bad = menu_lint.single_host_entries(doc.get("entries") or ())
+        if bad:
+            errors.append(f"{path.relative_to(root)}: {len(bad)} entr"
+                          f"{'y is' if len(bad) == 1 else 'ies are'} pinned to one host with "
+                          f"fallbacks off: {', '.join(bad)}")
 
 
 def check_protocol_schedule(errors: list[str], root: Path | None = None, cfg=None, *,
@@ -3278,11 +3379,12 @@ def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
                 (package / "config.py").read_text(encoding="utf-8"))}
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
-            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0)
-            # come after v5's.
+            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0;
+            # v5.3: v0.14.0; v5.4: v0.15.0) come after v5's.
             if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
                                    "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK",
-                                   "FINNEY_V5_2_BLOCK") \
+                                   "FINNEY_V5_2_BLOCK", "FINNEY_V5_3_BLOCK",
+                                   "FINNEY_V5_4_BLOCK") \
                     and earlier is not None and block <= int(earlier):
                 out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
@@ -3398,6 +3500,10 @@ def main(argv: list[str] | None = None) -> None:
     check_release_composes_target_v2(errors if args.release else launch_gate)
     check_finney_compose_carries_compiled_blocks(errors)
     check_v5_2_image_approved_from_code(errors if args.release else launch_gate)
+    check_v5_4_release(errors if args.release else launch_gate)
+    if args.release:
+        check_v5_4_pool_published(errors)
+    check_menu_seeds_not_single_host(errors)
     check_v5_2_seed_frozen(errors if args.release else launch_gate)
     check_protocol_schedule(errors)
     check_v3_release_pins(errors if args.release else launch_gate)

@@ -948,6 +948,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         v53_fn = getattr(_cfg, "v5_3_block", None)
         v53_block = (v53_fn(genesis) if callable(v53_fn) and v52_block is not None
                      else None)
+        # v0.15.0: the block protocol v5.4 applies from (the v5.4 pool view and its
+        # family draw); never without a v5.3 block. None: off.
+        v54_fn = getattr(_cfg, "v5_4_block", None)
+        v54_block = (v54_fn(genesis) if callable(v54_fn) and v53_block is not None
+                     else None)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
     _check_v3_blocks_aligned(v3_block, odds_block, EPOCH_INTERVAL, menu_b_blk, v4_block)
@@ -985,6 +990,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 if v53_block < v52_block:
                     raise ValueError(f"the v5.3 block {v53_block} is before the v5.2 "
                                      f"block {v52_block}")
+            if v54_block is not None:
+                validate_activation_block(v54_block, blocks_per_epoch(EPOCH_INTERVAL))
+                if v54_block < v53_block:
+                    raise ValueError(f"the v5.4 block {v54_block} is before the v5.3 "
+                                     f"block {v53_block}")
         except ValueError as e:
             raise click.ClickException(f"v5 activation block: {e}") from e
     if v5_block is not None:
@@ -1002,8 +1012,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             logger.info("Protocol v5.2 (v0.13.0): from the first epoch whose boundary is at "
                         "or after block %d", v52_block)
         if v53_block is not None:
-            logger.info("Protocol v5.3: from the first epoch whose boundary is at "
-                        "or after block %d", v53_block)
+            logger.info("Protocol v5.3 (format-2 heads up to 128 hidden units): from the "
+                        "first epoch whose boundary is at or after block %d", v53_block)
+        if v54_block is not None:
+            logger.info("Protocol v5.4 (v0.15.0, the v5.4 pool): from the first epoch whose "
+                        "boundary is at or after block %d", v54_block)
     if v4_block is not None:
         logger.info("Protocol v4: from the first epoch whose boundary is at or after block %d "
                     "(not a finney release: a test or local-chain override)", v4_block)
@@ -1137,9 +1150,16 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     # only if its frozen compose carries the v5.2 block; with no v5.2 block
     # every epoch gets `approved_measurements` itself (validator_setup).
     code_entries = list(setup_summary.get("added", ())) + list(chain_setup["added"])
+    # v0.15.0: the same cut at v5.4's first epoch (an image from before v5.4 cannot
+    # answer from the v5.4 pool).
     approved_by_epoch = validator_setup.ApprovedByEpoch(
         approved_measurements, validator_setup.before_v5_2_only(code_entries, v52_block),
-        v52_block)
+        v52_block, before_v5_4=validator_setup.before_v5_4_only(code_entries, v54_block),
+        v54_block=v54_block)
+    if approved_by_epoch.before_v5_4:
+        logger.info("Approved only for epochs before v5.4's first epoch (the compose does "
+                    "not set %s=%d): %s", validator_setup.V5_4_COMPOSE_VARIABLE, v54_block,
+                    "; ".join(sorted(set(approved_by_epoch.before_v5_4.values()))))
     if approved_by_epoch.before_v5_2:
         logger.info("Approved only for epochs before v5.2's first epoch e%08d (the compose "
                     "does not set %s=%d): %s", approved_by_epoch.first_epoch,
@@ -1288,7 +1308,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     if v5_block is not None:
         try:
             v5_inputs = _v5_load_inputs(_cfg, live=live, v51_block=v51_block,
-                                        v52_block=v52_block)
+                                        v52_block=v52_block, v54_block=v54_block)
         except Exception as e:  # noqa: BLE001 - any failure here is a startup refusal
             if live:
                 raise click.ClickException(f"protocol v5 inputs could not be loaded: {e}") from e
@@ -2211,7 +2231,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     coldkey_of=coldkey_of, v5_inputs=v5_inputs,
                     commit_blocks=v5_blocks, raw_commit_blocks=raw_blocks,
                     v51_block=v51_block, v511_block=v511_block, v52_block=v52_block,
-                    v53_block=v53_block,
+                    v53_block=v53_block, v54_block=v54_block,
                     boundary_hash_of=_v5_boundary_hash_reader(
                         subtensor, blocks_per_epoch, {epoch_index: str(block_hash)}),
                     head_fetch=_v4_head_publication(netuid),
@@ -2533,7 +2553,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
             if mech1_early:
                 _took, inference_retry = _inference_step(
                     subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
-                    blocks_per_epoch, schedule=schedule_tracker)
+                    blocks_per_epoch, schedule=schedule_tracker, settle=True)
             # --- v5 (v0.12.0): THE NEXT EXAM SPEC ON THE NEXT EPOCH'S MENU ---
             # Root and followers alike: MenuState(k + 1) read at its boundary,
             # its join delta applied (v5_epoch.spec_menu_epoch).
@@ -3547,6 +3567,11 @@ def _exploration_for_reveal(observations: list) -> list[dict]:
     ]
 
 
+# v0.15.0: the early mechanism-1 step's settle loop never asks this close to the
+# next boundary (operational; the ledger's cutoff is 35 blocks before it).
+MECH1_SETTLE_MARGIN_BLOCKS = 20
+
+
 def _weights_deadline(epoch_index: int, blocks_per_epoch: int) -> int:
     """The last block this epoch's weights may be retried at: five blocks
     before the next epoch's boundary, so a retry never lands in the next
@@ -4526,6 +4551,100 @@ def _v5_era(v5_inputs: _V5Inputs, epoch: int) -> _V5Era:
     return _V5Era(*eras.view(int(epoch)))
 
 
+def _v5_weights(v5_inputs: _V5Inputs, epoch: int) -> tuple[dict, dict | None]:
+    """(the exam mix, the sources' sub-weights or None) of epoch `epoch`'s era
+    (arena_sets.EraPools.weights): the v5.4 manifest's from the v5.4 block, the inputs'
+    RouterArena shares and no sub-weights before it (and without eras)."""
+    eras = v5_inputs.eras
+    if eras is None or not hasattr(eras, "weights"):
+        return dict(v5_inputs.weights_ppm), None
+    weights, subs = eras.weights(int(epoch))
+    if subs is None:
+        return dict(v5_inputs.weights_ppm), None
+    return dict(weights), subs
+
+
+def weights_subs_v54(v5_inputs: _V5Inputs, epoch: int) -> bool:
+    """Whether epoch `epoch` draws by the v5.4 rule (its era has sub-weights)."""
+    return _v5_weights(v5_inputs, epoch)[1] is not None
+
+
+def _v5_reuse_log(v5_inputs: _V5Inputs, spec, first_published) -> dict:
+    """Operational: {family: questions of `spec` already published} (reused under the v5.4
+    rule), logged per family. Derivable by anyone from the published history: a spec
+    question is reused when an earlier reveal published an outcome on it. Never raises."""
+    from fugal_subnet.benchmarks import arena_sets
+
+    try:
+        if spec is None or not weights_subs_v54(v5_inputs, int(spec.epoch)):
+            return {}
+        gold = _v5_era(v5_inputs, int(spec.epoch)).gold
+        out: dict[str, int] = {}
+        for q in spec.questions:
+            if first_published(q) is not None:
+                fam = arena_sets.dataset_key(gold.get(q) or {})
+                out[fam] = out.get(fam, 0) + 1
+        if out:
+            logger.warning("Exam spec of epoch %d reuses published questions (v5.4: the mix "
+                           "holds): %s", int(spec.epoch),
+                           ", ".join(f"{f} {n}" for f, n in sorted(out.items())))
+        return out
+    except Exception as e:  # noqa: BLE001 - an operator's log line, never the epoch
+        logger.warning("Exam reuse could not be counted: %s: %s", type(e).__name__, e)
+        return {}
+
+
+def _v5_draw_inputs(v5_inputs: _V5Inputs, spec_epoch: int) -> dict:
+    """What the exam draw of epoch `spec_epoch` reads (v5_epoch.spec_draft's keywords), all
+    of that epoch's era: its exam part by family, its mix, from the v5.4 block its sources'
+    sub-weights and each question's source (exam_v5.draw_exam_v54; None before: draw_exam),
+    and its coverage part (dense coverage)."""
+    from fugal_subnet.benchmarks import arena_sets
+
+    era = _v5_era(v5_inputs, spec_epoch)
+    weights, subs = _v5_weights(v5_inputs, spec_epoch)
+    return {"by_dataset": era.exam_by_dataset, "weights_ppm": dict(weights),
+            "sub_weights": subs,
+            "source_of": ({q: arena_sets.source_of(item) for q, item in era.gold.items()}
+                          if subs is not None else None),
+            "cover_by_dataset": _v5_cover(v5_inputs, spec_epoch)}
+
+
+def _v5_reserve_log(v5_inputs: _V5Inputs, epoch: int, *, used, first_published,
+                    spec_sizes) -> list:
+    """Operational only (never in the reveal or a digest): log each exam family's days of
+    reserve left in epoch `epoch`'s era (exam_v5.reserve_days_remaining over its exam
+    part less what is published or held by a spec, at the mean spec size of
+    `spec_sizes`): a WARNING under exam_v5.RESERVE_WARN_DAYS, an ERROR under
+    RESERVE_ALERT_DAYS. Returns the alarms; never raises."""
+    from fugal_subnet import exam_v5
+
+    try:
+        era = _v5_era(v5_inputs, epoch)
+        weights, _subs = _v5_weights(v5_inputs, epoch)
+        gone = set(used) | {q for ids in era.exam_by_dataset.values() for q in ids
+                            if first_published(q) is not None}
+        report = exam_v5.reserve_days_remaining(era.exam_by_dataset, gone, weights,
+                                                spec_sizes=list(spec_sizes))
+        alarms = exam_v5.reserve_alarms(report)
+        low = min((r["days_left"] for r in report.values()), default=float("inf"))
+        logger.info("Exam reserve for epoch %d: %d questions left, lowest family %.1f days",
+                    epoch, sum(int(r["remaining"]) for r in report.values()), low)
+        for level, ds, days in alarms:
+            if int(report[ds]["remaining"]) == 0 and weights_subs_v54(v5_inputs, epoch):
+                logger.error("Exam reserve: family %s is now on reuse (no unpublished "
+                             "question left; v5.4 reuses its published ones to hold the mix)",
+                             ds)
+                continue
+            (logger.error if level == "ERROR" else logger.warning)(
+                "Exam reserve: %s has %.1f days of exam questions left (%d of %d)", ds, days,
+                int(report[ds]["remaining"]), int(report[ds]["total"]))
+        return alarms
+    except Exception as e:  # noqa: BLE001 - an operator's log line, never the epoch
+        logger.warning("Exam reserve could not be computed: %s: %s", type(e).__name__, e)
+        return []
+
+
 def _v5_cover(v5_inputs: _V5Inputs, epoch: int) -> dict:
     """The coverage part of epoch `epoch`'s era pool by dataset
     (arena_sets.partition): what v5.1's dense coverage draws from."""
@@ -4565,7 +4684,7 @@ def _v5_menu_category_of(v5_inputs: _V5Inputs | None) -> dict:
 
 
 def _v5_load_inputs(cfg, *, live: bool, v51_block: int | None = None,
-                    v52_block: int | None = None) -> _V5Inputs:
+                    v52_block: int | None = None, v54_block: int | None = None) -> _V5Inputs:
     """Load the v5 pool (the v5.1 pool and its v5 view, arena_sets.EraPools) and
     its pinned routing embeddings (fetched from their URL when missing or
     wrong): the v5 file (EMBEDDINGS_V5_SHA256), whose rows are the v5 view's
@@ -4576,7 +4695,15 @@ def _v5_load_inputs(cfg, *, live: bool, v51_block: int | None = None,
 
     v0.13.0: with a v5.2 block the loader gives the stored pool (every templated
     item keeps its row) and EraPools adds the v5.2 view (the same questions in
-    Fugal's own wording) for the epochs from the block (_v5_inputs_from_pool)."""
+    Fugal's own wording) for the epochs from the block (_v5_inputs_from_pool).
+
+    v0.15.0: with a v5.4 block the v5.4 pool's added questions are loaded and verified
+    against pool_manifest_v5_4.json (loader.load_pool_v5_4_added) and EraPools adds the
+    v5.4 view for the epochs from that block. If they cannot be had this raises and a live
+    validator refuses to start: no epoch from the block is ever served from the v5.2 pool.
+    No embeddings file is loaded for v5.4: from v5.1 an exam's picks are made on the
+    epoch's own embeddings (epoch_embeddings), so the pinned v5 file serves the v5 view
+    only."""
     from fugal_subnet import validator_setup
     from fugal_subnet.benchmarks.loader import load_pool
 
@@ -4587,22 +4714,34 @@ def _v5_load_inputs(cfg, *, live: bool, v51_block: int | None = None,
         raise ValueError(f"config.{pin_name} is not pinned (TBD): this build cannot run "
                          "protocol v5")
     pool = load_pool(5, strict=live, v52_block=v52_block)
+    added, excluded = None, ()
+    if v54_block is not None:
+        from fugal_subnet.benchmarks.loader import load_pool_v5_4_added
+        added, excluded = load_pool_v5_4_added(pool)
     logger.info(validator_setup.ensure_embeddings(path, pin, getattr(cfg, url_name, None)))
     emb = Embeddings.load(path, pin)
-    return _v5_inputs_from_pool(pool, emb, v51_block=v51_block, v52_block=v52_block)
+    return _v5_inputs_from_pool(pool, emb, v51_block=v51_block, v52_block=v52_block,
+                                v54_block=v54_block, added_v5_4=added, excluded_v5_4=excluded)
 
 
 def _v5_inputs_from_pool(pool: list, emb, *, v51_block: int | None = None,
-                         v52_block: int | None = None) -> _V5Inputs:
+                         v52_block: int | None = None, v54_block: int | None = None,
+                         added_v5_4: list | None = None, excluded_v5_4=()) -> _V5Inputs:
     """The _V5Inputs of a loaded v5 pool (loader.load_pool(5, v52_block=...)) and its
     embeddings. `pool`, `gold` and `exam_by_dataset` are the v5.1 pool's
     (eras.pools[ERA_V5_1]: the stored pool's rows dropped), so they are what they were
     before v5.2 whatever the loader gave; every epoch that renders or grades a question
     reads its own era's pool through `eras` (_v5_era). The stored pool itself is not
-    kept (its rows live on only in the v5.2 view's prompts)."""
+    kept (its rows live on only in the v5.2 view's prompts).
+
+    v0.15.0 (v5.4): with `v54_block`, EraPools also holds the v5.4 view (the stored pool,
+    `added_v5_4`, less `excluded_v5_4`), every v5.2 question but the excluded is in it
+    under the same id (checked), and `gold` also names the questions it adds (their
+    strata and the published set read them); `pool` and `exam_by_dataset` stay v5.1's."""
     from fugal_subnet.benchmarks import arena_sets
 
-    eras = arena_sets.EraPools(pool, v51_block, v52_block)
+    eras = arena_sets.EraPools(pool, v51_block, v52_block, v54_block=v54_block,
+                               added_v5_4=added_v5_4, excluded_v5_4=excluded_v5_4)
     # Without a v5.2 block the loader gave the v5.1 pool itself (kept as it is, as
     # before v5.2); with one, the stored pool, whose rows are not kept beyond the views.
     v51 = pool if v52_block is None else eras.pools[arena_sets.ERA_V5_1]
@@ -4618,7 +4757,22 @@ def _v5_inputs_from_pool(pool: list, emb, *, v51_block: int | None = None,
                 len(eras.pools[arena_sets.ERA_V5]),
                 (f"; the v5.2 view {len(eras.pools[arena_sets.ERA_V5_2])}"
                  if arena_sets.ERA_V5_2 in eras.pools else ""), len(emb.row))
-    return _V5Inputs(pool=v51, gold={q["question_id"]: q for q in v51}, embeddings=emb,
+    gold = {q["question_id"]: q for q in v51}
+    if arena_sets.ERA_V5_4 in eras.pools:
+        v54 = eras.pools[arena_sets.ERA_V5_4]
+        in_v54 = {q["question_id"] for q in v54}
+        lost = [q for q in eras.pools[arena_sets.ERA_V5_2]
+                if q["question_id"] not in in_v54
+                and q["question_id"] not in {str(x) for x in excluded_v5_4}]
+        if lost:
+            raise ValueError(f"the v5.4 pool view lost {len(lost)} v5.2 question(s), e.g. "
+                             f"{lost[0]['question_id']}")
+        for q in v54:
+            gold.setdefault(q["question_id"], q)
+        logger.info("Protocol v5.4 pool view: %d questions (%d added) from the first epoch "
+                    "whose boundary is at or after block %d", len(v54),
+                    len(added_v5_4 or ()), v54_block)
+    return _V5Inputs(pool=v51, gold=gold, embeddings=emb,
                      exam_by_dataset=exam_part, weights_ppm=arena_sets.weights_ppm(), eras=eras)
 
 
@@ -4716,7 +4870,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
               verified_heads: dict, head_hashes: dict, coldkey_of: dict, commit_blocks: dict,
               raw_commit_blocks: bool = True, v51_block: int | None = None,
               v511_block: int | None = None, v52_block: int | None = None,
-              v53_block: int | None = None,
+              v53_block: int | None = None, v54_block: int | None = None,
               boundary_hash_of=None, head_fetch=None, epoch_embedder=None,
               v5_inputs: _V5Inputs | None, burn_uid: int, pooled, published):
     """Protocol v5's scoring of one epoch (v5_epoch): the votes of the
@@ -4848,6 +5002,10 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     remix_on = (epoch_embedder is not None
                 and v5_rules.active(epoch_index + v5_epoch.SPEC_LAG, v51_block))
     spec_epoch = epoch_index + v5_epoch.SPEC_LAG
+    # v0.15.0 (v5.4): the exam mix of the spec's epoch's era: from the v5.4 block the v5.4
+    # manifest's family weights and their sources' sub-weights (exam_v5.draw_exam_v54),
+    # before it RouterArena's shares and draw_exam exactly as before.
+    draw = _v5_draw_inputs(v5_inputs, spec_epoch)
     draft = None
     try:
         draft = v5_epoch.spec_draft(
@@ -4856,8 +5014,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             hidden_of=lambda qids: v5_inputs.embeddings.aligned(list(qids)),
             # the exam of epoch + SPEC_LAG is called and graded on that epoch's
             # era's pool (v0.11.0: the v5.1 pool from the v5.1 block)
-            by_dataset=_v5_era(v5_inputs, spec_epoch).exam_by_dataset,
-            weights_ppm=dict(v5_inputs.weights_ppm),
+            by_dataset=draw["by_dataset"], weights_ppm=draw["weights_ppm"],
             # v5.2: the next spec is graded against the bar (B* while there is
             # none); before v5.2 spec_baseline is B* itself.
             baseline=result.spec_baseline,
@@ -4869,8 +5026,9 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             embed_of=epoch_embedder.embed if remix_on else None,
             # v0.11.1: the dense coverage (from the v5.1.1 block) is drawn from that
             # era's coverage part
-            cover_by_dataset=_v5_cover(v5_inputs, spec_epoch),
-            v511_block=v511_block, v52_block=v52_block)
+            cover_by_dataset=draw["cover_by_dataset"],
+            v511_block=v511_block, v52_block=v52_block, v54_block=v54_block,
+            sub_weights=draw["sub_weights"], source_of=draw["source_of"])
         # v0.12.0 (v5_epoch.spec_menu_epoch): before the v5.1.1 block the spec
         # is built here on this epoch's menu; from it, on the next epoch's
         # menu with its joins, read at its boundary (`finish_spec`, below).
@@ -4884,9 +5042,18 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
                      "epoch is coverage only", epoch_index, spec_epoch,
                      type(e).__name__, e)
         draft, later, next_spec, next_costs = None, False, None, {}
+    # v0.15.0 (operational): the exam reserve of the spec's epoch's era, in days, so a
+    # draining family is seen weeks ahead (exam_v5.RESERVE_WARN_DAYS).
+    recent = [r.spec for r in list(node.records)[-20:] if getattr(r, "spec", None) is not None]
+    _v5_reserve_log(v5_inputs, spec_epoch,
+                    used=v5_epoch.spec_questions([*(s for s, _c in node.specs.values()),
+                                                  *(r.spec for r in node.records), spec]),
+                    first_published=first_published,
+                    spec_sizes=[len(sp.questions) for sp in recent])
     reveal = dict(result.reveal)
     if next_spec is not None:
         reveal.update(v5_epoch.spec_reveal(next_spec, next_costs))
+        _v5_reuse_log(v5_inputs, next_spec, first_published)
     built = {"spec": next_spec, "costs": next_costs}
 
     def finish_spec(menu_next) -> None:
@@ -4908,6 +5075,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             return
         built["spec"], built["costs"] = got, costs
         reveal.update(v5_epoch.spec_reveal(got, costs))
+        _v5_reuse_log(v5_inputs, got, first_published)
         logger.info("Epoch %d: the exam spec of epoch %d is built on the menu of epoch %d "
                     "(%d entries, %d candidate questions)", epoch_index, spec_epoch,
                     epoch_index + 1, len(menu_next.entries), len(got.questions))
@@ -6071,7 +6239,8 @@ def _inference_due_after_failure(epoch_failed: bool, inference_epoch, stepped_fa
 
 
 def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
-                    blocks_per_epoch, schedule=None) -> tuple[float, tuple | None]:
+                    blocks_per_epoch, schedule=None, settle: bool = False,
+                    sleep=time.sleep) -> tuple[float, tuple | None]:
     """Mechanism 1 (inference), once the router's epoch has ended; returns the
     seconds it took and, when the answer was "not yet", what the loop's wait
     needs to ask again: (epoch index, boundary block, metagraph, the
@@ -6102,13 +6271,51 @@ def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, 
         started = time.monotonic()
         from fugal_subnet import inference
 
-        outcome = inference.epoch_step(
-            subtensor, wallet, netuid, epoch_index=epoch_index, boundary_block=boundary_block,
-            deadline_block=_weights_deadline(epoch_index, blocks_per_epoch),
-            resolve_burn_uid=lambda: resolve_burn_uid(subtensor, netuid, boundary_block,
-                                                      metagraph, live),
-            schedule_view=schedule.view if schedule is not None else None,
-        )
+        deadline = _weights_deadline(epoch_index, blocks_per_epoch)
+
+        def step():
+            return inference.epoch_step(
+                subtensor, wallet, netuid, epoch_index=epoch_index, boundary_block=boundary_block,
+                deadline_block=deadline,
+                resolve_burn_uid=lambda: resolve_burn_uid(subtensor, netuid, boundary_block,
+                                                          metagraph, live),
+                schedule_view=schedule.view if schedule is not None else None,
+            )
+
+        outcome = step()
+        # v0.13.1: the early step (settle=True) is followed by the wait for the
+        # next boundary (_v5_spec_menu), and the loop then enters the next epoch
+        # at once, so the wait's retry below never runs: a "not yet" answer was
+        # dropped and nothing was submitted. A follower that set its router's
+        # weights before the ledger's cutoff set no mechanism-1 weights at all
+        # (live from v0.12.5). So ask again here, every minute, until the answer
+        # is final (the cutoff turns "not yet" into one all-burn) or the deadline.
+        # v0.15.0: bounded by blocks, not by the deadline. The useful window ends at
+        # the ledger's cutoff (deadline - CUTOFF_BLOCKS): one ask at or after it is
+        # final (all-burn when still unpublished), so the loop makes that ask and
+        # stops. It also never asks within MECH1_SETTLE_MARGIN_BLOCKS of the next
+        # boundary, so the router's read of the next menu at that boundary
+        # (_v5_spec_menu) is never delayed by this loop.
+        # Holding until the cutoff starves nothing: this step runs after the router's
+        # weights and reveal are done, and the only router work left in the epoch is the
+        # wait for the next boundary (_v5_spec_menu), which this loop never crosses.
+        from fugal_subnet.inference import ledger_scorer
+        cutoff = deadline - int(ledger_scorer.CUTOFF_BLOCKS)
+        last_ask = (epoch_index + 1) * int(blocks_per_epoch) - MECH1_SETTLE_MARGIN_BLOCKS
+        asks = 1
+        while settle and getattr(outcome, "retry", False) is True and asks < 120:
+            sleep(60.0)
+            block = int(subtensor.get_current_block())
+            if block >= last_ask:
+                break
+            outcome = step()
+            asks += 1
+            if block >= cutoff:
+                break
+        if settle and asks > 1:
+            logger.info("Mechanism 1: asked %d times before the cutoff; %s", asks,
+                        "still not final" if getattr(outcome, "retry", False) is True
+                        else "settled")
         ended = time.monotonic()
         # Five blocks between asks: the ledger is published a few blocks
         # after the boundary, and the cutoff window is thirty blocks wide.

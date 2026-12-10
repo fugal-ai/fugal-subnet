@@ -902,6 +902,7 @@ CALL = """                _took, inference_retry = _inference_step(
                     subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
                     blocks_per_epoch, schedule=schedule_tracker)
 """
+CALL_EARLY = CALL.replace("schedule=schedule_tracker)", "schedule=schedule_tracker, settle=True)")
 PLANTED = {
     "a router module imports the package": (
         "fugal_subnet/rewards.py", None,
@@ -948,7 +949,7 @@ PLANTED = {
         "neurons/validator.py", ("                # Mechanism 1 (inference): after the epoch is "
                                  "committed.\n" + CALL, ""), None, "it must be 2, 1, 1 and 1"),
     "the early step is dropped": (
-        "neurons/validator.py", ("            if mech1_early:\n" + CALL,
+        "neurons/validator.py", ("            if mech1_early:\n" + CALL_EARLY,
                                  "            if mech1_early:\n                pass\n"),
         None, "it must be 2, 1, 1 and 1"),
     "the early step moves ahead of the router's weights": (
@@ -1105,3 +1106,90 @@ def test_the_rehearsal_reads_what_the_step_writes(tmp_path, chain):
     assert module._inference_lines("val2_mech1", str(tmp_path)) == []
     assert module._ints([1, {"bits": 7}, "3"]) == [1, 7, 3] and module._ints(None) == []
     assert module._both([{"ok": True}, {"ok": 1}], "ok") and not module._both([{"ok": True}, {}], "ok")
+
+
+def test_the_early_step_asks_again_until_the_answer_is_final(monkeypatch):
+    """v0.13.1: the early step (settle=True) is followed by the wait for the next
+    boundary, after which the loop enters the next epoch at once, so the wait's
+    retry never ran and a "not yet" was dropped (a follower set no mechanism-1
+    weights). It now asks again until the answer is final; the other calls do not."""
+    from neurons import validator
+
+    answers = [SimpleNamespace(retry=True), SimpleNamespace(retry=True),
+               SimpleNamespace(retry=False)]
+    calls, slept = [], []
+    monkeypatch.setattr(inference, "epoch_step",
+                        lambda *a, **k: calls.append(k) or answers[len(calls) - 1])
+    chain = SimpleNamespace(get_current_block=lambda: BOUNDARY + 200)
+    args = (chain, "wallet", NETUID, BOUNDARY, "metagraph", True, EPOCH, BPE)
+    _took, retry = validator._inference_step(*args, settle=True, sleep=slept.append)
+    assert len(calls) == 3 and retry is None and slept == [60.0, 60.0]
+
+    calls.clear()
+    _took, retry = validator._inference_step(*args, sleep=slept.append)
+    assert len(calls) == 1 and retry is not None        # the wait's retry, as before
+
+
+def test_the_early_step_stops_asking_at_the_deadline(monkeypatch):
+    from neurons import validator
+
+    calls = []
+    monkeypatch.setattr(inference, "epoch_step",
+                        lambda *a, **k: calls.append(k) or SimpleNamespace(retry=True))
+    blocks = iter([DEADLINE - 40, DEADLINE - 10])
+    chain = SimpleNamespace(get_current_block=lambda: next(blocks))
+    _took, retry = validator._inference_step(chain, "wallet", NETUID, BOUNDARY, "metagraph",
+                                             True, EPOCH, BPE, settle=True,
+                                             sleep=lambda s: None)
+    assert len(calls) == 2 and retry is not None
+
+
+def test_the_early_step_makes_one_ask_at_the_cutoff_and_stops(monkeypatch):
+    """v0.15.0: the loop is bounded by the ledger's cutoff, not the deadline: the ask
+    at or after the cutoff is the final one (the scorer answers all-burn there)."""
+    from fugal_subnet.inference import ledger_scorer
+    from neurons import validator
+
+    cutoff = DEADLINE - ledger_scorer.CUTOFF_BLOCKS
+    calls = []
+    monkeypatch.setattr(inference, "epoch_step",
+                        lambda *a, **k: calls.append(k) or SimpleNamespace(retry=True))
+    blocks = iter([cutoff - 10, cutoff + 1, cutoff + 6, cutoff + 11])
+    chain = SimpleNamespace(get_current_block=lambda: next(blocks))
+    slept = []
+    validator._inference_step(chain, "wallet", NETUID, BOUNDARY, "metagraph", True, EPOCH,
+                              BPE, settle=True, sleep=slept.append)
+    assert len(calls) == 3 and len(slept) == 2           # first, before, at the cutoff
+
+
+def test_the_early_step_never_asks_near_the_next_boundary(monkeypatch):
+    """However long the ledger stays "not yet", the loop ends before the router's read of
+    the next menu at the boundary (MECH1_SETTLE_MARGIN_BLOCKS), and in at most an epoch."""
+    from neurons import validator
+
+    calls = []
+    monkeypatch.setattr(inference, "epoch_step",
+                        lambda *a, **k: calls.append(k) or SimpleNamespace(retry=True))
+    nxt = (EPOCH + 1) * BPE
+    chain = SimpleNamespace(get_current_block=lambda: nxt - validator.MECH1_SETTLE_MARGIN_BLOCKS)
+    validator._inference_step(chain, "wallet", NETUID, BOUNDARY, "metagraph", True, EPOCH,
+                              BPE, settle=True, sleep=lambda s: None)
+    assert len(calls) == 1
+
+
+def test_the_early_step_survives_a_failed_block_read(monkeypatch):
+    """A chain read that raises inside the early step's loop is caught by the step's own
+    try/except: it returns (no retry) and never raises into the router's epoch."""
+    from neurons import validator
+
+    calls = []
+    monkeypatch.setattr(inference, "epoch_step",
+                        lambda *a, **k: calls.append(k) or SimpleNamespace(retry=True))
+
+    def boom():
+        raise ConnectionError("websocket closed")
+    chain = SimpleNamespace(get_current_block=boom)
+    took, retry = validator._inference_step(chain, "wallet", NETUID, BOUNDARY, "metagraph",
+                                            True, EPOCH, BPE, settle=True,
+                                            sleep=lambda s: None)
+    assert len(calls) == 1 and retry is None and took >= 0.0

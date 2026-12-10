@@ -145,6 +145,125 @@ def draw_exam(nonce: bytes, by_dataset: Mapping[str, Sequence[str]],
     return [q for _, q in sorted(chosen)]
 
 
+# v0.15.0 (v5.4): the exam order's span (prime, about a spec's size, so no share's period
+# locks onto it). Epoch k of the v5.4 era starts its order at slot
+# k * ORDER_SPAN_V5_4 of every family's endless slot sequence, so the rounding of small
+# shares carries from epoch to epoch as a function of the epoch index alone.
+ORDER_SPAN_V5_4 = 97
+_PPM = 1_000_000
+
+
+def _first_slot(weight: int, start: int) -> int:
+    """The first slot j of a stream of weight `weight` ppm whose position (2j + 1) / (2 w)
+    x 1e6 is at or after `start` (integer arithmetic)."""
+    num = 2 * int(weight) * int(start) - _PPM
+    return 0 if num <= 0 else -(-num // (2 * _PPM))
+
+
+def _merge(streams: Mapping[str, tuple[int, int, int]]) -> list[str]:
+    """The keys of `streams` ({key: (weight ppm, first slot, how many)}) in slot order: the
+    j-th slot of a stream of weight w sits at (2j + 1) / (2w) (Webster's divisors), ties by
+    key. Exact: positions compare as Fractions."""
+    from fractions import Fraction
+
+    order = []
+    for key, (w, j0, k) in streams.items():
+        order.extend((Fraction(2 * (j0 + i) + 1, 2 * int(w)), key) for i in range(int(k)))
+    order.sort()
+    return [key for _pos, key in order]
+
+
+def draw_exam_v54(nonce: bytes, by_dataset: Mapping[str, Sequence[str]],
+                  weights_ppm: Mapping[str, int], n: int,
+                  sub_weights: Mapping[str, Mapping[str, int]],
+                  source_of: Mapping[str, str], *, era_epoch: int = 0,
+                  reusable: Mapping[str, Sequence[str]] | None = None) -> list[str]:
+    """Protocol v5.4's exam: `n` candidate ids in EXAM ORDER, an order in which every
+    prefix holds the family mix.
+
+    Why an order and not a set: the spec examines a prefix of the candidates whose length
+    the referee budget decides (build_spec: it stops at the first question whose cells no
+    longer fit EXAM_CALLS_PER_HOTKEY x hotkeys calls), and that length depends on the
+    contenders' picks, so it is not known when the candidates are drawn. The family shares
+    must hold on that prefix, whatever its length. The rule, from first principles:
+    - every family is an endless stream of slots, its j-th slot at position
+      (2j + 1) / (2 w) x 1e6 (w its ppm weight: Webster's divisor sequence), so any prefix
+      of the merged streams gives each family its share of the prefix to within one
+      question;
+    - epoch `era_epoch` (its index since the v5.4 block's first epoch) starts every stream
+      at the first slot at or after position era_epoch x ORDER_SPAN_V5_4, so a family whose
+      share is under one question an exam gets its slot in the epochs its position falls
+      in; no state but the epoch index (a re-anchored follower draws the same). What holds:
+      inside one spec every prefix holds the mix to within about one question; across
+      epochs the shares track the weights closely but NOT exactly, because the spec is cut
+      at a budget-dependent length while every start advances by the fixed span, so slots
+      past the cut are skipped (measured over 300 epochs on the real weights: within 0.04
+      percentage point at a cut of 96; up to about 16 questions for the largest family
+      with cuts varying 40..140; a family under one question per spec can be under-drawn,
+      e.g. 0.011% for a 0.024% weight);
+    - the family mix always holds (owner, 2026-12-10, above never-reuse): a source's
+      unpublished questions come first; when they run out its stream continues with its
+      already-published questions (`reusable`: every exam-part question of the family,
+      by source; less the unpublished ones and any in `by_dataset`'s exclusions the
+      caller already removed), ordered by HMAC(exam nonce, "r:" + id), so the reused
+      ones change every epoch with no per-question history; no question twice in one
+      order. Only a source with no question at all has no stream (its share passes to
+      the family's other sources by sub-weight), and only a family with none passes its
+      share to the other families in proportion. The reserve alarm warns weeks before a
+      source goes to reuse, and the validator logs every reused question;
+    - inside a family the same with its sources by `sub_weights` (source streams start at
+      the family's first slot); a family not in `sub_weights` is one stream;
+    - inside a source, its questions by HMAC(exam nonce, "q:" + id), unpublished only (the
+      caller's reserve).
+    Integers and Fractions only, keys sorted: the same on every node and platform."""
+    if type(n) is not int or n < 0:
+        raise ValueError(f"n must be a non-negative int, got {n!r}")
+    key = exam_nonce(nonce)
+    start = int(era_epoch) * ORDER_SPAN_V5_4
+    reuse = reusable or {}
+    fams = {d: int(w) for d, w in sorted(weights_ppm.items())
+            if int(w) > 0 and (len(by_dataset.get(d, ())) > 0 or len(reuse.get(d, ())) > 0)}
+    if not fams or n == 0:
+        return []
+    queues: dict[str, list[str]] = {}
+    for d in fams:
+        fresh = set(str(x) for x in by_dataset.get(d, ()))
+        ranked = [q for _r, q in sorted((_rank(key, "q:" + q), q) for q in sorted(fresh))]
+        # per source: fresh first, then (reuse) its published questions, epoch-keyed
+        again = [q for _r, q in sorted((_rank(key, "r:" + q), q)
+                                       for q in sorted(set(str(x) for x in reuse.get(d, ()))
+                                                       - fresh))]
+        subs = {s: int(w) for s, w in (sub_weights.get(d) or {}).items() if int(w) > 0}
+        j0 = _first_slot(fams[d], start)
+        if not subs:
+            queues[d] = ranked + again
+            continue
+        by_src: dict[str, list[str]] = {}
+        for q in ranked + again:
+            src = str(source_of.get(q, d))
+            if src in subs:
+                by_src.setdefault(src, []).append(q)
+        streams = {s: (subs[s], _first_slot(subs[s], j0), min(len(qs), n))
+                   for s, qs in by_src.items()}
+        pos = dict.fromkeys(by_src, 0)
+        out = []
+        for s in _merge(streams):
+            out.append(by_src[s][pos[s]])
+            pos[s] += 1
+        queues[d] = out
+    total = sum(len(v) for v in queues.values())
+    streams = {d: (fams[d], _first_slot(fams[d], start), min(len(queues[d]), n))
+               for d in queues}
+    pos = dict.fromkeys(queues, 0)
+    order = []
+    for d in _merge(streams):
+        if len(order) >= min(n, total):
+            break
+        order.append(queues[d][pos[d]])
+        pos[d] += 1
+    return order
+
+
 # --- picks ---------------------------------------------------------------------------------
 
 
@@ -657,26 +776,55 @@ def baseline_items(specs: Sequence[ExamSpec], votes: Iterable[Vote], x: str,
     return out
 
 
+RESERVE_WARN_DAYS = 30      # operational: the reserve alarm's warning ...
+RESERVE_ALERT_DAYS = 14     # ... and its alert, in days of exam draws left
+
+
 def reserve_days_remaining(
     by_dataset: Mapping[str, Sequence[str]],
     used_ids: Iterable[str],
     weights_ppm: Mapping[str, int],
     *,
+    spec_sizes: Sequence[int] = (),
     exam_questions: int = EXAM_QUESTIONS,
     epochs_per_day: int = 20,
 ) -> dict[str, dict[str, float | int]]:
-    """Estimate unused exam reserve and days remaining per weighted dataset so operators
-    are alerted before any stratum (e.g., MMLUPro) silently drains to 0%."""
+    """Operational (never in a reveal or a digest): per weighted dataset (family) of the
+    exam part `by_dataset`, its questions not in `used_ids` (published or held by a spec:
+    what a draw may still take), its total and the days they last.
+
+    What an exam consumes is its spec's questions, so the burn per epoch is the mean of
+    `spec_sizes` (the last epochs' spec question counts; `exam_questions` when none are
+    given), split over the strata that still have questions by their weights (a drained
+    stratum's weight is spread over the rest, as draw_exam does)."""
     used = {str(q) for q in used_ids}
-    out: dict[str, dict[str, float | int]] = {}
+    sizes = [int(x) for x in spec_sizes]
+    per_epoch = (sum(sizes) / len(sizes)) if sizes else float(exam_questions)
+    rem_of = {}
     for ds, w in sorted(weights_ppm.items()):
-        w_int = int(w)
-        if w_int <= 0:
+        if int(w) <= 0:
             continue
         all_ids = by_dataset.get(ds) or ()
-        total = len(all_ids)
-        rem = sum(1 for q in all_ids if str(q) not in used)
-        daily_burn = float(exam_questions) * (w_int / 1_000_000.0) * float(epochs_per_day)
-        days = round(rem / daily_burn, 1) if daily_burn > 0 else float("inf")
-        out[str(ds)] = {"remaining": rem, "total": total, "days_left": days}
+        rem_of[str(ds)] = (sum(1 for q in all_ids if str(q) not in used), len(all_ids))
+    live_w = sum(int(weights_ppm[d]) for d, (rem, _t) in rem_of.items() if rem > 0)
+    out: dict[str, dict[str, float | int]] = {}
+    for ds, (rem, total) in rem_of.items():
+        share = int(weights_ppm[ds]) / live_w if (live_w and rem > 0) else 0.0
+        daily_burn = per_epoch * share * float(epochs_per_day)
+        days = round(rem / daily_burn, 1) if daily_burn > 0 else (0.0 if rem == 0 else float("inf"))
+        out[ds] = {"remaining": rem, "total": total, "days_left": days}
     return out
+
+
+def reserve_alarms(report: Mapping[str, Mapping], *, warn_days: float = RESERVE_WARN_DAYS,
+                   alert_days: float = RESERVE_ALERT_DAYS) -> list[tuple[str, str, float]]:
+    """[(level, dataset, days left)] for each stratum of a reserve_days_remaining report
+    under `warn_days` ("WARNING") or `alert_days` ("ERROR"), lowest first."""
+    out = []
+    for ds, r in report.items():
+        days = float(r["days_left"])
+        if days < alert_days:
+            out.append(("ERROR", ds, days))
+        elif days < warn_days:
+            out.append(("WARNING", ds, days))
+    return sorted(out, key=lambda x: (x[2], x[1]))

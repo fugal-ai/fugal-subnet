@@ -2,6 +2,57 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.15.0] - 2026-12-10 (validator-v0.15.0, protocol v5.4)
+
+Protocol v5.4 activates on finney at block 9,695,880 (epoch e00026933, about 2026-12-11 02:06 UTC).
+Validators must run this release at least 3 epochs before that block (the first v5.4 exam is
+published two epochs ahead). Miners must run the miner image released with it from that block.
+Before that block every epoch replays exactly as published: v5.2 before block 9,689,760
+(e00026916), and from it v5.2 with the 128-unit head limit on validators (v5.3).
+
+- **Correction to v0.14.0.** v5.3 changed only the format-2 head limit (up to 128 hidden
+  units, validator side). The refilled pool and menu seed it listed were not loaded by any
+  node, and the miner image did not receive the v5.3 block, so it still capped heads at 64.
+- **The miner's TD now receives the v5.3 block** (`neurons/miner.py` `_v5_session`), so a
+  128-unit head is proven from e00026916 on the image built from this release. The miner's
+  startup check and `scripts/train_head.py` state the limit the chain and image accept.
+  The live compose carries `FUGAL_V5_3_BLOCK`.
+- **Protocol v5.4 (from its block): the v5.4 pool.** The v5.2 pool plus the questions
+  `pool_manifest_v5_4.json` pins, each substitute under its own source name
+  (`metadata.source_dataset`) and weighted inside its RouterArena dataset family; the exam
+  draws families at the manifest's shares and, inside a family, sources by their
+  sub-weights (`exam_v5.draw_exam_v54`). Validators and miners load and verify the pool at
+  start-up and refuse to start without it once the block is set. From the block only miner
+  images whose compose sets `FUGAL_V5_4_BLOCK` are approved.
+- **Consensus digest.** A v0.15.0 node's `consensus_digest` (and `environment.v5`)
+  differs from a v0.14.0 node's from the moment it upgrades, before any block: the
+  registered v5 names changed (the unread v5.3 names out, the v5.4 names in). It is a
+  diagnostic only: no score, weight, spec or re-anchor reads it (`v2_sync.consensus_view`
+  compares the seat state, weights and menu). While versions are mixed,
+  `scripts/watch_subnet.py` reports "validators share one consensus environment digest"
+  as failed; that is expected until every validator runs v0.15.0.
+- **The v5.4 exam order.** The candidates come in an order whose every prefix holds the
+  family mix to within about one question, since the spec examines a budget-cut prefix.
+  Across epochs the shares track RouterArena's closely but not exactly (a family under
+  one question per spec can be under-drawn). A source with no unpublished question left
+  reuses its published ones so the mix holds; the validator logs reused questions per
+  family. A reused question never counts for a head committed after its labels were
+  published (the existing per-comparison rule).
+- **Release order.** The v5.4 block, the miner image built for it and its frozen compose
+  ship in one release (one image change for miners). Validators upgrade at least 3 epochs
+  before the block: the spec of its first epoch is published 2 epochs before it.
+  `release.py` refuses a compiled block less than 8 epochs ahead (release work, validators
+  3 epochs early, margin) and warns under 20 epochs.
+- **Exam reserve alarm (operational).** Each epoch the validator logs the days of exam
+  questions left per family (WARNING under 30, ERROR under 14), and
+  `scripts/watch_subnet.py --reserve-warn-days N` fails below N. The burn is the mean spec
+  size, not the exam's candidate count.
+- **Menu lint (operational).** New menu seeds must list two or more hosts for an entry with
+  fallbacks off (`check_safety_invariants`); the miner warns on a single-host proposal.
+- **Wording.** The score is a linearised RouterArena score, not RouterArena's formula.
+- **Mechanism 1.** A follower's early mechanism-1 step asks again until the cutoff instead
+  of dropping a "not yet" answer.
+
 ## [0.13.0] - 2026-12-04
 
 ### Upgrade before block 9,653,400 (epoch e00026815): protocol v5.2

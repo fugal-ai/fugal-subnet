@@ -1958,7 +1958,7 @@ if _v5_2:
 # keeping ROW_NORM_CAP_HIDDEN = 3), the refilled v5.3 question pool applies, and the
 # v5.3 menu seed applies. Before it every v5.2 epoch replays as published. None until
 # a release compiles it; another chain reads FUGAL_V5_3_BLOCK.
-FINNEY_V5_3_BLOCK: int | None = None
+FINNEY_V5_3_BLOCK: int | None = 9689760
 _v5_3 = os.getenv("FUGAL_V5_3_BLOCK", "").strip()
 V5_3_BLOCK_ENV: int | None = None
 V5_3_BLOCK_MALFORMED: str | None = None

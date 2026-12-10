@@ -44,6 +44,7 @@ def test_reserve_days_remaining_detects_depletion():
     assert res["OpenTDB"]["days_left"] == 5.0
 
 
-def test_v53_block_default_none_on_finney():
-    assert config.FINNEY_V5_3_BLOCK is None
+def test_v53_block_compiled_on_finney():
+    assert config.FINNEY_V5_3_BLOCK == 9689760
+    assert config.FINNEY_V5_3_BLOCK % 360 == 0
     assert "FUGAL_V5_3_BLOCK" in config.CONSENSUS_ENV_INPUTS_V5

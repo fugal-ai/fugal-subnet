@@ -636,9 +636,12 @@ NOT_V4.setdefault("fugal_subnet.menu_state", {}).update({
 # v5.1.1's block, so v5 only, registered by consensus_v5). A v4 epoch loads no
 # head under these rules (head_eval.load_head_v4's v2_rules stays False there).
 _V5_NAMES["fugal_subnet.config"] += ("HEAD_ROW_NORM_CAP_LINEAR", "HEAD_ROW_NORM_CAP_HIDDEN",
-                                     "HEAD_V2_TRIAL_EPOCHS")
+                                     "HEAD_V2_TRIAL_EPOCHS", "FINNEY_V5_3_BLOCK",
+                                     "V5_3_BLOCK_ENV", "V5_3_BLOCK_MALFORMED",
+                                     "EMBEDDINGS_V5_3_SHA256", "EMBEDDINGS_V5_3_URL",
+                                     "POOL_V5_3_URL")
 _V5_NAMES["fugal_subnet.head_v2"] = (
-    "HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "V2_REQUIRED_FIELDS", "V2_PARAM_FIELDS",
+    "HEAD_FORMAT", "HIDDEN_MAX", "HIDDEN_MAX_V5_3", "_DIM", "V2_REQUIRED_FIELDS", "V2_PARAM_FIELDS",
     "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN", "TRIAL_EPOCHS", "_ROUNDING_CASES")
 NOT_V4.setdefault("fugal_subnet.head_v2", {}).update({
     "_ROUNDING_OK": "a cache: the host's binary32 rounding was checked",
@@ -873,7 +876,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # v5.1.1 block, registered by consensus_v5)
     # and (v0.13.0) POOL_V5_URL (where the stored v5 pool is downloaded from:
     # operational, verified against the pinned manifests; v5 only)
-    "fugal_subnet.config": ("37668b148b762df5", "2b9b61905b4c5c4f"),
+    "fugal_subnet.config": ("7218a8eb49ce8d26", "2b9b61905b4c5c4f"),  # v5.3: FINNEY_V5_3_BLOCK, EMBEDDINGS_V5_3_*, POOL_V5_3_URL
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
@@ -890,7 +893,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.head_odds": ("ae8ff68a53819d51", "4f53cda18c2baa0c"),
     # v0.12.0: head format 2 (v5 only, from the v5.1.1 block; registered by consensus_v5;
     # the token table and its caches dropped 2026-12-01)
-    "fugal_subnet.head_v2": ("2650cd0dfc40e55f", "4f53cda18c2baa0c"),
+    "fugal_subnet.head_v2": ("2f40be5eef6e9504", "4f53cda18c2baa0c"),  # v5.3: HIDDEN_MAX_V5_3
     "fugal_subnet.head_publisher": ("9a42d3792535d56c", "4f53cda18c2baa0c"),
     # Mechanism 1's activation by block (INVARIANTS.md, M5): the schedule
     # names, the scorer names, the burn reasons, the key and block forms;

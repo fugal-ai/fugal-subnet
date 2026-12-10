@@ -48,6 +48,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "COVERAGE_PARTITION_V5", "EMBEDDINGS_V5_SHA256",
         # v0.11.0: the v5.1 pool's embeddings (rows for the v5 pool's questions copied)
         "EMBEDDINGS_V5_1_SHA256",
+        # protocol v5.3: refilled pool embeddings (all 63,411 v5 rows copied + 12k fresh)
+        "EMBEDDINGS_V5_3_SHA256",
         # v0.8.1: raw commitment blocks from this block
         "FINNEY_V5_COMMIT_FIX_BLOCK",
         # v0.11.0: protocol v5.1 from this block (v5_rules)
@@ -55,6 +57,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_1_1_BLOCK",
         # v0.13.0: protocol v5.2 from this block (v5_rules; None until a release sets it)
         "FINNEY_V5_2_BLOCK",
+        # protocol v5.3 from this block (H=128 format-2 heads, refilled pool, v5.3 menu seed)
+        "FINNEY_V5_3_BLOCK",
         # v5.1's seat: the minimum paired questions and the reverted heads kept
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         # v5.1: the plausibility test's noise floor (v5_epoch.implausible)
@@ -84,7 +88,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
                                            # wording, the wording file and the v5.2
                                            # manifest's names, and route_text's frozen
                                            # field order (the same in every era)
-                                           "ERA_V5_2", "WORDING_OF_ERA", "PROMPTS_V5_2_NAME",
+                                           "ERA_V5_2", "ERA_V5_3", "CAP_TOTAL_V5_3",
+                                           "WORDING_OF_ERA", "PROMPTS_V5_2_NAME",
                                            "MANIFEST_NAME_V5_2", "_ROUTE_FIELDS"),
     # v5.1: the task profiles (pool era, remix, answer budget, deadline, coverage layout)
     "fugal_subnet.task_profile": ("PROFILES",),
@@ -114,8 +119,10 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),
     # v0.12.0: head format 2 (from the v5.1.1 block): the format's fields and bounds,
     # the caps and the trial, the binary32 rounding every host is held to.
-    "fugal_subnet.head_v2": ("HEAD_FORMAT", "HIDDEN_MAX", "_DIM", "V2_REQUIRED_FIELDS",
-                             "V2_PARAM_FIELDS", "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN",
+    # v5.3: HIDDEN_MAX_V5_3 (128).
+    "fugal_subnet.head_v2": ("HEAD_FORMAT", "HIDDEN_MAX", "HIDDEN_MAX_V5_3", "_DIM",
+                             "V2_REQUIRED_FIELDS", "V2_PARAM_FIELDS",
+                             "ROW_NORM_CAP_LINEAR", "ROW_NORM_CAP_HIDDEN",
                              "TRIAL_EPOCHS", "_ROUNDING_CASES"),
     # v0.11.0: v5.1's dense coverage (per-hotkey call budget, spend cap, key domain).
     "fugal_subnet.dense_coverage": ("COVERAGE_CALLS", "SPEND_CAP_ND", "NANO", "DOMAIN"),
@@ -164,6 +171,9 @@ PINNED_FILES: dict[str, tuple[str, bool]] = {
     "pool_manifest_v5_2": ("benchmarks/pool_manifest_v5_2.json", True),
     # v0.13.0 (v5.2): the menu of the first v5.2 epoch (menu_state.reseed_state)
     "menu_v5_2_seed": ("routing_data/menu_v5_2_seed.json", True),
+    # protocol v5.3: Vertex-first 30-entry seed + refilled 75,411-question pool manifest
+    "menu_v5_3_seed": ("routing_data/menu_v5_3_seed.json", True),
+    "pool_manifest_v5_3": ("benchmarks/pool_manifest_v5_3.json", True),
     "exclusions_routerarena": ("benchmarks/exclusions_routerarena.json", True),
 }
 

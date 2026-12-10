@@ -945,6 +945,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         v52_fn = getattr(_cfg, "v5_2_block", None)
         v52_block = (v52_fn(genesis) if callable(v52_fn) and v511_block is not None
                      else None)
+        v53_fn = getattr(_cfg, "v5_3_block", None)
+        v53_block = (v53_fn(genesis) if callable(v53_fn) and v52_block is not None
+                     else None)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
     _check_v3_blocks_aligned(v3_block, odds_block, EPOCH_INTERVAL, menu_b_blk, v4_block)
@@ -977,6 +980,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 if v52_block < v511_block:
                     raise ValueError(f"the v5.2 block {v52_block} is before the v5.1.1 "
                                      f"block {v511_block}")
+            if v53_block is not None:
+                validate_activation_block(v53_block, blocks_per_epoch(EPOCH_INTERVAL))
+                if v53_block < v52_block:
+                    raise ValueError(f"the v5.3 block {v53_block} is before the v5.2 "
+                                     f"block {v52_block}")
         except ValueError as e:
             raise click.ClickException(f"v5 activation block: {e}") from e
     if v5_block is not None:
@@ -993,6 +1001,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         if v52_block is not None:
             logger.info("Protocol v5.2 (v0.13.0): from the first epoch whose boundary is at "
                         "or after block %d", v52_block)
+        if v53_block is not None:
+            logger.info("Protocol v5.3: from the first epoch whose boundary is at "
+                        "or after block %d", v53_block)
     if v4_block is not None:
         logger.info("Protocol v4: from the first epoch whose boundary is at or after block %d "
                     "(not a finney release: a test or local-chain override)", v4_block)
@@ -1866,7 +1877,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                         exp5 = _v5_expected(
                             v4_menu.state, epoch_index=epoch_index, nonce=nonce,
                             pool=_v5_era(v5_inputs, epoch_index).pool, hotkey=hotkey_ss58,
-                            spec=v5_exam[0], plan=v4_epoch_plan, v511_block=v511_block)
+                            spec=v5_exam[0], plan=v4_epoch_plan, v511_block=v511_block,
+                            v53_block=v53_block)
                     except Exception as e:  # noqa: BLE001 - our expectation, not the miner's proof
                         logger.error("UID %d: no v5 expectation could be drawn (%s: %s); its "
                                      "proof is unchecked", uid, type(e).__name__, e)
@@ -2199,6 +2211,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     coldkey_of=coldkey_of, v5_inputs=v5_inputs,
                     commit_blocks=v5_blocks, raw_commit_blocks=raw_blocks,
                     v51_block=v51_block, v511_block=v511_block, v52_block=v52_block,
+                    v53_block=v53_block,
                     boundary_hash_of=_v5_boundary_hash_reader(
                         subtensor, blocks_per_epoch, {epoch_index: str(block_hash)}),
                     head_fetch=_v4_head_publication(netuid),
@@ -4430,7 +4443,7 @@ def _v5_refuse_stale(node, *, epoch_index: int, first_epoch: int, remix: bool) -
 
 
 def _v5_expected(state, *, epoch_index: int, nonce: bytes, pool: list, hotkey: str, spec, plan,
-                 v511_block: int | None = None):
+                 v511_block: int | None = None, v53_block: int | None = None):
     """What one hotkey's v5 proof must hold this epoch (tee/verify.expected_v5):
     its coverage cells and the exam cells the published spec assigns it; from
     the v5.1.1 block its head is read under the v2 rules (head_v2.active)."""
@@ -4438,7 +4451,7 @@ def _v5_expected(state, *, epoch_index: int, nonce: bytes, pool: list, hotkey: s
 
     return _verify.expected_v5(state, epoch=epoch_index, nonce=nonce, pool=pool, hotkey=hotkey,
                                spec=spec, index=getattr(plan, "pool_index", None),
-                               v511_block=v511_block)
+                               v511_block=v511_block, v53_block=v53_block)
 
 
 def _v5_uid_checks(checks, expected, slice_gold: dict, gold_answers: dict):
@@ -4703,6 +4716,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
               verified_heads: dict, head_hashes: dict, coldkey_of: dict, commit_blocks: dict,
               raw_commit_blocks: bool = True, v51_block: int | None = None,
               v511_block: int | None = None, v52_block: int | None = None,
+              v53_block: int | None = None,
               boundary_hash_of=None, head_fetch=None, epoch_embedder=None,
               v5_inputs: _V5Inputs | None, burn_uid: int, pooled, published):
     """Protocol v5's scoring of one epoch (v5_epoch): the votes of the
@@ -4747,8 +4761,9 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     votes, cover = [], []
     served = []
     # v0.12.0 (from the v5.1.1 block): heads are read under the v2 rules
-    # (format 2 accepted, every head's rows capped).
+    # (format 2 accepted, every head's rows capped). v5.3 widens H to 128.
     head_rules = head_v2.active(epoch_index, v511_block)
+    head_hidden_max = head_v2.max_hidden(epoch_index, v53_block)
     # v5.2: the entries provisional on this epoch's menu (`state`, the menu every
     # proof was verified against): their calls are held to the provisional
     # per-attempt deadline (call_outcome.timed_out), as the TD's harness does.
@@ -4766,7 +4781,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             fmt2 = False
             if head_rules and uid in verified_heads:
                 try:
-                    fmt2 = head_format(verified_heads[uid]) == 2
+                    fmt2 = head_format(verified_heads[uid], hidden_max=head_hidden_max) == 2
                 except ValueError:
                     fmt2 = False
             served.append(v5_epoch.Served(h, uid, str(proof.hotkey), ck,
@@ -4823,7 +4838,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     loaded = {}
     for h, data in node.head_bytes.items():
         try:
-            loaded[h] = load_head_v4(data, v2_rules=head_rules)
+            loaded[h] = load_head_v4(data, v2_rules=head_rules, hidden_max=head_hidden_max)
         except ValueError:
             continue
     # The exam draws only the pool's exam part (coverage never touches it), on

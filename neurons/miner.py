@@ -2213,10 +2213,12 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=No
             start = menu_state.reseed_state(v5_rules.first_epoch(v52_block))
         else:
             start = menu_state.load_seed()
-        why = v4_head_verdict(head_data, start, v2_rules=rules)
+        from fugal_subnet import head_v2 as _hv2
+        max_h = _hv2.HIDDEN_MAX_V5_3 if rules else None
+        why = v4_head_verdict(head_data, start, v2_rules=rules, hidden_max=max_h)
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
-        _head = load_head_v4(head_data, v2_rules=rules)
+        _head = load_head_v4(head_data, v2_rules=rules, hidden_max=max_h)
         if protocol >= 5 and _head.mlp is None:
             # v0.12.0: from the v5.1.1 block validators refuse a linear row over the cap.
             # Before the block the head still verifies, so warn instead of refusing.
@@ -2267,7 +2269,8 @@ def _load_head_file(path, protocol: int = 1):
         data = f.read()
     try:
         if int(protocol) >= 5 and _head_v2_format(data):
-            load_head_v4(data, v2_rules=True)
+            from fugal_subnet import head_v2 as _hv2
+            load_head_v4(data, v2_rules=True, hidden_max=_hv2.HIDDEN_MAX_V5_3)
         else:
             (load_head_v4 if int(protocol) >= 4 else load_head_from_npz)(data)
     except ValueError as e:

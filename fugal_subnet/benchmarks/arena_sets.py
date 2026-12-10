@@ -87,6 +87,14 @@ ERA_V5 = "v5"
 ERA_V5_1 = "v5.1"
 # Protocol v5.2 (the v5.2 block): the v5.1 pool's questions and golds in Fugal's own wording.
 ERA_V5_2 = "v5.2"
+# Protocol v5.3 (the v5.3 block): refilled hard-MCQ pool (SuperGPQA for drained MMLU-Pro +
+# full 57-subject MMLU, zero RouterArena overlap) in Fugal's own v5.2 wording.
+ERA_V5_3 = "v5.3"
+CAP_TOTAL_V5_3 = 200_000
+SOURCES_V5_3: dict[str, str] = {
+    **SOURCES,
+    "m-a-p/SuperGPQA": "4430d4458112c7d4497fdcf94d7cc223313d6acf",
+}
 # build_pool's stored form: the v5.1 pool plus, on every item that is not multiple choice and
 # not code, the row it is rendered from (metadata.row). Every era's pool is a view of it.
 POOL_STORED = "stored"
@@ -215,7 +223,8 @@ def prompts_v5_2() -> dict:
 # The wording each era prompts with. v5 and v5.1 use RouterArena's templates; v5.2 Fugal's.
 WORDING_ARENA = "arena"
 WORDING_V5_2 = "v5.2"
-WORDING_OF_ERA = {ERA_V5: WORDING_ARENA, ERA_V5_1: WORDING_ARENA, ERA_V5_2: WORDING_V5_2}
+WORDING_OF_ERA = {ERA_V5: WORDING_ARENA, ERA_V5_1: WORDING_ARENA,
+                  ERA_V5_2: WORDING_V5_2, ERA_V5_3: WORDING_V5_2}
 
 
 def _options_str(options) -> str:
@@ -329,6 +338,38 @@ def mmlu(fx):
             for i, r in enumerate(fx.parquet("cais/mmlu", fn)):
                 yield _row(f"MMLU_{subject}", "cais/mmlu", f"{subject}/{split}/{i}",
                            r["question"], r["answer"], options=r["choices"])
+
+
+def mmlu_full_v5_3(fx):
+    """Protocol v5.3: all 57 subjects of cais/mmlu (minus RouterArena overlaps) so MMLU
+    does not exhaust its 2.27% exam weight after 51 questions."""
+    for split in ("test", "validation", "dev"):
+        fn = f"all/{split}-00000-of-00001.parquet"
+        for i, r in enumerate(fx.parquet("cais/mmlu", fn)):
+            subject = str(r.get("subject") or "general")
+            yield _row(f"MMLU_{subject}", "cais/mmlu", f"{subject}/{split}/{i}",
+                       r["question"], r["answer"], options=r["choices"])
+
+
+def supergpqa_v5_3(fx):
+    """Protocol v5.3: ungated ODC-BY m-a-p/SuperGPQA (~26.5k human-written 10-option hard
+    MCQ) mapped into the drained MMLUPro exam slot (same 10-option MCQ grader & wording)."""
+    rev = SOURCES_V5_3["m-a-p/SuperGPQA"]
+    path = fx.path("m-a-p/SuperGPQA", "SuperGPQA-all.jsonl", revision=rev)
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            r = json.loads(line)
+            opts = [str(o) for o in (r.get("options") or [])[:10]]
+            letter = str(r.get("answer_letter") or "").strip().upper()
+            if len(opts) < 2 or letter not in _LETTERS[:len(opts)]:
+                continue
+            disc = str(r.get("discipline") or "general").replace(" ", "_")
+            yield _row(f"MMLUPro_{disc}", "m-a-p/SuperGPQA", str(r["uuid"]),
+                       r["question"], _LETTERS.index(letter), options=opts,
+                       meta={"difficulty": r.get("difficulty", ""), "field": r.get("field", "")})
 
 
 def medmcqa(fx):
@@ -609,6 +650,9 @@ def ethics(fx):
 
 CONVERTERS = (mmlupro, mmlu, medmcqa, pubmedqa, opentdb, qanta, narrativeqa, geobench,
               musictheory, mathqa, chess, superglue, wmt19, math_sets, socialiqa, ethics)
+CONVERTERS_V5_3 = (mmlupro, supergpqa_v5_3, mmlu_full_v5_3, medmcqa, pubmedqa, opentdb, qanta,
+                   narrativeqa, geobench, musictheory, mathqa, chess, superglue, wmt19,
+                   math_sets, socialiqa, ethics)
 
 
 # --- RouterArena reference: shares and exclusion ------------------------------------------------
@@ -838,12 +882,13 @@ def build_pool(fx: Fetcher, v3_pool: list[dict], report: dict | None = None, *,
     Ethics_justice gold; ERA_V5: the v5 pool as pinned, view_v5 of the v5.1 one; ERA_V5_2:
     view_v5_2; POOL_STORED: the stored pool every era's pool is a view of, era_view).
     Deterministic given the pinned inputs. The exclusions do not depend on the era."""
-    if era not in (ERA_V5, ERA_V5_1, ERA_V5_2, POOL_STORED):
+    if era not in (ERA_V5, ERA_V5_1, ERA_V5_2, ERA_V5_3, POOL_STORED):
         raise ValueError(f"unknown v5 pool era {era!r}")
     ra = routerarena_rows(fx)
     weights = shares(ra)
     excl = Exclusion(ra)
-    caps = caps_for(weights, CAP_TOTAL_V5_1)
+    caps = caps_for(weights, CAP_TOTAL_V5_3 if era == ERA_V5_3 else CAP_TOTAL_V5_1)
+    convs = CONVERTERS_V5_3 if era == ERA_V5_3 else CONVERTERS
     by_key: dict[str, dict[str, dict]] = defaultdict(dict)   # bounded: the cap smallest orders
     excluded: dict[str, list[str]] = defaultdict(list)
     loaded, dup, seen = Counter(), Counter(), defaultdict(set)
@@ -855,7 +900,7 @@ def build_pool(fx: Fetcher, v3_pool: list[dict], report: dict | None = None, *,
             for q in sorted(items, key=_order)[caps.get(key, CAP_FLOOR):]:
                 del items[q]
 
-    for conv in CONVERTERS:
+    for conv in convs:
         for row in conv(fx):
             if not row["Question"] or row["Answer"] in ("", "None"):
                 continue
@@ -978,7 +1023,7 @@ def era_view(pool: list[dict], era: str) -> list[dict]:
         return view_v5_1(pool)
     if era == ERA_V5:
         return view_v5(view_v5_1(pool))
-    if era == ERA_V5_2:
+    if era in (ERA_V5_2, ERA_V5_3):
         return view_v5_2(pool)
     raise ValueError(f"unknown v5 pool era {era!r}")
 
@@ -1000,11 +1045,14 @@ def view_v5(pool: list[dict], weights: dict[str, int] | None = None) -> list[dic
     return out
 
 
-def era_of(epoch: int, v51_block: int | None, v52_block: int | None = None) -> str:
+def era_of(epoch: int, v51_block: int | None, v52_block: int | None = None,
+           v53_block: int | None = None) -> str:
     """The pool era of epoch `epoch` (the epoch whose calls are made and graded on it):
-    ERA_V5_2 from the v5.2 block (v5_rules.active on it), else ERA_V5_1 from the v5.1 block,
-    else ERA_V5. With v52_block None, exactly v5.1's rule."""
+    ERA_V5_3 from the v5.3 block, else ERA_V5_2 from the v5.2 block, else ERA_V5_1 from the
+    v5.1 block, else ERA_V5."""
     from fugal_subnet import v5_rules
+    if v53_block is not None and v5_rules.active(epoch, v53_block, name="v5.3"):
+        return ERA_V5_3
     if v5_rules.active(epoch, v52_block):
         return ERA_V5_2
     return ERA_V5_1 if v5_rules.active(epoch, v51_block) else ERA_V5

@@ -82,8 +82,9 @@ import numpy as np
 from fugal_subnet import config
 
 HEAD_FORMAT = 2
-# The widest hidden layer a format-2 head may have.
+# The widest hidden layer a format-2 head may have (v5.1.1..v5.2: 64; v5.3+: 128).
 HIDDEN_MAX = 64
+HIDDEN_MAX_V5_3 = 128
 _DIM = 1024                         # the pinned embedding's width (head_eval._V4_DIM)
 
 # The fields of a format-2 head file (head_eval.validate_head_v4 with the v2
@@ -110,6 +111,16 @@ def active(epoch: int, v511_block: int | None) -> bool:
     from fugal_subnet import v5_rules
 
     return v5_rules.active(int(epoch), v511_block)
+
+
+def max_hidden(epoch: int | None = None, v53_block: int | None = None) -> int:
+    """Maximum hidden units allowed for a format-2 head at `epoch`: HIDDEN_MAX_V5_3 (128)
+    from protocol v5.3's block, else HIDDEN_MAX (64)."""
+    if epoch is not None and v53_block is not None:
+        from fugal_subnet import v5_rules
+        if v5_rules.active(int(epoch), v53_block, name="v5.3"):
+            return HIDDEN_MAX_V5_3
+    return HIDDEN_MAX
 
 
 def trial(epoch: int, v511_block: int | None) -> bool:
@@ -234,7 +245,7 @@ def mlp_of(z: dict) -> Mlp:
     return Mlp(W1=z["W1"], b1=z["b1"], W2=z["W2"], b2=z["b2"])
 
 
-def validate(z: dict, n_rows: int) -> Mlp:
+def validate(z: dict, n_rows: int, *, hidden_max: int = HIDDEN_MAX) -> Mlp:
     """The format-2 arrays of a head's fields (every other field is
     head_eval's): shapes, dtypes (<f4 or <f8), finite values within
     head_odds.HEAD_MAX_ABS_PARAM, and the hidden cap on every row of W1 and
@@ -246,8 +257,8 @@ def validate(z: dict, n_rows: int) -> Mlp:
     if hf.shape != () or hf.dtype.kind not in "iu" or int(hf) != HEAD_FORMAT:
         raise ValueError(f"head_format must be the integer {HEAD_FORMAT}")
     W1 = z["W1"]
-    if W1.ndim != 2 or not 1 <= W1.shape[0] <= HIDDEN_MAX or W1.shape[1] != _DIM:
-        raise ValueError(f"W1 must be (H, {_DIM}) with 1 <= H <= {HIDDEN_MAX}")
+    if W1.ndim != 2 or not 1 <= W1.shape[0] <= hidden_max or W1.shape[1] != _DIM:
+        raise ValueError(f"W1 must be (H, {_DIM}) with 1 <= H <= {hidden_max}")
     H = int(W1.shape[0])
     shapes = {"W1": (H, _DIM), "b1": (H,), "W2": (n_rows, H), "b2": (n_rows,)}
     for key in V2_PARAM_FIELDS:
@@ -370,7 +381,8 @@ def forward_exact(mlp: Mlp, hidden, rows) -> np.ndarray:
 # --- the writer (mirrors vendor/success_contract.make_head) -----------------------------------
 
 
-def make_head_v2(W1, b1, W2, b2, models, provenance, lam) -> dict:
+def make_head_v2(W1, b1, W2, b2, models, provenance, lam, *,
+                 hidden_max: int = HIDDEN_MAX) -> dict:
     """A format-2 head's arrays (float32 parameters, as success_contract.make_head
     writes W and b), checked by head_eval.validate_head_v4 under the v2 rules.
     The vendored contract (byte-compared with fugal-core) is unchanged; fugal-core
@@ -385,7 +397,7 @@ def make_head_v2(W1, b1, W2, b2, models, provenance, lam) -> dict:
              profile_id=np.asarray(contract.PROFILE_ID),
              backbone_revision=np.asarray(contract.REVISION),
              provenance=np.asarray(provenance), lam=np.asarray(lam, dtype=np.float64))
-    return validate_head_v4(z, v2_rules=True)
+    return validate_head_v4(z, v2_rules=True, hidden_max=hidden_max)
 
 
 def make_head_linear(W, b, models, provenance, lam) -> dict:

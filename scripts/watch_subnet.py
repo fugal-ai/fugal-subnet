@@ -225,9 +225,10 @@ def main() -> int:
     ap.add_argument("--validators", default="", help="name=hotkey_ss58,...")
     ap.add_argument("--reveals", default="", help="name=/path/to/results/epochs,...")
     ap.add_argument("--timeout", type=int, default=7200)
-    ap.add_argument("--settle-blocks", type=int, default=340,
-                    help="Judge an epoch only once it is this many blocks old (validators set "
-                         "weights late in the epoch; see the module docstring). 0 = at once")
+    ap.add_argument("--settle-blocks", type=int, default=420,
+                    help="Judge an epoch only once it is this many blocks old (a v5 epoch is "
+                         "360 blocks and writes its reveal during the next epoch; 420 waits "
+                         "60 blocks past the boundary). 0 = at once")
     ap.add_argument("--v2-activation-block", type=int,
                     default=int(os.environ["FUGAL_V2_ACTIVATION_BLOCK"])
                     if os.environ.get("FUGAL_V2_ACTIVATION_BLOCK", "").strip() else None,

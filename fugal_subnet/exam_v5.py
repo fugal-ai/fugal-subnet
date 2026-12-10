@@ -655,3 +655,28 @@ def baseline_items(specs: Sequence[ExamSpec], votes: Iterable[Vote], x: str,
                            assigned, v51_epoch).items():
             out.setdefault(k, []).extend(v)
     return out
+
+
+def reserve_days_remaining(
+    by_dataset: Mapping[str, Sequence[str]],
+    used_ids: Iterable[str],
+    weights_ppm: Mapping[str, int],
+    *,
+    exam_questions: int = EXAM_QUESTIONS,
+    epochs_per_day: int = 20,
+) -> dict[str, dict[str, float | int]]:
+    """Estimate unused exam reserve and days remaining per weighted dataset so operators
+    are alerted before any stratum (e.g., MMLUPro) silently drains to 0%."""
+    used = {str(q) for q in used_ids}
+    out: dict[str, dict[str, float | int]] = {}
+    for ds, w in sorted(weights_ppm.items()):
+        w_int = int(w)
+        if w_int <= 0:
+            continue
+        all_ids = by_dataset.get(ds) or ()
+        total = len(all_ids)
+        rem = sum(1 for q in all_ids if str(q) not in used)
+        daily_burn = float(exam_questions) * (w_int / 1_000_000.0) * float(epochs_per_day)
+        days = round(rem / daily_burn, 1) if daily_burn > 0 else float("inf")
+        out[str(ds)] = {"remaining": rem, "total": total, "days_left": days}
+    return out

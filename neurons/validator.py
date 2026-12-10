@@ -3567,6 +3567,11 @@ def _exploration_for_reveal(observations: list) -> list[dict]:
     ]
 
 
+# v0.15.0: the early mechanism-1 step's settle loop never asks this close to the
+# next boundary (operational; the ledger's cutoff is 35 blocks before it).
+MECH1_SETTLE_MARGIN_BLOCKS = 20
+
+
 def _weights_deadline(epoch_index: int, blocks_per_epoch: int) -> int:
     """The last block this epoch's weights may be retried at: five blocks
     before the next epoch's boundary, so a retry never lands in the next
@@ -6248,13 +6253,25 @@ def _inference_step(subtensor, wallet, netuid, boundary_block, metagraph, live, 
         # weights before the ledger's cutoff set no mechanism-1 weights at all
         # (live from v0.12.5). So ask again here, every minute, until the answer
         # is final (the cutoff turns "not yet" into one all-burn) or the deadline.
+        # v0.15.0: bounded by blocks, not by the deadline. The useful window ends at
+        # the ledger's cutoff (deadline - CUTOFF_BLOCKS): one ask at or after it is
+        # final (all-burn when still unpublished), so the loop makes that ask and
+        # stops. It also never asks within MECH1_SETTLE_MARGIN_BLOCKS of the next
+        # boundary, so the router's read of the next menu at that boundary
+        # (_v5_spec_menu) is never delayed by this loop.
+        from fugal_subnet.inference import ledger_scorer
+        cutoff = deadline - int(ledger_scorer.CUTOFF_BLOCKS)
+        last_ask = (epoch_index + 1) * int(blocks_per_epoch) - MECH1_SETTLE_MARGIN_BLOCKS
         asks = 1
         while settle and getattr(outcome, "retry", False) is True and asks < 120:
             sleep(60.0)
-            if int(subtensor.get_current_block()) >= deadline:
+            block = int(subtensor.get_current_block())
+            if block >= last_ask:
                 break
             outcome = step()
             asks += 1
+            if block >= cutoff:
+                break
         if settle and asks > 1:
             logger.info("Mechanism 1: asked %d times before the cutoff; %s", asks,
                         "still not final" if getattr(outcome, "retry", False) is True

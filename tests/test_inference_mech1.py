@@ -1136,12 +1136,45 @@ def test_the_early_step_stops_asking_at_the_deadline(monkeypatch):
     calls = []
     monkeypatch.setattr(inference, "epoch_step",
                         lambda *a, **k: calls.append(k) or SimpleNamespace(retry=True))
-    blocks = iter([DEADLINE - 10, DEADLINE])
+    blocks = iter([DEADLINE - 40, DEADLINE - 10])
     chain = SimpleNamespace(get_current_block=lambda: next(blocks))
     _took, retry = validator._inference_step(chain, "wallet", NETUID, BOUNDARY, "metagraph",
                                              True, EPOCH, BPE, settle=True,
                                              sleep=lambda s: None)
     assert len(calls) == 2 and retry is not None
+
+
+def test_the_early_step_makes_one_ask_at_the_cutoff_and_stops(monkeypatch):
+    """v0.15.0: the loop is bounded by the ledger's cutoff, not the deadline: the ask
+    at or after the cutoff is the final one (the scorer answers all-burn there)."""
+    from fugal_subnet.inference import ledger_scorer
+    from neurons import validator
+
+    cutoff = DEADLINE - ledger_scorer.CUTOFF_BLOCKS
+    calls = []
+    monkeypatch.setattr(inference, "epoch_step",
+                        lambda *a, **k: calls.append(k) or SimpleNamespace(retry=True))
+    blocks = iter([cutoff - 10, cutoff + 1, cutoff + 6, cutoff + 11])
+    chain = SimpleNamespace(get_current_block=lambda: next(blocks))
+    slept = []
+    validator._inference_step(chain, "wallet", NETUID, BOUNDARY, "metagraph", True, EPOCH,
+                              BPE, settle=True, sleep=slept.append)
+    assert len(calls) == 3 and len(slept) == 2           # first, before, at the cutoff
+
+
+def test_the_early_step_never_asks_near_the_next_boundary(monkeypatch):
+    """However long the ledger stays "not yet", the loop ends before the router's read of
+    the next menu at the boundary (MECH1_SETTLE_MARGIN_BLOCKS), and in at most an epoch."""
+    from neurons import validator
+
+    calls = []
+    monkeypatch.setattr(inference, "epoch_step",
+                        lambda *a, **k: calls.append(k) or SimpleNamespace(retry=True))
+    nxt = (EPOCH + 1) * BPE
+    chain = SimpleNamespace(get_current_block=lambda: nxt - validator.MECH1_SETTLE_MARGIN_BLOCKS)
+    validator._inference_step(chain, "wallet", NETUID, BOUNDARY, "metagraph", True, EPOCH,
+                              BPE, settle=True, sleep=lambda s: None)
+    assert len(calls) == 1
 
 
 def test_the_early_step_survives_a_failed_block_read(monkeypatch):

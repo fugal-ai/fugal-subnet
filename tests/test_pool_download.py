@@ -105,8 +105,10 @@ def test_a_v5_1_pool_without_rows_is_not_taken_for_the_stored_pool(world, tmp_pa
     assert A.has_rows(loader._read_pool_file(str(world["default"])))
 
 
-@pytest.mark.parametrize("raw", [b"", b"not gzip at all", gzip.compress(b"{\"a\": 1}"),
-                                 gzip.compress(b"[1, 2")])
+# mtime=0: gzip.compress stamps the current time into its output, and these bytes are the
+# test ids, so two xdist workers collecting in different seconds disagreed on the test list.
+@pytest.mark.parametrize("raw", [b"", b"not gzip at all", gzip.compress(b"{\"a\": 1}", mtime=0),
+                                 gzip.compress(b"[1, 2", mtime=0)])
 def test_corrupt_bytes_are_discarded_and_the_pool_built(world, tmp_path, monkeypatch, raw):
     _serve(tmp_path, monkeypatch, raw=raw)
     assert loader.load_all_v5(v52_block=B52) == world["stored"]

@@ -2013,6 +2013,50 @@ def check_v5_4_release(errors: list[str], root: Path | None = None, cfg=None) ->
             "miner image from the code. Build the image, freeze its compose and commit it")
 
 
+def check_v5_4_pool_published(errors: list[str], cfg=None, *, stored=None) -> None:
+    """At --release with FINNEY_V5_4_BLOCK compiled: the v5.4 pool's added questions are
+    downloaded from their pinned URL (loader.pool_url_v5_4), must have the manifest's
+    `added_sha256`, and must verify against the manifest and the v5.2 stored pool
+    (loader.verify_v5_4) exactly as a node checks them at start-up. A node with the block
+    refuses to start without them, so a release that ships a wrong URL or hash would stop
+    every upgraded validator and miner. `stored`: the v5.2 stored pool (default: loaded
+    and verified as a validator loads it, loader.load_pool(5, v52_block=...))."""
+    import sys
+    import tempfile
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    block = getattr(cfg, "FINNEY_V5_4_BLOCK", None)
+    if block is None:
+        return
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet.benchmarks import arena_sets, loader
+    from fugal_subnet.embeddings_file import download
+
+    m = arena_sets.manifest_v5_4()
+    url = loader.pool_url_v5_4()
+    if m is None or not url:
+        errors.append("FINNEY_V5_4_BLOCK is compiled but the v5.4 pool has no manifest or "
+                      "download URL")
+        return
+    with tempfile.TemporaryDirectory(prefix="v54-release-") as tmp:
+        try:
+            path, sha = download(url, str(Path(tmp) / "added.json.gz"),
+                                 max_bytes=1024 * 1024 * 1024, suffix=".json.gz")
+            if sha != m.get("added_sha256"):
+                errors.append(f"{url}: sha256 {sha[:16]} is not the manifest's "
+                              f"added_sha256 {str(m.get('added_sha256'))[:16]}")
+                return
+            added = loader._read_pool_file(path)
+            if stored is None:
+                from fugal_subnet import config as _c
+                stored = loader.load_pool(5, v52_block=_c.FINNEY_V5_2_BLOCK)
+            loader.verify_v5_4(stored, added, m)
+        except Exception as e:  # noqa: BLE001 - reported as the release failure it is
+            errors.append(f"the v5.4 pool at {url} could not be fetched and verified: "
+                          f"{type(e).__name__}: {str(e)[:300]}")
+
+
 # Menu seeds shipped before the single-host lint (v0.15.0): pinned history, not re-linted.
 SEEDS_BEFORE_HOST_LINT = frozenset({"menu_v4_seed.json", "menu_v5_2_seed.json",
                                     "menu_v5_3_seed.json"})
@@ -3456,6 +3500,8 @@ def main(argv: list[str] | None = None) -> None:
     check_finney_compose_carries_compiled_blocks(errors)
     check_v5_2_image_approved_from_code(errors if args.release else launch_gate)
     check_v5_4_release(errors if args.release else launch_gate)
+    if args.release:
+        check_v5_4_pool_published(errors)
     check_menu_seeds_not_single_host(errors)
     check_v5_2_seed_frozen(errors if args.release else launch_gate)
     check_protocol_schedule(errors)

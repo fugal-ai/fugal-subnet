@@ -479,3 +479,34 @@ def test_weights_must_be_integer_ppm(world):
     m = dict(world.manifest, weights_ppm={"MMLUPro": 700_000.0, "QANTA": 300_000})
     with pytest.raises(ValueError, match="integer"):
         loader.verify_v5_4(world.stored, world.added, m)
+
+
+def test_the_release_check_fetches_and_verifies_the_pool(world, tmp_path, monkeypatch):
+    import scripts.check_safety_invariants as chk
+    cfg = SimpleNamespace(FINNEY_V5_4_BLOCK=B54)
+    src = tmp_path / "served.json.gz"
+    src.write_bytes(world.blob)
+    monkeypatch.setattr(config, "POOL_V5_4_URL", src.as_uri())
+    errors: list[str] = []
+    chk.check_v5_4_pool_published(errors, cfg, stored=world.stored)
+    assert errors == []
+    src.write_bytes(gzip.compress(json.dumps(world.added).encode(), mtime=1))
+    chk.check_v5_4_pool_published(errors, cfg, stored=world.stored)
+    assert len(errors) == 1 and "sha256" in errors[0]
+    errors = []
+    monkeypatch.setattr(config, "POOL_V5_4_URL", (tmp_path / "missing.gz").as_uri())
+    chk.check_v5_4_pool_published(errors, cfg, stored=world.stored)
+    assert len(errors) == 1 and "could not be fetched" in errors[0]
+    errors = []
+    chk.check_v5_4_pool_published(errors, SimpleNamespace(FINNEY_V5_4_BLOCK=None))
+    assert errors == []
+
+
+def test_the_live_check_loads_the_v5_4_pool_before_ready():
+    """`--live --check` prints READY only after every startup input loaded: the v5 inputs
+    (with a v5.4 block: the v5.4 pool, fetched and verified, else a refusal) come first."""
+    src = (ROOT / "neurons/validator.py").read_text(encoding="utf-8")
+    load = src.index("v5_inputs = _v5_load_inputs(_cfg, live=live")
+    refuse = src.index('raise click.ClickException(f"protocol v5 inputs could not be loaded')
+    ready = src.index("print(ready_text, flush=True)")
+    assert load < refuse < ready

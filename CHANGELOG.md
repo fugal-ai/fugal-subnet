@@ -2,12 +2,13 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] (validator-v0.15.0, protocol v5.4)
+## [0.15.0] - 2026-12-10 (validator-v0.15.0, protocol v5.4)
 
-Not active: `FINNEY_V5_4_BLOCK` is unset until the release that ships the v5.4 pool
-(`pool_manifest_v5_4.json`) and the miner image built for it. Before that block every epoch
-replays exactly as published: v5.2 before block 9,689,760 (e00026916), and from it v5.2 with
-the 128-unit head limit on validators (v5.3).
+Protocol v5.4 activates on finney at block 9,695,880 (epoch e00026933, about 2026-12-11 02:06 UTC).
+Validators must run this release at least 3 epochs before that block (the first v5.4 exam is
+published two epochs ahead). Miners must run the miner image released with it from that block.
+Before that block every epoch replays exactly as published: v5.2 before block 9,689,760
+(e00026916), and from it v5.2 with the 128-unit head limit on validators (v5.3).
 
 - **Correction to v0.14.0.** v5.3 changed only the format-2 head limit (up to 128 hidden
   units, validator side). The refilled pool and menu seed it listed were not loaded by any

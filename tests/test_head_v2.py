@@ -342,3 +342,37 @@ def test_the_td_reads_the_head_under_the_same_rules():
     from fugal_subnet.tee import td_v5
 
     assert td_v5.V5EpochInputs(epoch=1, v4=None, exam=None).head_v2_rules is False
+
+
+def test_v53_hidden_max_128_gate_and_exact_parity():
+    from fugal_subnet import v5_rules
+    from fugal_subnet.tee import verify
+
+    rng = np.random.default_rng(128)
+    z128 = head_v2.make_head_v2(
+        _rows(rng, 128, DIM, 2.0), np.zeros(128, dtype=np.float32),
+        _rows(rng, len(IDS), 128, 2.0), np.zeros(len(IDS), dtype=np.float32),
+        IDS, "v53-128", 1.0, hidden_max=head_v2.HIDDEN_MAX_V5_3)
+    raw128 = _bytes(z128)
+    # Pre-v5.3 rejects H=128; from v5.3 block accepts H=128 and rejects H=129.
+    b_ep = MENU.epoch * v5_rules.BLOCKS_PER_EPOCH
+    before = verify.expected_v5(MENU, epoch=MENU.epoch, nonce=b"n" * 32, pool=[], hotkey="hk",
+                                v511_block=b_ep, v53_block=(MENU.epoch + 1) * v5_rules.BLOCKS_PER_EPOCH)
+    after = verify.expected_v5(MENU, epoch=MENU.epoch, nonce=b"n" * 32, pool=[], hotkey="hk",
+                               v511_block=b_ep, v53_block=b_ep)
+    assert before.v4.head_v2_hidden_max == 64
+    assert after.v4.head_v2_hidden_max == 128
+    assert verify._v4_head_check(raw128, before.v4) is not None
+    assert verify._v4_head_check(raw128, after.v4) is None
+    with pytest.raises(ValueError, match="128"):
+        head_v2.make_head_v2(
+            _rows(rng, 129, DIM, 2.0), np.zeros(129, dtype=np.float32),
+            _rows(rng, len(IDS), 129, 2.0), np.zeros(len(IDS), dtype=np.float32),
+            IDS, "v53-129", 1.0, hidden_max=head_v2.HIDDEN_MAX_V5_3)
+    # Exact vs fast-path parity at H=128.
+    art = head_eval.load_head_v4(raw128, v2_rules=True, hidden_max=head_v2.HIDDEN_MAX_V5_3)
+    H = _rows(rng, 12, DIM, 1.0).astype(np.float32)
+    np.testing.assert_array_equal(
+        head_v2.forward(art.mlp, H, [0, 1, 2]),
+        head_v2.forward_exact(art.mlp, H, [0, 1, 2]),
+    )

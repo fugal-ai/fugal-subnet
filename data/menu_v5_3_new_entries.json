@@ -1,0 +1,60 @@
+[
+ {
+  "id": "google/gemini-3-flash-preview@low",
+  "mean_in": 340075,
+  "mean_out": 621075,
+  "measured": {
+   "accuracy": 0.8647,
+   "answered": 40,
+   "calls": 40,
+   "cost_usd": 0.081331,
+   "graded": 38,
+   "listing": "2026-12-09T21:45:17Z",
+   "measured_utc": "2026-12-09T21:48:47Z",
+   "questions": 40,
+   "wording": "v5.2"
+  },
+  "model": "google/gemini-3-flash-preview",
+  "provider": {
+   "allow_fallbacks": false,
+   "order": [
+    "google-vertex/global",
+    "google-ai-studio"
+   ]
+  },
+  "quantization": "unknown",
+  "reasoning": {
+   "effort": "low"
+  },
+  "token_pairs": 40
+ },
+ {
+  "id": "google/gemini-3.1-flash-lite@low",
+  "mean_in": 340075,
+  "mean_out": 238800,
+  "measured": {
+   "accuracy": 0.8299,
+   "answered": 40,
+   "calls": 40,
+   "cost_usd": 0.017729,
+   "graded": 38,
+   "listing": "2026-12-09T21:45:17Z",
+   "measured_utc": "2026-12-09T21:48:47Z",
+   "questions": 40,
+   "wording": "v5.2"
+  },
+  "model": "google/gemini-3.1-flash-lite",
+  "provider": {
+   "allow_fallbacks": false,
+   "order": [
+    "google-vertex/global",
+    "google-ai-studio"
+   ]
+  },
+  "quantization": "unknown",
+  "reasoning": {
+   "effort": "low"
+  },
+  "token_pairs": 40
+ }
+]

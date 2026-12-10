@@ -64,13 +64,19 @@ ARENA_V5_2 = TaskProfile(
     grader="arena", answer_budget=None, deadline_s=int(config.EXAM_CALL_DEADLINE_S_V5),
     coverage_layout="scattered")
 
-PROFILES = {p.id: p for p in (ARENA_V5, ARENA_V5_1, ARENA_V5_2)}
+ARENA_V5_3 = TaskProfile(
+    id="arena-v5.3", pool_era=arena_sets.ERA_V5_3, remix=arena_sets.REMIX_DATASETS,
+    grader="arena", answer_budget=None, deadline_s=int(config.EXAM_CALL_DEADLINE_S_V5),
+    coverage_layout="scattered")
+
+PROFILES = {p.id: p for p in (ARENA_V5, ARENA_V5_1, ARENA_V5_2, ARENA_V5_3)}
 
 
 def profile_for(epoch: int, v51_block: int | None,
-                v52_block: int | None = None) -> TaskProfile:
-    """Epoch `epoch`'s task profile, by its pool era (arena_sets.era_of): ARENA_V5_2 from the
-    v5.2 block, ARENA_V5_1 from the v5.1 block, ARENA_V5 before. With v52_block None,
-    exactly v5.1's rule."""
-    era = arena_sets.era_of(int(epoch), v51_block, v52_block)
-    return {arena_sets.ERA_V5_2: ARENA_V5_2, arena_sets.ERA_V5_1: ARENA_V5_1}.get(era, ARENA_V5)
+                v52_block: int | None = None,
+                v53_block: int | None = None) -> TaskProfile:
+    """Epoch `epoch`'s task profile, by its pool era (arena_sets.era_of): ARENA_V5_3 from the
+    v5.3 block, ARENA_V5_2 from the v5.2 block, ARENA_V5_1 from the v5.1 block, ARENA_V5 before."""
+    era = arena_sets.era_of(int(epoch), v51_block, v52_block, v53_block)
+    return {arena_sets.ERA_V5_3: ARENA_V5_3, arena_sets.ERA_V5_2: ARENA_V5_2,
+            arena_sets.ERA_V5_1: ARENA_V5_1}.get(era, ARENA_V5)

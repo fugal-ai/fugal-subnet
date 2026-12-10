@@ -1226,6 +1226,7 @@ ROUTING_DATA_REQUIRED = (
     "models_v3b.json", "benchmark_tokens_protocol_v3b.json",
     "menu_v4_seed.json", "pool_mix_v4.json", "published_v4.json",
     "menu_v5_2_seed.json",
+    "menu_v5_3_seed.json",
 )
 
 
@@ -1547,7 +1548,7 @@ def check_no_other_v4_menu_ships(errors: list[str], root: Path | None = None) ->
     # v0.13.0: the v5.2 seed (the menu of v5.2's first epoch, hash-pinned:
     # check_menu_v5_2_seed_pinned) is the one other menu that ships.
     seeds = {root / "fugal_subnet" / "routing_data" / name
-             for name in ("menu_v4_seed.json", "menu_v5_2_seed.json")}
+             for name in ("menu_v4_seed.json", "menu_v5_2_seed.json", "menu_v5_3_seed.json")}
     for path in sorted((root / "fugal_subnet").rglob("*.json")):
         if path in seeds:
             continue

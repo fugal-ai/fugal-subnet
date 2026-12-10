@@ -46,7 +46,7 @@ def main():
     p.add_argument("--v5", action="store_true",
                    help="Write a capped protocol v5 head (rows by entry id; v0.12.0 caps)")
     p.add_argument("--hidden-units", type=int, default=0,
-                   help="--v5: 0 for a linear head, 1..64 for a hidden-layer head (format 2)")
+                   help="--v5: 0 for a linear head, 1..128 for a hidden-layer head (format 2)")
     p.add_argument("--lam", type=float, default=1.0, help="--v5: the head's own lam")
     p.add_argument("--lr", type=float, default=.01)
     args = p.parse_args()
@@ -122,8 +122,9 @@ def main_v5(p, args):
     from fugal_subnet import head_eval, head_v2
     from fugal_subnet.success_training import fit_capped
 
-    if not 0 <= args.hidden_units <= head_v2.HIDDEN_MAX:
-        p.error(f"--hidden-units must be 0..{head_v2.HIDDEN_MAX}")
+    max_h = head_v2.HIDDEN_MAX_V5_3
+    if not 0 <= args.hidden_units <= max_h:
+        p.error(f"--hidden-units must be 0..{max_h}")
     if args.synthetic:
         rng = np.random.default_rng(args.seed)
         questions = [f"test-only-{i}" for i in range(args.n_questions)]
@@ -152,13 +153,13 @@ def main_v5(p, args):
         epochs=args.epochs, lr=args.lr, seed=args.seed)
     if args.hidden_units:
         z = head_v2.make_head_v2(arrays["W1"], arrays["b1"], arrays["W2"], arrays["b2"],
-                                 args.models, provenance, args.lam)
+                                 args.models, provenance, args.lam, hidden_max=max_h)
     else:
         z = head_v2.make_head_linear(arrays["W"], arrays["b"], args.models, provenance, args.lam)
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(path, **z)
-    head_eval.load_head_v4(path.read_bytes(), v2_rules=True)      # as validators read it
+    head_eval.load_head_v4(path.read_bytes(), v2_rules=True, hidden_max=max_h)      # as validators read it
     report = {"format": 2 if args.hidden_units else 1, "hidden_units": args.hidden_units,
               "selected_epoch": epoch, "lam": args.lam,
               "caps": {"linear": str(head_v2.ROW_NORM_CAP_LINEAR),

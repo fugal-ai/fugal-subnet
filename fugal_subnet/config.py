@@ -1821,6 +1821,8 @@ CONSENSUS_ENV_INPUTS_V5 = (
     "FUGAL_V5_1_1_BLOCK",
     # Off finney only: the v5.2 block (finney compiles FINNEY_V5_2_BLOCK).
     "FUGAL_V5_2_BLOCK",
+    # Off finney only: the v5.3 block (finney compiles FINNEY_V5_3_BLOCK).
+    "FUGAL_V5_3_BLOCK",
     # Off finney only: where the schedule fold starts (finney compiles
     # FINNEY_SCHEDULE_FROM_BLOCK; docs/decisions/SIGNED_SCHEDULE.md).
     "FUGAL_SCHEDULE_FROM_BLOCK",
@@ -1837,6 +1839,7 @@ OPERATIONAL_ENV_VARS_V5 = (
     # v0.13.0: where the stored v5 pool is downloaded from before a build; what it
     # gives is verified against the pinned manifests like a built pool (POOL_V5_URL).
     "FUGAL_POOL_URL_V5",
+    "FUGAL_POOL_URL_V5_3",
     # v0.12.0, read by neurons/miner.py: whether the miner proposes the newest
     # admissible model each epoch (fugal_subnet/auto_propose.py). A proposal is
     # judged by the root under every rule, as one an operator typed.
@@ -1950,6 +1953,21 @@ if _v5_2:
         V5_2_BLOCK_ENV = int(_v5_2)
     else:
         V5_2_BLOCK_MALFORMED = _v5_2
+# Protocol v5.3 (2026-12-09): from this block (an epoch boundary at or after
+# FINNEY_V5_2_BLOCK) format-2 heads allow up to 128 hidden units (head_v2.HIDDEN_MAX_V5_3,
+# keeping ROW_NORM_CAP_HIDDEN = 3), the refilled v5.3 question pool applies, and the
+# v5.3 menu seed applies. Before it every v5.2 epoch replays as published. None until
+# a release compiles it; another chain reads FUGAL_V5_3_BLOCK.
+FINNEY_V5_3_BLOCK: int | None = None
+_v5_3 = os.getenv("FUGAL_V5_3_BLOCK", "").strip()
+V5_3_BLOCK_ENV: int | None = None
+V5_3_BLOCK_MALFORMED: str | None = None
+if _v5_3:
+    _v5_3_digits = _v5_3[1:] if _v5_3.startswith("-") else _v5_3
+    if _v5_3_digits.isascii() and _v5_3_digits.isdigit():
+        V5_3_BLOCK_ENV = int(_v5_3)
+    else:
+        V5_3_BLOCK_MALFORMED = _v5_3
 # --- v5.1 seat constants (seat_v5) ---
 # v5.1 (owner, 2026-11-29; docs/decisions/OWNER_DECISIONS.md): every seat
 # comparison (a take, a holder's update, its fallback, the bound over B*) is
@@ -2098,6 +2116,15 @@ POOL_V5_URL: str = os.getenv(
 # refuses to start without it (validator._v5_load_inputs).
 EMBEDDINGS_V5_1_SHA256: str = "TBD"
 EMBEDDINGS_V5_1_URL: str | None = None
+# Protocol v5.3 (2026-12-09): 75,411 rows x 1024 (all 63,411 v5 rows copied byte for
+# byte + 10,000 fresh SuperGPQA + 2,000 fresh full MMLU, 0% RouterArena overlap).
+EMBEDDINGS_V5_3_SHA256: str = "dbb3dff614d216534dd63102570a18ef5fdd6e525ae90fc6ff6ffae2c70a67c0"
+EMBEDDINGS_V5_3_URL: str = (
+    "https://storage.googleapis.com/fugal-reveals/embeddings/v5_3/"
+    "embeddings-dbb3dff614d216534dd63102570a18ef5fdd6e525ae90fc6ff6ffae2c70a67c0.npz")
+POOL_V5_3_URL: str = os.getenv(
+    "FUGAL_POOL_URL_V5_3",
+    "https://storage.googleapis.com/fugal-reveals/pools/v5_3/pool_v5_3-{content_hash}.json.gz")
 
 
 def v5_1_block(genesis_hash: str | None) -> int | None:
@@ -2126,6 +2153,15 @@ def v5_2_block(genesis_hash: str | None) -> int | None:
     if V5_2_BLOCK_MALFORMED is not None:
         raise ValueError(f"FUGAL_V5_2_BLOCK={V5_2_BLOCK_MALFORMED!r} is not a block number")
     return _chain_block(genesis_hash, FINNEY_V5_2_BLOCK, V5_2_BLOCK_ENV, "FUGAL_V5_2_BLOCK")
+
+
+def v5_3_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5.3 (H=128 format-2 heads, refilled pool, v5.3 menu seed)
+    applies from (FINNEY_V5_3_BLOCK on finney; FUGAL_V5_3_BLOCK on any other chain),
+    or None: every v5.3 rule is off. Never without a v5.2 block."""
+    if V5_3_BLOCK_MALFORMED is not None:
+        raise ValueError(f"FUGAL_V5_3_BLOCK={V5_3_BLOCK_MALFORMED!r} is not a block number")
+    return _chain_block(genesis_hash, FINNEY_V5_3_BLOCK, V5_3_BLOCK_ENV, "FUGAL_V5_3_BLOCK")
 
 
 def v5_commit_fix_block(genesis_hash: str | None) -> int | None:

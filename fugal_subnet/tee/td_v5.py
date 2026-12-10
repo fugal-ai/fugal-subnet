@@ -291,6 +291,7 @@ class V5EpochInputs:
     # under the v2 rules (format 2 accepted, every head's rows capped), as
     # every validator reads it (tee/verify.expected_v5).
     head_v2_rules: bool = False
+    head_v2_hidden_max: int | None = None
 
     def menu(self):
         return self.v4.menu()
@@ -303,10 +304,11 @@ class V5Session:
     def __init__(self, *, v4_session, exam: ExamPolicy, first_epoch: int,
                  protocol_of=None, blocks_per_epoch: int | None = None, pool=(),
                  v51_block: int | None = None, v511_block: int | None = None,
-                 v52_block: int | None = None):
+                 v52_block: int | None = None, v53_block: int | None = None):
         self.v4 = v4_session
         # v0.12.0: protocol v5.1.1's block (head_v2.active: the head rules).
         self.v511_block = v511_block
+        self.v53_block = v53_block
         self.exam = exam
         # The v5.1 pool (loader.load_pool(5), verified against both manifests):
         # the exam cells' and coverage's questions. Each epoch reads the pool
@@ -349,7 +351,8 @@ class V5Session:
         return V5EpochInputs(epoch=epoch, v4=v4_inputs, exam=self.exam(epoch),
                              pool=self.pool_for(epoch), call_deadline_s=profile.deadline_s,
                              answer_budget=profile.answer_budget,
-                             head_v2_rules=head_v2.active(epoch, self.v511_block))
+                             head_v2_rules=head_v2.active(epoch, self.v511_block),
+                             head_v2_hidden_max=head_v2.max_hidden(epoch, self.v53_block))
 
     def pool_for(self, epoch: int) -> tuple:
         """The pool epoch `epoch`'s calls are made and graded on: the v5.2

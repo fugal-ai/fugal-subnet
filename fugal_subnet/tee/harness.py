@@ -622,7 +622,8 @@ def _run_benchmark_v5(*, nonce, head_bytes, benchmark_pool, proxy, epoch_id, sou
         requests = {k: {**r, "max_tokens": min(int(r["max_tokens"]), int(budget))}
                     if "max_tokens" in r else r for k, r in requests.items()}
     why = v4_head_verdict(head_bytes, state,
-                          v2_rules=bool(getattr(v5, "head_v2_rules", False)))
+                          v2_rules=bool(getattr(v5, "head_v2_rules", False)),
+                          hidden_max=getattr(v5, "head_v2_hidden_max", None))
     if why:
         raise ValueError(why)
     weights_hash = hashlib.sha256(head_bytes).hexdigest()

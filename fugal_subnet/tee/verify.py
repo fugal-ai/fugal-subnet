@@ -282,6 +282,7 @@ class V4Expected:
     # v0.12.0 (head_v2.active: from protocol v5.1.1's block): the head is read
     # under the v2 rules (format 2 accepted, every head's rows capped).
     head_v2_rules: bool = False
+    head_v2_hidden_max: int | None = None
 
     @property
     def exploration(self) -> dict[str, str]:
@@ -364,7 +365,8 @@ class V5Expected:
 
 
 def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: str,
-                spec=None, index=None, v511_block: int | None = None) -> V5Expected:
+                spec=None, index=None, v511_block: int | None = None,
+                v53_block: int | None = None) -> V5Expected:
     """`V5Expected` for `hotkey` in v5 epoch `epoch` on menu `state`, with
     `spec` the exam spec the root published for the epoch (None: coverage
     only). The coverage cells are td_v5.coverage_v5's, drawn outside the
@@ -396,7 +398,8 @@ def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: st
                                           index=index)
     v4 = V4Expected(state=state, menu_hash=ms.menu_hash(state), hotkey=hotkey, shared={},
                     cost_aware={}, coverage=dict(coverage), challenge=(),
-                    head_v2_rules=head_v2.active(int(epoch), v511_block))
+                    head_v2_rules=head_v2.active(int(epoch), v511_block),
+                    head_v2_hidden_max=head_v2.max_hidden(int(epoch), v53_block))
     dense_cov = getattr(spec, "coverage", None) if spec is not None else None
     return V5Expected(v4=v4, spec_hash=(spec.spec_hash() if spec is not None else None),
                       exam_cells=cells,
@@ -590,7 +593,8 @@ def _v4_head_check(head_bytes: bytes | None, v4: V4Expected) -> str | None:
     from fugal_subnet.head_eval import v4_head_verdict
     try:
         return v4_head_verdict(head_bytes, v4.state,
-                               v2_rules=bool(getattr(v4, "head_v2_rules", False)))
+                               v2_rules=bool(getattr(v4, "head_v2_rules", False)),
+                               hidden_max=getattr(v4, "head_v2_hidden_max", None))
     except (KeyError, TypeError) as e:
         return f"Incompatible success head: {e}"
 

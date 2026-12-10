@@ -3379,11 +3379,12 @@ def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
                 (package / "config.py").read_text(encoding="utf-8"))}
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
-            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0)
-            # come after v5's.
+            # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0;
+            # v5.3: v0.14.0; v5.4: v0.15.0) come after v5's.
             if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
                                    "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK",
-                                   "FINNEY_V5_2_BLOCK") \
+                                   "FINNEY_V5_2_BLOCK", "FINNEY_V5_3_BLOCK",
+                                   "FINNEY_V5_4_BLOCK") \
                     and earlier is not None and block <= int(earlier):
                 out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")

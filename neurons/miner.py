@@ -245,10 +245,14 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
         raise click.ClickException(str(e)) from e
     _assert_axon_ip_routable(os.getenv("FUGAL_AXON_IP"))
 
+    v5_head_rules = protocol >= 5 or (protocol >= 4 and _v5_activation_block(genesis) is not None)
+    v52_block = _v5_2_block(genesis) if v5_head_rules else None
+    v53_block = _v5_3_block(genesis) if v5_head_rules else None
     if check:
         # --check: the head is checked only when given as a file; nothing is
         # provisioned.
-        head_data = (_load_head_file(head_path, protocol, v53_block=_v5_3_block(genesis))
+        head_data = (_load_head_file(head_path, protocol, v53_block=v53_block,
+                                     v5_rules_active=v5_head_rules)
                      if head_path else None)
     elif await_provisioning:
         # The wallet arrives over the same channel: the TD signs serve_axon and
@@ -268,15 +272,16 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
         except ValueError as e:
             raise click.ClickException(str(e)) from e
     elif head_path:
-        head_data = _load_head_file(head_path, protocol, v53_block=_v5_3_block(genesis))
+        head_data = _load_head_file(head_path, protocol, v53_block=v53_block,
+                                    v5_rules_active=v5_head_rules)
     else:
         raise click.ClickException(
             "--head-path is required unless --await-provisioning is set"
         )
     if head_data is not None:
         _startup_head_check(head_data, protocol, mock=mock, menu_b_block=menu_b_block,
-                            v52_block=_v5_2_block(genesis) if protocol >= 5 else None,
-                            v53_block=_v5_3_block(genesis) if protocol >= 5 else None)
+                            v52_block=v52_block, v53_block=v53_block,
+                            v5_rules_active=v5_head_rules)
     weights_hash = hashlib.sha256(head_data or b"").hexdigest()
 
     # The pool is consensus state: the slice is drawn from it, so the miner and
@@ -2227,7 +2232,7 @@ def _is_unroutable(ip: str) -> bool:
 
 
 def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=None,
-                        v53_block=None):
+                        v53_block=None, v5_rules_active: bool = False):
     """Validate the head against the protocol this image serves, before any
     epoch's inference bill: better refused here than by every validator.
 
@@ -2257,7 +2262,9 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=No
         from fugal_subnet import menu_state
         from fugal_subnet.head_eval import load_head_v4, v4_head_verdict
 
-        rules = protocol >= 5 and _head_v2_format(head_data)
+        v5 = (protocol >= 5 or bool(v5_rules_active)
+              or v52_block is not None or v53_block is not None)
+        rules = v5 and _head_v2_format(head_data)
         if v52_block is not None:
             from fugal_subnet import v5_rules
             start = menu_state.reseed_state(v5_rules.first_epoch(v52_block))
@@ -2268,7 +2275,7 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=No
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
         _head = load_head_v4(head_data, v2_rules=rules, hidden_max=max_h)
-        if protocol >= 5 and _head.mlp is None:
+        if v5 and _head.mlp is None:
             # v0.12.0: from the v5.1.1 block validators refuse a linear row over the cap.
             # Before the block the head still verifies, so warn instead of refusing.
             from fugal_subnet import head_v2
@@ -2322,7 +2329,7 @@ def _hidden_limit(v53_block) -> int:
     return _hv2.HIDDEN_MAX_V5_3 if v53_block is not None else _hv2.HIDDEN_MAX
 
 
-def _load_head_file(path, protocol: int = 1, v53_block=None):
+def _load_head_file(path, protocol: int = 1, v53_block=None, *, v5_rules_active: bool = False):
     """Load and validate the head .npz file, in the format of the protocol
     this image serves: head_eval.load_head_v4 from v4 (token means optional),
     load_head_from_npz before it. The v1-v3 loader refused every v4 head
@@ -2331,7 +2338,8 @@ def _load_head_file(path, protocol: int = 1, v53_block=None):
     with open(path, "rb") as f:
         data = f.read()
     try:
-        if int(protocol) >= 5 and _head_v2_format(data):
+        v5 = int(protocol) >= 5 or bool(v5_rules_active) or v53_block is not None
+        if v5 and _head_v2_format(data):
             load_head_v4(data, v2_rules=True, hidden_max=_hidden_limit(v53_block))
         else:
             (load_head_v4 if int(protocol) >= 4 else load_head_from_npz)(data)

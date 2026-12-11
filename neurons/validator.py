@@ -551,14 +551,26 @@ def _odds_heads(verified_heads: dict, protocol_version: int) -> dict:
     return out
 
 
-def _head_within_bounds(head_bytes: bytes, protocol_version: int = 3) -> str | None:
+def _head_within_bounds(head_bytes: bytes, protocol_version: int = 3, *,
+                        v2_rules: bool = False, hidden_max: int | None = None) -> str | None:
     """None, or why a v3 or v4 head is refused: it does not load as the
     protocol's head, or a weight or bias is outside the bound exact odds are
-    computed under (head_odds.HEAD_MAX_ABS_PARAM)."""
+    computed under (head_odds.HEAD_MAX_ABS_PARAM).
+
+    `v2_rules` (head_v2.active: from the v5.1.1 block) reads the head as every
+    other v5 reader does, format 2 accepted up to `hidden_max` units
+    (head_v2.max_hidden). This check read every head as linear, so it refused
+    each format-2 proof at collection (found 2026-12-11)."""
     from fugal_subnet.head_odds import check_head_bounds
 
     try:
-        head = _load_head_for(protocol_version, head_bytes)
+        if v2_rules and int(protocol_version) >= 4:
+            from fugal_subnet.head_eval import load_head_v4
+            head = load_head_v4(head_bytes, v2_rules=True, hidden_max=hidden_max)
+            if head.mlp is not None:
+                return None     # format 2: head_v2.validate bounded every array
+        else:
+            head = _load_head_for(protocol_version, head_bytes)
         check_head_bounds(head.W, head.b)
     except Exception as e:  # noqa: BLE001 - miner input: a verdict, never a raise
         return str(e)
@@ -1943,14 +1955,17 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                         explore_map=mine,
                         slice_gold={**slice_gold,
                                     **{q: gold_answers[q] for q in mine if q in gold_answers}})
+                from fugal_subnet import head_v2 as _hv2
                 checked = _check_response(
                     uid, responses[uid], hotkey_ss58,
                     chain_commitments.get(hotkey_ss58, ("", 0)),
                     registration_block_of(metagraph, uid), uid_checks,
                 )
                 if (checked.status == "valid" and protocol_version >= 3
-                        and (why_not := _head_within_bounds(checked.head_bytes,
-                                                            protocol_version))):
+                        and (why_not := _head_within_bounds(
+                            checked.head_bytes, protocol_version,
+                            v2_rules=_hv2.active(epoch_index, v511_block),
+                            hidden_max=_hv2.max_hidden(epoch_index, v53_block)))):
                     logger.warning("UID %d proof rejected: %s", uid, why_not)
                     checked = _Checked("invalid", checked.seniority,
                                        commit_block=checked.commit_block)

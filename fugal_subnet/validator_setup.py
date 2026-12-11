@@ -80,6 +80,14 @@ SUPERSEDED_COMPOSES: dict[str, str] = {
 }
 
 FINNEY_DEFAULT_ARCHIVE = "wss://archive.chain.opentensor.ai:443"
+
+
+def finney_default_archives() -> list[str]:
+    """Finney's default archive endpoints, tried in order: OpenTensor's, then an
+    independent public one (2026-12-11: OpenTensor's archive fell hours behind the
+    chain and every miner's pinned reads failed). chain_reads skips one whose head
+    has not reached the block read. Operational: nothing scored reads it."""
+    return [FINNEY_DEFAULT_ARCHIVE, "wss://bittensor-finney.api.onfinality.io/public-ws"]
 FINNEY_DEFAULT_FALLBACK = "wss://entrypoint-finney.opentensor.ai:443"
 
 _FROZEN = re.compile(r"app-compose\.frozen-(?P<tag>.+)-(?P<net>finney|test)\.json$")
@@ -339,7 +347,7 @@ def default_endpoints(network: str | None, archive: list[str], fallback: list[st
         return archive, fallback, False
     changed = False
     if not archive:
-        archive, changed = [FINNEY_DEFAULT_ARCHIVE], True
+        archive, changed = finney_default_archives(), True
     if not fallback:
         fallback, changed = [FINNEY_DEFAULT_FALLBACK], True
     return archive, fallback, changed
@@ -488,7 +496,8 @@ def ready_line(*, entries: int, newest: str, v3: str, archive: bool, collateral:
         missing.append(f"v3 inputs {v3[7:] or 'failed'}: run `.venv/bin/python -m "
                        "fugal_subnet.embeddings_file fetch`")
     if not archive:
-        missing.append(f"no archive endpoint: set FUGAL_ARCHIVE_ENDPOINTS={FINNEY_DEFAULT_ARCHIVE}")
+        missing.append("no archive endpoint: set FUGAL_ARCHIVE_ENDPOINTS="
+                       + ",".join(finney_default_archives()))
     if collateral is False:
         missing.append("DCAP collateral endpoint did not answer: check FUGAL_PCCS_URL "
                        "(default https://pccs.phala.network)")

@@ -59,8 +59,8 @@ def archive_endpoints(subtensor) -> list[str]:
 
     urls = [u for u in (getattr(config, "ARCHIVE_ENDPOINTS", None) or []) if u]
     if not urls and getattr(subtensor, "network", None) == "finney":
-        from fugal_subnet.validator_setup import FINNEY_DEFAULT_ARCHIVE
-        urls = [FINNEY_DEFAULT_ARCHIVE]
+        from fugal_subnet.validator_setup import finney_default_archives
+        urls = finney_default_archives()
     return urls[:_max_archives]
 
 
@@ -81,6 +81,16 @@ def _connection(url: str):
 
             conn = _connections[url] = bt.Subtensor(network=url)
         return conn
+
+
+def _head_before(conn, block: int):
+    """The archive's head when it is below `block`, else None (also None when the
+    head cannot be read: the read itself then decides)."""
+    try:
+        head = int(conn.get_current_block())
+    except Exception:  # noqa: BLE001 - unknown head: let the read try
+        return None
+    return head if head < block else None
 
 
 def pinned(subtensor, block, read, *, what: str = "chain read", refused=None):
@@ -107,7 +117,14 @@ def pinned(subtensor, block, read, *, what: str = "chain read", refused=None):
     errors = []
     for url in urls:
         try:
-            got = read(_connection(url))
+            conn = _connection(url)
+            behind = _head_before(conn, int(block))
+            if behind is not None:
+                # A lagging archive answers a block it has not reached with its own
+                # newest state, not an error (2026-12-11), so it is skipped, never read.
+                errors.append(f"{_where(url)}: behind (head {behind})")
+                continue
+            got = read(conn)
         except Exception as e:  # noqa: BLE001 - the next endpoint, then reported
             errors.append(f"{_where(url)}: {type(e).__name__}")
             continue

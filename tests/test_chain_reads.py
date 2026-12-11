@@ -110,3 +110,36 @@ def test_an_owner_read_answering_the_zero_account_is_read_from_the_archive(monke
 
     assert validator.resolve_burn_uid(Chain(owner=ZERO), 70, 5, Mg(), live=True) == 1
     assert archive.calls == [("owner", 5)]
+
+
+class Lagging(Chain):
+    """An archive whose head is below the block read: it would answer with its own
+    newest state, so it must be skipped."""
+    def __init__(self, head, **kw):
+        super().__init__(**kw)
+        self.head = head
+
+    def get_current_block(self):
+        return self.head
+
+
+def test_an_archive_behind_the_block_is_skipped_for_the_next(monkeypatch):
+    stale = Lagging(head=9_000, rows=(("5Stale", "b" * 64),))
+    fresh = Lagging(head=20_000)
+    _archives(monkeypatch, stale, fresh)
+    got = commitments.get_commitments_with_blocks(Chain(fail=RuntimeError(FINNEY_WORDING)), 70,
+                                                  block=10_000)
+    assert list(got) == ["5Hk"] and not stale.calls and fresh.calls
+
+
+def test_every_archive_behind_raises_the_node_error(monkeypatch):
+    _archives(monkeypatch, Lagging(head=9_000), Lagging(head=9_500))
+    with pytest.raises(RuntimeError, match="discarded"):
+        commitments.get_commitments_with_blocks(Chain(fail=RuntimeError(FINNEY_WORDING)), 70,
+                                                block=10_000)
+
+
+def test_finney_tries_two_independent_archives_by_default():
+    from fugal_subnet.validator_setup import finney_default_archives
+    assert len(set(finney_default_archives())) == 2
+    assert chain_reads.archive_endpoints(Chain()) == finney_default_archives()

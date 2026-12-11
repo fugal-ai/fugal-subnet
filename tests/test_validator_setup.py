@@ -43,7 +43,7 @@ def test_a_superseded_compose_is_never_approved_from_the_code():
 
 def test_the_newest_finney_compose_is_v060_and_the_v050_one_stays_approved():
     names = [n for _, n in vs.frozen_compose_entries("finney")]
-    assert names[-1] == "app-compose.frozen-2026-12-10b-finney.json"
+    assert names[-1] == "app-compose.frozen-2026-12-11-finney.json"
     # v0.5.0 miners (image-v2026.11.17b) stay approved until they re-provision.
     assert "app-compose.frozen-2026-11-17b-finney.json" in names
 
@@ -80,7 +80,7 @@ def test_every_code_entry_parses_as_a_live_entry():
 
 def test_finney_defaults_the_archive_and_fallback_endpoints():
     a, f, changed = vs.default_endpoints("finney", [], [])
-    assert a == [vs.FINNEY_DEFAULT_ARCHIVE] and f == [vs.FINNEY_DEFAULT_FALLBACK] and changed
+    assert a == vs.finney_default_archives() and f == [vs.FINNEY_DEFAULT_FALLBACK] and changed
     a, f, changed = vs.default_endpoints("finney", ["wss://mine"], ["wss://fb"])
     assert a == ["wss://mine"] and f == ["wss://fb"] and not changed
     a, f, changed = vs.default_endpoints("test", [], [])
@@ -96,8 +96,8 @@ def test_prepare_updates_the_running_config_in_place(monkeypatch):
     same_list = config.TEE_APPROVED_MEASUREMENTS
     summary = vs.prepare("finney")
     assert same_list is config.TEE_APPROVED_MEASUREMENTS and same_list
-    assert config.ARCHIVE_ENDPOINTS == [vs.FINNEY_DEFAULT_ARCHIVE]
-    assert summary["newest"] == "app-compose.frozen-2026-12-10b-finney.json"
+    assert config.ARCHIVE_ENDPOINTS == vs.finney_default_archives()
+    assert summary["newest"] == "app-compose.frozen-2026-12-11-finney.json"
     assert summary["entries"] == len(same_list) and summary["archive"]
 
 
@@ -184,9 +184,9 @@ def test_a_finney_validator_on_its_own_node_gets_the_release_entries(monkeypatch
     out = vs.apply_for_chain(config.FINNEY_GENESIS_HASH, url)
     want = f"{BASE}:{_hash('app-compose.frozen-2026-11-17b-finney.json')}"
     assert want in config.TEE_APPROVED_MEASUREMENTS
-    assert out["newest"] == "app-compose.frozen-2026-12-10b-finney.json"
+    assert out["newest"] == "app-compose.frozen-2026-12-11-finney.json"
     assert out["endpoints_changed"]
-    assert config.ARCHIVE_ENDPOINTS == [vs.FINNEY_DEFAULT_ARCHIVE]
+    assert config.ARCHIVE_ENDPOINTS == vs.finney_default_archives()
 
 
 def test_a_local_chain_gets_no_entries_from_the_code(monkeypatch):

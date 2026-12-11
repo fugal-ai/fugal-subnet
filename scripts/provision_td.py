@@ -132,6 +132,19 @@ def head_protocols(head_bytes: bytes) -> list[int]:
             ok.append(4)
     except Exception:  # noqa: BLE001 - any refusal means "not this protocol"
         pass
+    # Protocol v5 (v5.1.1+ format-2 hidden-layer heads up to v5.3's 128-unit
+    # limit, or linear heads keyed only to the v5.2 reseed): checked when the
+    # head did not already pass the v4 seed check.
+    if 4 not in ok:
+        try:
+            from fugal_subnet import head_v2, menu_state
+            from fugal_subnet.head_eval import v4_head_verdict
+
+            if v4_head_verdict(head_bytes, menu_state.reseed_state(1),
+                               v2_rules=True, hidden_max=head_v2.HIDDEN_MAX_V5_3) is None:
+                ok.append(5)
+        except Exception:  # noqa: BLE001 - any refusal means "not this protocol"
+            pass
     return ok
 
 
@@ -351,8 +364,8 @@ def main() -> int:
         head = f.read()
     protocols = head_protocols(head)  # refuse to push a head every validator would reject
     if not protocols:
-        raise SystemExit(f"{args.head} cannot enter the benchmark under protocol v1, v2, v3 "
-                         "or v4 (a legacy head, or one built against another manifest or "
+        raise SystemExit(f"{args.head} cannot enter the benchmark under protocol v1-v5 "
+                         "(a legacy head, or one built against another manifest or "
                          "menu); every validator would refuse it. Rebuild it with "
                          "scripts/train_head.py.")
 

@@ -49,3 +49,30 @@ def test_a_v4_head_can_be_pushed():
 
     assert td.head_protocols(_head(list(ms.load_seed().ids()), seed=1)) == [4]
     assert td.head_protocols(_head(["lab-z/not-on-the-seed"], seed=1)) == []
+
+
+def test_a_v5_format2_head_up_to_128_can_be_pushed():
+    """Format-2 hidden-layer heads up to v5.3's 128-unit limit pass the
+    pre-push check as protocol v5; heads over 128 units are refused."""
+    from fugal_subnet import epoch_embeddings, head_v2
+    from fugal_subnet import menu_state as ms
+
+    ids = list(ms.reseed_state(1).ids())[:4]
+    d = epoch_embeddings.DIM
+
+    def _mlp(h: int) -> bytes:
+        z = head_v2.make_head_v2(
+            np.zeros((h, d), dtype=np.float32),
+            np.zeros(h, dtype=np.float32),
+            np.zeros((len(ids), h), dtype=np.float32),
+            np.zeros(len(ids), dtype=np.float32),
+            ids, "t", 10.0,
+            hidden_max=max(h, head_v2.HIDDEN_MAX),
+        )
+        buf = io.BytesIO()
+        np.savez(buf, **z)
+        return buf.getvalue()
+
+    assert td.head_protocols(_mlp(64)) == [5]
+    assert td.head_protocols(_mlp(128)) == [5]
+    assert td.head_protocols(_mlp(129)) == []

@@ -247,10 +247,8 @@ the release's entries and default endpoints follow the chain's genesis hash.
 
 - **Upgrade at least 3 epochs before the block** (the first v5.5 exam is built two epochs
   ahead). `git pull` and restart; no environment change is needed.
-- **A second backbone.** From two epochs before the block exams are embedded on routing
-  backbone v2 (the merged routing LoRA), downloaded at its pinned revision and checked by
-  hash. The READY line's backbone check covers both; `FUGAL_BACKBONE_V2` may name a local
-  copy. Allow about 1.5 GB more disk; memory use per exam is unchanged.
+- **No new backbone.** A second routing backbone is built into the release but off; exams
+  are embedded on the current one, as before.
 - From the block: answers capped at 2,048 tokens, exams up to 640 calls per hotkey, the seat
   restarts empty, and only miner images whose compose sets `FUGAL_V5_5_BLOCK` are approved.
 

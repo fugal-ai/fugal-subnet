@@ -128,7 +128,8 @@ def proof_backbones(epoch: int | None, v55_block: int | None) -> tuple | None:
     2026-12-13): v1 or v2 from the epoch before v5.5's first epoch R (so a miner that moves
     to a v2 head at the boundary keeps serving, and an operator on a v1 head keeps voting),
     None before it: the reader's default, v1 alone, byte for byte as before."""
-    if epoch is None or v55_block is None:
+    from fugal_subnet import config
+    if epoch is None or v55_block is None or not config.ROUTING_BACKBONE_V2_AT_V5_5:
         return None
     from fugal_subnet import v5_rules
     from fugal_subnet.vendor import success_contract as contract
@@ -144,9 +145,9 @@ def pick_backbone(epoch: int | None, v55_block: int | None):
     when a spec is built at epoch `epoch`: v2 from v5.5's first epoch R, v1 before. A head on
     the other backbone does not load for picks, so it never contends (it may still prove:
     proof_backbones)."""
+    from fugal_subnet import config
     from fugal_subnet.vendor import success_contract as contract
-
-    if epoch is not None and v55_block is not None:
+    if epoch is not None and v55_block is not None and config.ROUTING_BACKBONE_V2_AT_V5_5:
         from fugal_subnet import v5_rules
         if v5_rules.active(int(epoch), v55_block, name="v5.5"):
             return contract.BACKBONE_V2

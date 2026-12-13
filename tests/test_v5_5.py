@@ -33,6 +33,13 @@ def world55(world, monkeypatch):  # noqa: F811  (the imported fixture, requested
     return world
 
 
+@pytest.fixture
+def bb2_on(monkeypatch):
+    """Routing backbone v2 switched on (this release ships it off:
+    config.ROUTING_BACKBONE_V2_AT_V5_5 = False); the machinery a later release enables."""
+    monkeypatch.setattr(config, "ROUTING_BACKBONE_V2_AT_V5_5", True)
+
+
 def _head(models, backbone=V1):
     z = dict(W=np.full((len(models), 1024), 0.01, np.float32),
              b=np.zeros(len(models), np.float32), models=np.asarray(list(models)),
@@ -97,7 +104,7 @@ def test_the_head_writers_name_their_backbone():
 # --- which backbone, when -------------------------------------------------------------------
 @pytest.mark.parametrize("epoch, proof, pick", [
     (R - 2, None, V1), (R - 1, (V1, V2), V1), (R, (V1, V2), V2), (R + 9, (V1, V2), V2)])
-def test_proof_and_pick_backbones(epoch, proof, pick):
+def test_proof_and_pick_backbones(bb2_on, epoch, proof, pick):
     assert head_v2.proof_backbones(epoch, B55) == proof
     assert head_v2.pick_backbone(epoch, B55) is pick
     assert head_v2.proof_backbones(epoch, None) is None
@@ -127,7 +134,8 @@ def test_the_profile_caps_answers_from_the_block():
 
 @pytest.mark.parametrize("epoch, ok_v1, ok_v2, budget", [
     (R - 2, True, False, None), (R - 1, True, True, None), (R, True, True, 2048)])
-def test_the_td_and_the_validator_agree_across_the_block(world55, epoch, ok_v1, ok_v2, budget):
+def test_the_td_and_the_validator_agree_across_the_block(world55, bb2_on, epoch, ok_v1, ok_v2,
+                                                        budget):
     from fugal_subnet.tee import verify
     from neurons import miner
     menu = mf.state(epoch=epoch)
@@ -250,7 +258,7 @@ def test_an_image_without_the_v5_5_block_is_cut_at_r():
 
 
 # --- the exam's embeddings are computed on the pick backbone -------------------------------
-def test_the_embedder_asks_for_the_spec_epochs_backbone(monkeypatch):
+def test_the_embedder_asks_for_the_spec_epochs_backbone(bb2_on, monkeypatch):
     from fugal_subnet import epoch_embeddings as ee
     seen = []
     monkeypatch.setattr(ee, "compute", lambda texts, backbone_v=None: (
@@ -268,3 +276,36 @@ def test_backbone_v2_refuses_to_load_while_unpublished():
         pytest.skip("backbone v2 is published in this tree")
     with pytest.raises(ValueError, match="not published"):
         backbone.resolve_backbone_dir(backbone=V2)
+
+
+# --- as shipped: backbone v2 off, every head read on v1 exactly as before -----------------
+def test_backbone_v2_ships_off():
+    assert config.ROUTING_BACKBONE_V2_AT_V5_5 is False
+    for e in (R - 2, R - 1, R, R + 50):
+        assert head_v2.proof_backbones(e, B55) is None
+        assert head_v2.pick_backbone(e, B55) is V1
+
+
+@pytest.mark.parametrize("epoch", [R - 1, R, R + 3])
+def test_as_shipped_the_td_and_validator_read_v1_heads_only(world55, epoch):
+    from fugal_subnet.tee import verify
+    from neurons import miner
+    menu = mf.state(epoch=epoch)
+    v4 = SimpleNamespace(challenge=None, inputs_for=lambda e: SimpleNamespace(challenge=None),
+                         menu=lambda: menu)
+    session = miner._v5_session(None, netuid=2, v4_session=v4, first_epoch=E51 - 100,
+                                blocks_per_epoch=BPE, hotkey="hk", genesis=GENESIS,
+                                read_spec=lambda e: None, pool=list(world55.stored))
+    session.exam = lambda e: None
+    td = session.inputs_for(epoch)
+    exp = verify.expected_v5(menu, epoch=epoch, nonce=b"\x01" * 32,
+                             pool=_inputs(world55).eras.pool(epoch), hotkey="hk",
+                             v511_block=B51, v53_block=B54, v55_block=B55)
+    assert td.head_backbones is None and exp.v4.head_backbones is None
+    assert td.answer_budget == (2048 if epoch >= R else None)
+    v1, v2 = _head(menu.ids(), V1), _head(menu.ids(), V2)
+    for backbones in (td.head_backbones, exp.v4.head_backbones):
+        assert head_eval.v4_head_verdict(v1, menu, v2_rules=True, backbones=backbones) is None
+        assert head_eval.v4_head_verdict(v2, menu, v2_rules=True, backbones=backbones)
+    from neurons import miner as m
+    assert m._head_backbones(B55) is None

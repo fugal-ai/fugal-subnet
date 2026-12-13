@@ -62,6 +62,7 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         # v0.16.0: protocol v5.5 from this block (backbone v2, the answer budget, the wider
         # exam, the clean seat)
         "FINNEY_V5_5_BLOCK", "ANSWER_BUDGET_V5_5", "EXAM_CALLS_PER_HOTKEY_V5_5",
+        "ROUTING_BACKBONE_V2_AT_V5_5",
         # v5.1's seat: the minimum paired questions and the reverted heads kept
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         # v5.1: the plausibility test's noise floor (v5_epoch.implausible)

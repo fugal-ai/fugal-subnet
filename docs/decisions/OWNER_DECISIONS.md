@@ -54,6 +54,7 @@ fugal_subnet.menu_state.MENU_CAP = 64
 # Protocol v5.5 (decided 2026-12-13, v0.16.0): RouterArena's answer limit and the wider exam
 fugal_subnet.config.ANSWER_BUDGET_V5_5 = 2048
 fugal_subnet.config.EXAM_CALLS_PER_HOTKEY_V5_5 = 640
+fugal_subnet.config.ROUTING_BACKBONE_V2_AT_V5_5 = False
 PENDING fugal_subnet.config.FINNEY_V5_5_BLOCK = 0
 ```
 
@@ -90,7 +91,7 @@ PENDING fugal_subnet.config.FINNEY_V5_5_BLOCK = 0
 | 2026-12-04 | **Pricing:** RouterArena's rule; our validator reads the public price list. | Rank routers as RouterArena does: its formula (already) and its pricing rule. Supersedes "OpenRouter's list price, as the menu publishes it" of 2026-11-29. | locked (v5.2) |
 | 2026-12-04 | Rejected (not doing): held-back, AI-written or code-computed questions; a new router design; reusing old grades; notes to miners or other validators now. | One last, lean update in which each part does one job. | locked |
 | 2026-12-13 | **RouterArena's answer limit.** From the v5.5 block every exam and coverage call asks for at most 2,048 completion tokens, reasoning included (`ANSWER_BUDGET_V5_5`, task profile `arena-v5.5`); an entry whose own limit is lower keeps it. | RouterArena grades every model at `max_tokens` 2048; grading at each model's own limit (up to 131,072) favoured long reasoners, so a router that wins one board did not win the other. Supersedes "There is no global answer cap" of 2026-12-01. | locked (v5.5) |
-| 2026-12-13 | **Routing backbone v2.** From the v5.5 block heads are read on Qwen3-0.6B with a routing LoRA merged into its weights (same architecture, tokenizer, prompt, 2,048-token limit and pooling; public weights pinned by revision and file hashes). A head on the old backbone still proves and referees but is not loaded for picks, so it cannot contend. | The merged backbone is what lifted the owner's router to first place on RouterArena (77.26, local run); the subnet's champion and the product should run the same encoder. | locked (v5.5) |
+| 2026-12-13 | **Routing backbone v2: built, pinned, off.** Qwen3-0.6B with a routing LoRA merged into its weights (`fugal-ai/qwen3-0.6b-routing-v1`, pinned by revision and file hashes) is in the head contract, but v5.5 ships it off (`ROUTING_BACKBONE_V2_AT_V5_5 = False`): heads are read on v1 at every epoch, as before. A later release turns it on with its own block once a head on v2 shows a provable gain on `route_text`. | Measured the same day on `route_text` (the text the exam's picks use), the LoRA head was the best single model alone (+0.02 [-0.15, +0.11]); its RouterArena gain came from templated input the subnet does not use. Switching every head's backbone would cost miners their heads for no measured gain. | locked (v5.5) |
 | 2026-12-13 | **A wider exam.** From the v5.5 block each verified hotkey makes up to 640 exam calls an epoch (`EXAM_CALLS_PER_HOTKEY_V5_5`, was 320). | A seat comparison reaches its 1,000 paired questions about twice as soon. Calls are capped at 2,048 tokens, so each costs less than before. | locked (v5.5) |
 
 ## The v5 seat and pay

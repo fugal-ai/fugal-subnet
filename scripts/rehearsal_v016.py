@@ -12,13 +12,13 @@ real `v5_node.V5Node`s, across v5.5's block (F):
 - a SHADOW without it (what v0.15.0 computes), up to the epoch whose reveal publishes the
   spec of F (F - SPEC_LAG), where it must part.
 
-One miner ("lin") moves to a head on routing backbone v2 at F - 1 (the first epoch a v2 head
-may prove); the others keep their v1 heads. It checks: until F - SPEC_LAG every reveal and
-weight vector is the shadow's byte for byte; root and follower agree every epoch; at F the
-seat is cleared; the B* table reads nothing from F and F + 1; specs built from F carry picks
-only for the v2 head; every spec's per-hotkey load is within the epoch's budget (640 from
-F's exam); the TD's session asks for 2,048 tokens from F and accepts a v2 head from F - 1,
-as the validator's expectation does.
+This release ships routing backbone v2 OFF (config.ROUTING_BACKBONE_V2_AT_V5_5 = False), and
+the rehearsal runs as shipped: every miner keeps its v1 head. It checks: until F - SPEC_LAG
+every reveal and weight vector is the shadow's byte for byte; root and follower agree every
+epoch; at F the seat is cleared; the B* table reads nothing from F and F + 1; v1 heads keep
+their picks after F; every spec's per-hotkey load is within the epoch's budget (640 from F's
+exam); the TD asks for 2,048 tokens from F; the TD and the validator accept v1 heads and
+refuse a v2 head on both sides of F (backbone v2 off).
 
 SHORTENED FOR THE REHEARSAL, in process only, and restored afterwards: rehearsal_v013's.
 """
@@ -115,10 +115,6 @@ def run(t) -> None:
             v1_raw, v2_raw = mover.raw, _as_v2(mover.raw)
             v1_head = mover.head
             for e in range(A, LAST + 1):
-                if e == F - 1:              # the first epoch a v2 head proves
-                    mover.raw = v2_raw
-                    mover.head = R13.hashlib.sha256(v2_raw).hexdigest()
-                    mover.commit_block = (F - 1) * BPE + 5
                 pool_e = validator._v5_era(inputs, e).pool
                 spec_root = w.root.exam_for(e)
                 proofs = w.proofs(e, spec_root[0], pool_e)
@@ -151,18 +147,13 @@ def run(t) -> None:
     t.check("the B* table reads nothing from F and F + 1, and F + 2's exam from F + 2",
             tables[F] == {} and tables[F + 1] == {} and bool(tables[F + 2]),
             f"entries: {[len(x) for x in tables.values()]}")
-    v2_head = mover.head
     late = [Rl[e]["spec"] for e in range(F, LAST - 1) if Rl[e]["spec"] is not None]
     early = [Rl[e]["spec"] for e in range(A, F - 1) if Rl[e]["spec"] is not None]
-    t.check("specs built from F carry picks only for the v2 head; before, for v1 heads",
-            bool(late) and all(set(s.picks) <= {v2_head} for s in late)
-            and any(v2_head in s.picks for s in late)
-            and all(v2_head not in s.picks for s in early)
+    t.check("backbone v2 off: v1 heads keep their picks after F, as before it",
+            bool(late) and any(v1_head in s.picks for s in late)
             and any(v1_head in s.picks for s in early),
-            f"{len(late)} specs from F, {len(early)} before; v2 {v2_head[:8]} v1 {v1_head[:8]}; "
-            f"late picks {[sorted(h[:8] for h in s.picks) for s in late]}; "
-            f"late questions {[len(s.questions) for s in late]}; "
-            f"early has v1 {sum(v1_head in s.picks for s in early)}")
+            f"{len(late)} specs from F with v1 picks in {sum(v1_head in s.picks for s in late)}; "
+            f"questions {[len(s.questions) for s in late]}")
 
     def max_load(s):
         load = {}
@@ -191,14 +182,13 @@ def run(t) -> None:
             b = head_eval.v4_head_verdict(raw, menu, v2_rules=True,
                                           backbones=exp.v4.head_backbones) is None
             ok[(e, name)] = (a, b)
-    want = {(F - 2, "v1"): (True, True), (F - 2, "v2"): (False, False),
-            (F - 1, "v1"): (True, True), (F - 1, "v2"): (True, True),
-            (F, "v1"): (True, True), (F, "v2"): (True, True)}
-    t.check("the TD and the validator accept the same heads: v2 from F - 1, v1 throughout",
-            ok == want, str(ok))
-    t.check("the pick backbone is v2 from F, v1 before",
+    want = {(e, "v1"): (True, True) for e in (F - 2, F - 1, F)}
+    want.update({(e, "v2"): (False, False) for e in (F - 2, F - 1, F)})
+    t.check("backbone v2 off: the TD and the validator accept v1 heads and refuse a v2 head, "
+            "on both sides of F", ok == want, str(ok))
+    t.check("the pick backbone is v1 at every epoch (backbone v2 off)",
             head_v2.pick_backbone(F - 1, F_BLOCK) is contract.BACKBONE_V1
-            and head_v2.pick_backbone(F, F_BLOCK) is contract.BACKBONE_V2)
+            and head_v2.pick_backbone(F, F_BLOCK) is contract.BACKBONE_V1)
 
 
 def main(argv=None) -> int:

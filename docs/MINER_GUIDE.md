@@ -263,11 +263,8 @@ container inside a confidential VM.
    compose sets `FUGAL_V5_5_BLOCK` are approved; an older image's proofs are refused.
 2. **Calls are capped at 2,048 completion tokens** (RouterArena's limit), reasoning
    included. Long reasoners will truncate more often; route accordingly.
-3. **Routing backbone v2.** From the block heads are picked on the merged routing backbone
-   (`success_contract.BACKBONE_V2`). A head fit on the old backbone keeps proving and
-   refereeing (you keep your votes), but it cannot contend for the seat. Refit on v2:
-   `scripts/train_head.py --v5 --backbone v2 --matrix <your matrix> --models <ids>`.
-   A v2 head is accepted from the epoch before the block, so you can switch at the boundary.
+3. **Your head is unchanged.** Heads stay on the current backbone; a second backbone is
+   built into the release but off. No refit is needed.
 4. **The exam doubles** (up to 640 exam calls per hotkey per epoch). Capped calls cost less
    each; budget for roughly the same spend or less.
 5. **The seat starts empty at the block** and is decided only on exams from two epochs

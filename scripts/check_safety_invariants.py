@@ -106,9 +106,10 @@ POOL_V5_DATA_SHA256 = {
 #                pay unchanged, no private reserve)
 #   82587805...  2026-12-02, no format-2 trial (HEAD_V2_TRIAL_EPOCHS 40 -> 0)
 #   9ade1625...  2026-12-04: v5.2 decisions (owner-approved plan)
-#   1e73d9d7...  2026-12-13: v5.5 decisions (owner-approved plan: 2048 answer limit,
-#                backbone v2, 640 exam calls, clean seat, 4-epoch lead)
-OWNER_DECISIONS_SHA256 = "1e73d9d7a48db85bcc05f020b82a2d18fec50889462931d9ab2bbe63cabd0d59"
+#   dbb50052...  2026-12-13: v5.5 decisions (owner-approved plan: 2048 answer limit,
+#                640 exam calls, clean seat, 4-epoch lead; backbone v2 built but off
+#                after the route_text measurement, owner's OK the same day)
+OWNER_DECISIONS_SHA256 = "dbb500520592fa2a8371a70b4105f0858ae74f4e073319ec55a3a7bc94a7e5ce"
 OWNER_DECISIONS_PATH = ROOT / "docs" / "decisions" / "OWNER_DECISIONS.md"
 
 # The price table is the consensus cost denominator: every validator prices

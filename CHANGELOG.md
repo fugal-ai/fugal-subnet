@@ -14,14 +14,12 @@ block every epoch replays exactly as published.
   `arena-v5.5`), as RouterArena grades. An entry whose own limit is lower keeps it. Before
   it each call asked for its entry's own limit (65,536 to 131,072 on the live menu).
   `HARNESS_MAX_TOKENS` (16,384) is unchanged: v5 never read it.
-- **Routing backbone v2.** Heads are read on Qwen3-0.6B with a routing LoRA merged into its
-  weights (`success_contract.BACKBONE_V2`: same architecture, tokenizer, prompt, 2,048-token
-  input limit and pooling; public weights pinned by revision and file hashes). From the epoch
-  before the block a head may name backbone v1 or v2 to prove; from the block only a v2 head
-  is loaded for picks and the exam's embeddings are computed on v2. A v1 head keeps proving
-  and refereeing but cannot contend for the seat. Validators need both backbones from two
-  epochs before the block (`FUGAL_BACKBONE_V2` may name a local copy of v2).
-  `scripts/train_head.py --v5 --backbone v2` fits a head on it.
+- **Routing backbone v2: built, off.** The head contract carries a second backbone
+  (`success_contract.BACKBONE_V2`, Qwen3-0.6B with a merged routing LoRA, pinned by revision
+  and hashes) and every reader can be told which backbones it accepts, but this release ships
+  it off (`config.ROUTING_BACKBONE_V2_AT_V5_5 = False`): heads stay on v1 at every epoch and
+  nothing about heads changes. `scripts/train_head.py --v5 --backbone v2` can fit a head on it
+  for offline measurement.
 - **A wider exam.** From the block each verified hotkey makes up to 640 exam calls an epoch
   (`EXAM_CALLS_PER_HOTKEY_V5_5`, was 320), so a seat comparison reaches 1,000 paired
   questions about twice as soon.

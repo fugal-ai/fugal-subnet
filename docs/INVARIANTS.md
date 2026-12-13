@@ -6940,7 +6940,9 @@ and a v5 TD answers a v5.1 spec exactly.
 
 ### I1/I3/I8 — v5.5: backbone v2, the 2048 answer limit, the wider exam, a clean seat (v0.16.0)
 
-Owner decision 2026-12-13 (docs/decisions/OWNER_DECISIONS.md). `config.v5_5_block`
+Owner decision 2026-12-13 (docs/decisions/OWNER_DECISIONS.md). **As shipped, item 2 is off**
+(`config.ROUTING_BACKBONE_V2_AT_V5_5 = False`): both selectors return v1 at every epoch, so
+heads are read exactly as before v5.5; the rest applies from the block. `config.v5_5_block`
 (`FINNEY_V5_5_BLOCK`, None until a release sets it; never without a v5.4 block, and at or
 after it); R is its first epoch. Before R every rule below is off and every epoch replays
 as published (checked by `tests/test_v5_5.py` against the legacy seat digest).

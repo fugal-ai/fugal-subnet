@@ -1440,7 +1440,8 @@ def _head_backbones(v55_block):
     """The backbones a head file may name on this chain: v1 and v2 with a v5.5 block (a v2
     head proves from the epoch before its first epoch; a v1 head keeps proving but is not
     loaded for picks from it), None (v1 alone) without."""
-    if v55_block is None:
+    from fugal_subnet import config as cfg
+    if v55_block is None or not cfg.ROUTING_BACKBONE_V2_AT_V5_5:
         return None
     from fugal_subnet.vendor import success_contract as contract
     return (contract.BACKBONE_V1, contract.BACKBONE_V2)
@@ -2304,7 +2305,7 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=No
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
         _head = load_head_v4(head_data, v2_rules=rules, hidden_max=max_h, backbones=bbs)
-        if v55_block is not None:
+        if bbs is not None:     # backbone v2 is on (config.ROUTING_BACKBONE_V2_AT_V5_5)
             from fugal_subnet.vendor import success_contract as _sc
             if _sc.backbone_of_head(_head.success, bbs).version == 1:
                 click.echo(f"WARNING: this head was fit on routing backbone v1. From protocol "

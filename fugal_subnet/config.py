@@ -2023,6 +2023,14 @@ if _v5_5:
         V5_5_BLOCK_ENV = int(_v5_5)
     else:
         V5_5_BLOCK_MALFORMED = _v5_5
+# v5.5 (owner decision 2026-12-13, revised the same day): routing backbone v2 is built and
+# pinned (success_contract.BACKBONE_V2) but OFF. Measured on route_text, the text v5 picks
+# are made on, the LoRA-merged head was the best single entry alone (+0.02 [-0.15, +0.11]),
+# so switching every head's backbone would gain nothing measured. While False,
+# head_v2.proof_backbones is None (v1 alone) and pick_backbone is v1 at every epoch, exactly
+# as before v5.5. A later release turns it on with its own block once a head on v2 shows a
+# provable gain on route_text.
+ROUTING_BACKBONE_V2_AT_V5_5 = False
 # v5.5: RouterArena's answer limit (its llm_inference asks max_tokens=2048), for every v5.5
 # exam and coverage call, reasoning included. An entry whose own limit is lower keeps it.
 ANSWER_BUDGET_V5_5 = 2048

@@ -660,7 +660,7 @@ _V5_NAMES["fugal_subnet.exam_v5"] += ("ORDER_SPAN_V5_4", "_PPM")
 # backbone; before the v5.5 block every reader accepts v1 alone, so a v4 epoch reads none).
 _V5_NAMES["fugal_subnet.config"] += ("FINNEY_V5_5_BLOCK", "V5_5_BLOCK_ENV",
                                      "V5_5_BLOCK_MALFORMED", "ANSWER_BUDGET_V5_5",
-                                     "EXAM_CALLS_PER_HOTKEY_V5_5")
+                                     "EXAM_CALLS_PER_HOTKEY_V5_5", "ROUTING_BACKBONE_V2_AT_V5_5")
 _V5_NAMES["fugal_subnet.validator_setup"] += ("V5_5_COMPOSE_VARIABLE",)
 _V5_NAMES["fugal_subnet.vendor.success_contract"] = (
     "MODEL_ID_V2", "REVISION_V2", "PROFILE_V2", "BACKBONE_FILES_V2", "PROFILE_ID_V2",
@@ -906,7 +906,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # v5.1.1 block, registered by consensus_v5)
     # and (v0.13.0) POOL_V5_URL (where the stored v5 pool is downloaded from:
     # operational, verified against the pinned manifests; v5 only)
-    "fugal_subnet.config": ("1018234c920c1655", "2b9b61905b4c5c4f"),  # v0.16.0: FINNEY_V5_5_BLOCK, ANSWER_BUDGET_V5_5, EXAM_CALLS_PER_HOTKEY_V5_5 (v5 only), BACKBONE_MODEL_V2 (operational)
+    "fugal_subnet.config": ("5d5d015b8e3b2091", "2b9b61905b4c5c4f"),  # v0.16.0: FINNEY_V5_5_BLOCK, ANSWER_BUDGET_V5_5, EXAM_CALLS_PER_HOTKEY_V5_5, ROUTING_BACKBONE_V2_AT_V5_5 (v5 only), BACKBONE_MODEL_V2 (operational)
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by

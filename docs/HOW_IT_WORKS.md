@@ -247,8 +247,7 @@ An epoch is 360 blocks, about 72 minutes. In each one:
 
 - Every model call in the exam asks for at most 2,048 completion tokens, as RouterArena
   grades, so the subnet and RouterArena rank routers on the same answers.
-- Routers read questions through routing backbone v2 (Qwen3-0.6B with a routing LoRA merged
-  in, public and pinned). Heads fit on the old backbone still referee but cannot win the seat.
+- Routers read questions exactly as before (a second backbone is built but off).
 - Exams can be twice as large (640 calls per miner), and the seat starts empty at the block.
 
 ## 6. The seat

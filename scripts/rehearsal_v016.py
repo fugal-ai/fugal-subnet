@@ -49,6 +49,9 @@ H_BLOCK, D_BLOCK, F_BLOCK = H * BPE, D * BPE, F * BPE
 SHADOW_TO = F - v5_epoch.SPEC_LAG
 LAST = F + 10
 MOVER = "lin"
+# The doubled exam (640 calls) uses questions up about twice as fast as v0.15.0's world
+# allowed for: enough added questions that specs past F still have unused ones to draw.
+R15.N_ADDED = 12_000
 
 
 def _as_v2(raw: bytes) -> bytes:
@@ -156,7 +159,10 @@ def run(t) -> None:
             and any(v2_head in s.picks for s in late)
             and all(v2_head not in s.picks for s in early)
             and any(v1_head in s.picks for s in early),
-            f"{len(late)} specs from F, {len(early)} before")
+            f"{len(late)} specs from F, {len(early)} before; v2 {v2_head[:8]} v1 {v1_head[:8]}; "
+            f"late picks {[sorted(h[:8] for h in s.picks) for s in late]}; "
+            f"late questions {[len(s.questions) for s in late]}; "
+            f"early has v1 {sum(v1_head in s.picks for s in early)}")
 
     def max_load(s):
         load = {}

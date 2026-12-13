@@ -1748,8 +1748,6 @@ OPERATIONAL_ENV_VARS = (
     "FUGAL_API_TIMEOUT",
     "FUGAL_API_RETRIES",
     "FUGAL_BACKBONE",
-    # v5.5: a local copy of backbone v2 (checked against its pinned hashes).
-    "FUGAL_BACKBONE_V2",
     "FUGAL_BACKBONE_BATCH_SIZE",
     "FUGAL_MIN_VALIDATOR_STAKE",
     "FUGAL_REVEAL_BUCKET",
@@ -1837,6 +1835,9 @@ CONSENSUS_ENV_INPUTS_V5 = (
     "FUGAL_SCHEDULE_FROM_BLOCK",
 )
 OPERATIONAL_ENV_VARS_V5 = (
+    # v0.16.0 (v5.5): a local copy of routing backbone v2, checked against
+    # success_contract.BACKBONE_FILES_V2 wherever it is.
+    "FUGAL_BACKBONE_V2",
     # The pool is verified against pool_manifest_v5's content hash and the
     # embeddings against EMBEDDINGS_V5_SHA256 whatever file or cache they came
     # from; FUGAL_ARENA_CACHE_DIR is only where a build downloads its sources.

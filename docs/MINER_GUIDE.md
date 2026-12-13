@@ -257,7 +257,7 @@ container inside a confidential VM.
 | `--v4-challenge` | `0` | Protocol v4 only [PAID when not 0]: the challenge the TD answers each epoch, 0 (none), 500 or 1000 questions (`FUGAL_V4_CHALLENGE`; below) |
 | `--check` | off | Run the startup checks (chain, protocol, v4 options and files, pool, code sandbox, registration), print the `READY:` line and exit (0 when ready); waits for no provisioning, embeds and serves nothing. Every start logs the same line (under v4: the seed, mix and list found, the published-set seed and the reveal it is observed through, the root's hotkey for the first v4 epoch, your proposal and challenge size, and whether the list the image ships allows your proposal) |
 
-### Moving to v0.16.0 (protocol v5.5, block TBD-v55-block, epoch TBD-v55-epoch)
+### Moving to v0.16.0 (protocol v5.5, block 9,719,280, epoch e00026998)
 
 1. **Run the new miner image before the block.** From its first epoch only images whose
    compose sets `FUGAL_V5_5_BLOCK` are approved; an older image's proofs are refused.

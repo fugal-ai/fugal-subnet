@@ -309,3 +309,22 @@ def test_as_shipped_the_td_and_validator_read_v1_heads_only(world55, epoch):
         assert head_eval.v4_head_verdict(v2, menu, v2_rules=True, backbones=backbones)
     from neurons import miner as m
     assert m._head_backbones(B55) is None
+
+
+def test_the_compiled_v5_5_block_is_a_released_one():
+    """Once set: an epoch boundary after the v5.4 block, in the miner's compose, and the
+    release check requires a frozen finney compose carrying it."""
+    from pathlib import Path
+
+    import scripts.check_safety_invariants as chk
+    assert "FUGAL_V5_5_BLOCK" in config.CONSENSUS_ENV_INPUTS_V5
+    assert ("FUGAL_V5_5_BLOCK", "FINNEY_V5_5_BLOCK") in chk.MINER_COMPOSE_BLOCKS
+    b = config.FINNEY_V5_5_BLOCK
+    if b is None:
+        return
+    assert b % 360 == 0 and b > config.FINNEY_V5_4_BLOCK
+    root = Path(__file__).resolve().parents[1]
+    assert f"FUGAL_V5_5_BLOCK={b}" in (root / "deploy/dstack/docker-compose.yaml").read_text()
+    errors: list[str] = []
+    chk.check_v5_5_release(errors, root / "no-such-tree", config)
+    assert any("FUGAL_V5_5_BLOCK" in e for e in errors)

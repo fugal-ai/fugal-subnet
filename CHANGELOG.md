@@ -4,7 +4,7 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [0.16.0] - TBD (validator-v0.16.0, protocol v5.5)
 
-Protocol v5.5 activates on finney at block TBD-v55-block (epoch TBD-v55-epoch). Validators must
+Protocol v5.5 activates on finney at block 9,719,280 (epoch e00026998). Validators must
 run this release at least 3 epochs before that block (the first v5.5 exam is published two
 epochs ahead). Miners must run the miner image released with it from that block. Before that
 block every epoch replays exactly as published.

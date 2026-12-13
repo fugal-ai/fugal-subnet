@@ -2018,6 +2018,29 @@ def check_v5_4_release(errors: list[str], root: Path | None = None, cfg=None) ->
             "miner image from the code. Build the image, freeze its compose and commit it")
 
 
+def check_v5_5_release(errors: list[str], root: Path | None = None, cfg=None) -> None:
+    """A release that compiles FINNEY_V5_5_BLOCK must ship a frozen finney compose that sets
+    FUGAL_V5_5_BLOCK to it (from v5.5's first epoch validators approve only such an image,
+    validator_setup.ApprovedByEpoch). A failure at --release, a warning otherwise."""
+    import sys
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    block = getattr(cfg, "FINNEY_V5_5_BLOCK", None)
+    if block is None:
+        return
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import validator_setup as vs
+
+    root = ROOT if root is None else Path(root)
+    code = vs.frozen_compose_entries("finney", str(root))
+    if len(vs.before_v5_5_only(code, block, str(root))) == len(code):
+        errors.append(
+            f"no frozen finney compose sets {vs.V5_5_COMPOSE_VARIABLE}={block}, the compiled "
+            "FINNEY_V5_5_BLOCK: from v5.5's first epoch validators on this release approve no "
+            "miner image from the code. Build the image, freeze its compose and commit it")
+
+
 def check_v5_4_pool_published(errors: list[str], cfg=None, *, stored=None) -> None:
     """At --release with FINNEY_V5_4_BLOCK compiled: the v5.4 pool's added questions are
     downloaded from their pinned URL (loader.pool_url_v5_4), must have the manifest's
@@ -3385,11 +3408,11 @@ def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
             # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0;
-            # v5.3: v0.14.0; v5.4: v0.15.0) come after v5's.
+            # v5.3: v0.14.0; v5.4: v0.15.0; v5.5: v0.16.0) come after v5's.
             if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
                                    "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK",
                                    "FINNEY_V5_2_BLOCK", "FINNEY_V5_3_BLOCK",
-                                   "FINNEY_V5_4_BLOCK") \
+                                   "FINNEY_V5_4_BLOCK", "FINNEY_V5_5_BLOCK") \
                     and earlier is not None and block <= int(earlier):
                 out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
@@ -3506,6 +3529,7 @@ def main(argv: list[str] | None = None) -> None:
     check_finney_compose_carries_compiled_blocks(errors)
     check_v5_2_image_approved_from_code(errors if args.release else launch_gate)
     check_v5_4_release(errors if args.release else launch_gate)
+    check_v5_5_release(errors if args.release else launch_gate)
     if args.release:
         check_v5_4_pool_published(errors)
     check_menu_seeds_not_single_host(errors)

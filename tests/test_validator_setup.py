@@ -75,7 +75,9 @@ def test_every_code_entry_parses_as_a_live_entry():
 
     entries = [e for e, _ in vs.frozen_compose_entries("finney")]
     parsed = parse_approved(entries, require_app=True)
-    assert set(parsed) == {BASE}
+    # 2026-12-13: GCP's TDX firmware roll adds a second base; both are approved.
+    assert set(parsed) == set(vs.PINNED_BASE_MEASUREMENTS["finney"])
+    assert BASE in parsed and len(parsed) == 2
 
 
 def test_finney_defaults_the_archive_and_fallback_endpoints():

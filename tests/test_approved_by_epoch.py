@@ -103,7 +103,9 @@ def test_old_composes_are_approved_before_r_only_and_the_new_one_always(root):
     code = _code(root)
     entries = {e for e, _ in code}
     cut = vs.before_v5_2_only(code, BLOCK, root)
-    new_entry = next(e for e, n in code if n == "app-compose.frozen-D-finney.json")
+    # one entry per pinned base (two since the 2026-12-13 firmware roll)
+    new_entries = {e for e, n in code if n == "app-compose.frozen-D-finney.json"}
+    assert len(new_entries) == len(vs.PINNED_BASE_MEASUREMENTS["finney"])
     assert set(cut.values()) == {"app-compose.frozen-A-finney.json",
                                  "app-compose.frozen-B-finney.json",   # another block
                                  "app-compose.frozen-C-finney.json"}   # only in a comment
@@ -113,9 +115,9 @@ def test_old_composes_are_approved_before_r_only_and_the_new_one_always(root):
         assert by_epoch.for_epoch(epoch) == entries
         assert by_epoch.retired_apps(epoch) == {}
     for epoch in (R, R + 1, R + 1000):
-        assert by_epoch.for_epoch(epoch) == {new_entry}
+        assert by_epoch.for_epoch(epoch) == new_entries
         assert set(by_epoch.retired_apps(epoch)) == {e.split(":")[1] for e in cut}
-    assert by_epoch.count_from_v5_2() == 1
+    assert by_epoch.count_from_v5_2() == len(new_entries)
 
 
 def test_a_compose_the_checkout_does_not_have_is_cut(root):
@@ -125,7 +127,8 @@ def test_a_compose_the_checkout_does_not_have_is_cut(root):
 
 def test_the_test_network_composes_are_read_too(root):
     code = vs.frozen_compose_entries("test", root)
-    assert len(vs.before_v5_2_only(code, BLOCK, root)) == len(code) == 1
+    assert (len(vs.before_v5_2_only(code, BLOCK, root)) == len(code)
+            == len(vs.PINNED_BASE_MEASUREMENTS["test"]))
 
 
 # --- FUGAL_TEE_MEASUREMENTS: never cut, but named --------------------------------

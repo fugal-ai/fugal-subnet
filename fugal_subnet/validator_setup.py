@@ -52,9 +52,16 @@ logger = logging.getLogger("fugal.validator")
 # Measured on GCP TDX: 2026-11-03, unchanged on the v3 testnet TD 2026-11-17.
 # Changes only with the cloud's TD firmware; a new one is added here in a
 # release (keep the old one until no miner runs on it).
+# 2026-12-13: GCP rolled its TDX firmware again. A TD restarted that day
+# (fugal-miner-v54b, image-v2026.12.11, compose 560a48c1...) measured 19420d69...;
+# RTMR1 (86501f99...) and RTMR2 (59cdc7d5...), the kernel and image, are the
+# 2026-11 values byte for byte; only MRTD and RTMR0 (the firmware) moved. Both
+# bases are approved across the rotation (docs/APPROVED_ENTRY_ROTATION.md).
 PINNED_BASE_MEASUREMENTS: dict[str, tuple[str, ...]] = {
-    "finney": ("f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427",),
-    "test": ("f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427",),
+    "finney": ("f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427",
+               "19420d69ab3736d24d2c1009d12b6855bc591e24fc48f1be985389fcac05f10e"),
+    "test": ("f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427",
+             "19420d69ab3736d24d2c1009d12b6855bc591e24fc48f1be985389fcac05f10e"),
 }
 
 # Frozen composes committed in the repo that must never be approved from the

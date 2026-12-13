@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.15.1] - 2026-12-13 (validator only; no block, no new miner image)
+
+- **TDX base rotation.** GCP rolled its TDX firmware: a TD restarted on 2026-12-13 measures
+  base `19420d69…f10e` (MRTD and RTMR0 moved; RTMR1 and RTMR2, the kernel and image, are the
+  2026-11 values). Validators now approve every frozen compose on both bases
+  (`validator_setup.PINNED_BASE_MEASUREMENTS`), so a miner that restarts onto the new
+  firmware keeps proving. Validators: `git pull` and restart. Miners: nothing to do.
+
 ## [0.15.0] - 2026-12-10 (validator-v0.15.0, protocol v5.4)
 
 Protocol v5.4 activates on finney at block 9,695,880 (epoch e00026933, about 2026-12-11 02:06 UTC).

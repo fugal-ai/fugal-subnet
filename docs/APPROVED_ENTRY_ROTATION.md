@@ -102,6 +102,7 @@ down is a worse failure than one that needs an operator to run step 5.
 | `f4be9383…aa427:ed2be85f…85c4` (**finney / 70**, mainnet) | `3f6e3e2d…fda12` (same image) | `bac2a33` (image), `46507ce` (compose) | 2026-11-03 | **2026-11-06 00:00 UTC** (hard date, published; see below) |
 | `f4be9383…aa427:c9b5c43b…0dad8` (**test / 552**, warm-up twin) | `843460e6…4a6f8` (`image-v2026.11.03c`, public ghcr; #121 retries) | `1a0bce0` (image), `79ab299` (compose) | 2026-11-03 | — |
 | `f4be9383…aa427:9ab870cf…f166` (**finney / 70**, mainnet) | `843460e6…4a6f8` (same image) | `1a0bce0` (image), `79ab299` (compose) | 2026-11-03 (base re-measured on the first 03c TD, 23:16 UTC: unchanged) | — (the only live entries since 03b retired on 2026-11-06) |
+| `19420d69…f10e:<every frozen compose>` (**finney and test**, base rotation) | (each frozen compose's own image) | `validator_setup.PINNED_BASE_MEASUREMENTS` | 2026-12-13 (GCP TDX firmware roll: measured on fugal-miner-v54b restarted that day; RTMR1 `86501f99…` and RTMR2 `59cdc7d5…` equal the 2026-11 values; MRTD `8fd75eca…`, RTMR0 `239c2648…` moved) | — (approved beside `f4be9383…aa427` until no miner runs on the old firmware) |
 
 **03b retirement is a hard date.** The two `image-v2026.11.03b` entries retire at
 **2026-11-06 00:00 UTC**, published 2026-11-04, 48 h after the 03c release plus

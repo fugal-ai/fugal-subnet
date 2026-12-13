@@ -243,6 +243,14 @@ An epoch is 360 blocks, about 72 minutes. In each one:
   image behaves exactly like the old one until the switch, so miners install
   it ahead of time.
 
+### What changes from block TBD-v55-block (v0.16.0, protocol v5.5)
+
+- Every model call in the exam asks for at most 2,048 completion tokens, as RouterArena
+  grades, so the subnet and RouterArena rank routers on the same answers.
+- Routers read questions through routing backbone v2 (Qwen3-0.6B with a routing LoRA merged
+  in, public and pinned). Heads fit on the old backbone still referee but cannot win the seat.
+- Exams can be twice as large (640 calls per miner), and the seat starts empty at the block.
+
 ## 6. The seat
 
 One router holds **the seat**. It is the subnet's champion and the router the

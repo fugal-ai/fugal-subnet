@@ -283,6 +283,8 @@ class V4Expected:
     # under the v2 rules (format 2 accepted, every head's rows capped).
     head_v2_rules: bool = False
     head_v2_hidden_max: int | None = None
+    # v0.16.0 (v5.5, head_v2.proof_backbones): the backbones the head may name (None: v1).
+    head_backbones: tuple | None = None
 
     @property
     def exploration(self) -> dict[str, str]:
@@ -366,7 +368,7 @@ class V5Expected:
 
 def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: str,
                 spec=None, index=None, v511_block: int | None = None,
-                v53_block: int | None = None) -> V5Expected:
+                v53_block: int | None = None, v55_block: int | None = None) -> V5Expected:
     """`V5Expected` for `hotkey` in v5 epoch `epoch` on menu `state`, with
     `spec` the exam spec the root published for the epoch (None: coverage
     only). The coverage cells are td_v5.coverage_v5's, drawn outside the
@@ -399,7 +401,8 @@ def expected_v5(state, *, epoch: int, nonce: bytes, pool: list[dict], hotkey: st
     v4 = V4Expected(state=state, menu_hash=ms.menu_hash(state), hotkey=hotkey, shared={},
                     cost_aware={}, coverage=dict(coverage), challenge=(),
                     head_v2_rules=head_v2.active(int(epoch), v511_block),
-                    head_v2_hidden_max=head_v2.max_hidden(int(epoch), v53_block))
+                    head_v2_hidden_max=head_v2.max_hidden(int(epoch), v53_block),
+                    head_backbones=head_v2.proof_backbones(int(epoch), v55_block))
     dense_cov = getattr(spec, "coverage", None) if spec is not None else None
     return V5Expected(v4=v4, spec_hash=(spec.spec_hash() if spec is not None else None),
                       exam_cells=cells,
@@ -594,7 +597,8 @@ def _v4_head_check(head_bytes: bytes | None, v4: V4Expected) -> str | None:
     try:
         return v4_head_verdict(head_bytes, v4.state,
                                v2_rules=bool(getattr(v4, "head_v2_rules", False)),
-                               hidden_max=getattr(v4, "head_v2_hidden_max", None))
+                               hidden_max=getattr(v4, "head_v2_hidden_max", None),
+                               backbones=getattr(v4, "head_backbones", None))
     except (KeyError, TypeError) as e:
         return f"Incompatible success head: {e}"
 

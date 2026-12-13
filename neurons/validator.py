@@ -552,7 +552,8 @@ def _odds_heads(verified_heads: dict, protocol_version: int) -> dict:
 
 
 def _head_within_bounds(head_bytes: bytes, protocol_version: int = 3, *,
-                        v2_rules: bool = False, hidden_max: int | None = None) -> str | None:
+                        v2_rules: bool = False, hidden_max: int | None = None,
+                        backbones=None) -> str | None:
     """None, or why a v3 or v4 head is refused: it does not load as the
     protocol's head, or a weight or bias is outside the bound exact odds are
     computed under (head_odds.HEAD_MAX_ABS_PARAM).
@@ -566,7 +567,8 @@ def _head_within_bounds(head_bytes: bytes, protocol_version: int = 3, *,
     try:
         if v2_rules and int(protocol_version) >= 4:
             from fugal_subnet.head_eval import load_head_v4
-            head = load_head_v4(head_bytes, v2_rules=True, hidden_max=hidden_max)
+            head = load_head_v4(head_bytes, v2_rules=True, hidden_max=hidden_max,
+                                backbones=backbones)
             if head.mlp is not None:
                 return None     # format 2: head_v2.validate bounded every array
         else:
@@ -965,6 +967,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         v54_fn = getattr(_cfg, "v5_4_block", None)
         v54_block = (v54_fn(genesis) if callable(v54_fn) and v53_block is not None
                      else None)
+        # v0.16.0: the block protocol v5.5 applies from (backbone v2, the 2048 answer
+        # budget, the wider exam, the clean seat); never without a v5.4 block. None: off.
+        v55_fn = getattr(_cfg, "v5_5_block", None)
+        v55_block = (v55_fn(genesis) if callable(v55_fn) and v54_block is not None
+                     else None)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
     _check_v3_blocks_aligned(v3_block, odds_block, EPOCH_INTERVAL, menu_b_blk, v4_block)
@@ -1007,6 +1014,16 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 if v54_block < v53_block:
                     raise ValueError(f"the v5.4 block {v54_block} is before the v5.3 "
                                      f"block {v53_block}")
+            if v55_block is not None:
+                validate_activation_block(v55_block, blocks_per_epoch(EPOCH_INTERVAL))
+                if v55_block < v54_block:
+                    raise ValueError(f"the v5.5 block {v55_block} is before the v5.4 "
+                                     f"block {v54_block}")
+                from fugal_subnet.vendor import success_contract as _sc
+                if not _sc.BACKBONE_V2.published:
+                    raise ValueError("protocol v5.5 is set but routing backbone v2 is not "
+                                     "published in this release (success_contract "
+                                     "MODEL_ID_V2/REVISION_V2/BACKBONE_FILES_V2 are TBD)")
         except ValueError as e:
             raise click.ClickException(f"v5 activation block: {e}") from e
     if v5_block is not None:
@@ -1029,6 +1046,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         if v54_block is not None:
             logger.info("Protocol v5.4 (v0.15.0, the v5.4 pool): from the first epoch whose "
                         "boundary is at or after block %d", v54_block)
+        if v55_block is not None:
+            logger.info("Protocol v5.5 (v0.16.0: backbone v2, 2048-token answers, the wider "
+                        "exam, a clean seat): from the first epoch whose boundary is at or "
+                        "after block %d", v55_block)
     if v4_block is not None:
         logger.info("Protocol v4: from the first epoch whose boundary is at or after block %d "
                     "(not a finney release: a test or local-chain override)", v4_block)
@@ -1167,7 +1188,12 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     approved_by_epoch = validator_setup.ApprovedByEpoch(
         approved_measurements, validator_setup.before_v5_2_only(code_entries, v52_block),
         v52_block, before_v5_4=validator_setup.before_v5_4_only(code_entries, v54_block),
-        v54_block=v54_block)
+        v54_block=v54_block, before_v5_5=validator_setup.before_v5_5_only(code_entries, v55_block),
+        v55_block=v55_block)
+    if approved_by_epoch.before_v5_5:
+        logger.info("Approved only for epochs before v5.5's first epoch (the compose does "
+                    "not set %s=%d): %s", validator_setup.V5_5_COMPOSE_VARIABLE, v55_block,
+                    "; ".join(sorted(set(approved_by_epoch.before_v5_5.values()))))
     if approved_by_epoch.before_v5_4:
         logger.info("Approved only for epochs before v5.4's first epoch (the compose does "
                     "not set %s=%d): %s", validator_setup.V5_4_COMPOSE_VARIABLE, v54_block,
@@ -1339,6 +1365,13 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     # v0.11.0: with a v5.1 block set, the pinned backbone must be at hand (exam embeddings).
     backbone_ok = (validator_setup.backbone_status()
                    if v5_block is not None and v51_block is not None else None)
+    # v0.16.0: with a v5.5 block set, backbone v2 too (from two epochs before the block the
+    # exams are embedded on it; head_v2.pick_backbone).
+    if backbone_ok == "ok" and v55_block is not None:
+        from fugal_subnet.vendor import success_contract as _sc
+        backbone_ok = validator_setup.backbone_status(backbone=_sc.BACKBONE_V2)
+        if backbone_ok != "ok":
+            backbone_ok = f"v2 {backbone_ok}"
     if backbone_ok is not None:
         # Stated whether or not the line below is READY, so an operator (and the dress
         # rehearsal) sees the backbone's own result even when something else is missing.
@@ -1505,6 +1538,13 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     v5_embedder = (_v5_epoch_embedder(netuid=netuid, role=role, cfg=_cfg, on_finney=on_finney,
                                       reveal_bucket=REVEAL_BUCKET)
                    if v5_block is not None and v51_block is not None else None)
+    if v5_embedder is not None and v55_block is not None:
+        # v0.16.0: an exam's rows are computed on the backbone heads are loaded on for its
+        # picks: that of the epoch the spec is built at, exam epoch - SPEC_LAG.
+        from fugal_subnet import head_v2 as _hv2b
+        from fugal_subnet.v5_epoch import SPEC_LAG as _lag
+        v5_embedder.backbone_of = (lambda exam_epoch, _b=v55_block:
+                                   _hv2b.pick_backbone(int(exam_epoch) - _lag, _b))
     # The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): None until a
     # release compiles its start block for this chain (finney: none yet).
     schedule_tracker = _schedule_setup(
@@ -1910,7 +1950,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                             v4_menu.state, epoch_index=epoch_index, nonce=nonce,
                             pool=_v5_era(v5_inputs, epoch_index).pool, hotkey=hotkey_ss58,
                             spec=v5_exam[0], plan=v4_epoch_plan, v511_block=v511_block,
-                            v53_block=v53_block)
+                            v53_block=v53_block, v55_block=v55_block)
                     except Exception as e:  # noqa: BLE001 - our expectation, not the miner's proof
                         logger.error("UID %d: no v5 expectation could be drawn (%s: %s); its "
                                      "proof is unchecked", uid, type(e).__name__, e)
@@ -1965,7 +2005,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                         and (why_not := _head_within_bounds(
                             checked.head_bytes, protocol_version,
                             v2_rules=_hv2.active(epoch_index, v511_block),
-                            hidden_max=_hv2.max_hidden(epoch_index, v53_block)))):
+                            hidden_max=_hv2.max_hidden(epoch_index, v53_block),
+                            backbones=_hv2.proof_backbones(epoch_index, v55_block)))):
                     logger.warning("UID %d proof rejected: %s", uid, why_not)
                     checked = _Checked("invalid", checked.seniority,
                                        commit_block=checked.commit_block)
@@ -2246,7 +2287,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     coldkey_of=coldkey_of, v5_inputs=v5_inputs,
                     commit_blocks=v5_blocks, raw_commit_blocks=raw_blocks,
                     v51_block=v51_block, v511_block=v511_block, v52_block=v52_block,
-                    v53_block=v53_block, v54_block=v54_block,
+                    v53_block=v53_block, v54_block=v54_block, v55_block=v55_block,
                     boundary_hash_of=_v5_boundary_hash_reader(
                         subtensor, blocks_per_epoch, {epoch_index: str(block_hash)}),
                     head_fetch=_v4_head_publication(netuid),
@@ -4483,7 +4524,8 @@ def _v5_refuse_stale(node, *, epoch_index: int, first_epoch: int, remix: bool) -
 
 
 def _v5_expected(state, *, epoch_index: int, nonce: bytes, pool: list, hotkey: str, spec, plan,
-                 v511_block: int | None = None, v53_block: int | None = None):
+                 v511_block: int | None = None, v53_block: int | None = None,
+                 v55_block: int | None = None):
     """What one hotkey's v5 proof must hold this epoch (tee/verify.expected_v5):
     its coverage cells and the exam cells the published spec assigns it; from
     the v5.1.1 block its head is read under the v2 rules (head_v2.active)."""
@@ -4491,7 +4533,8 @@ def _v5_expected(state, *, epoch_index: int, nonce: bytes, pool: list, hotkey: s
 
     return _verify.expected_v5(state, epoch=epoch_index, nonce=nonce, pool=pool, hotkey=hotkey,
                                spec=spec, index=getattr(plan, "pool_index", None),
-                               v511_block=v511_block, v53_block=v53_block)
+                               v511_block=v511_block, v53_block=v53_block,
+                               v55_block=v55_block)
 
 
 def _v5_uid_checks(checks, expected, slice_gold: dict, gold_answers: dict):
@@ -4886,6 +4929,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
               raw_commit_blocks: bool = True, v51_block: int | None = None,
               v511_block: int | None = None, v52_block: int | None = None,
               v53_block: int | None = None, v54_block: int | None = None,
+              v55_block: int | None = None,
               boundary_hash_of=None, head_fetch=None, epoch_embedder=None,
               v5_inputs: _V5Inputs | None, burn_uid: int, pooled, published):
     """Protocol v5's scoring of one epoch (v5_epoch): the votes of the
@@ -4933,6 +4977,10 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     # (format 2 accepted, every head's rows capped). v5.3 widens H to 128.
     head_rules = head_v2.active(epoch_index, v511_block)
     head_hidden_max = head_v2.max_hidden(epoch_index, v53_block)
+    # v0.16.0 (v5.5): the backbones a served head may name (proof) and the one heads are
+    # loaded on for the next exam's picks (head_v2.proof_backbones / pick_backbone).
+    proof_bbs = head_v2.proof_backbones(epoch_index, v55_block)
+    pick_bb = head_v2.pick_backbone(epoch_index, v55_block)
     # v5.2: the entries provisional on this epoch's menu (`state`, the menu every
     # proof was verified against): their calls are held to the provisional
     # per-attempt deadline (call_outcome.timed_out), as the TD's harness does.
@@ -4950,7 +4998,8 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             fmt2 = False
             if head_rules and uid in verified_heads:
                 try:
-                    fmt2 = head_format(verified_heads[uid], hidden_max=head_hidden_max) == 2
+                    fmt2 = head_format(verified_heads[uid], hidden_max=head_hidden_max,
+                                       backbones=proof_bbs) == 2
                 except ValueError:
                     fmt2 = False
             served.append(v5_epoch.Served(h, uid, str(proof.hotkey), ck,
@@ -4993,7 +5042,7 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
         first_published=first_published, raw_commit_blocks=raw_commit_blocks,
         v51_block=v51_block, nonce=nonce, tie_of=tie_of, window_rules=window_rules,
         v511_block=v511_block, v52_block=v52_block,
-        v52_start=_v52_start_entries(v52_block))
+        v52_start=_v52_start_entries(v52_block), v55_block=v55_block)
     if v51:
         # The seat follows the file: the holder's and fallback's picks are
         # needed whether or not their miners served this epoch.
@@ -5007,7 +5056,8 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
     loaded = {}
     for h, data in node.head_bytes.items():
         try:
-            loaded[h] = load_head_v4(data, v2_rules=head_rules, hidden_max=head_hidden_max)
+            loaded[h] = load_head_v4(data, v2_rules=head_rules, hidden_max=head_hidden_max,
+                                     backbones=None if v55_block is None else (pick_bb,))
         except ValueError:
             continue
     # The exam draws only the pool's exam part (coverage never touches it), on
@@ -5043,7 +5093,8 @@ def _v5_score(node, *, epoch_index: int, nonce: bytes, exam, state, verified_pro
             # era's coverage part
             cover_by_dataset=draw["cover_by_dataset"],
             v511_block=v511_block, v52_block=v52_block, v54_block=v54_block,
-            sub_weights=draw["sub_weights"], source_of=draw["source_of"])
+            sub_weights=draw["sub_weights"], source_of=draw["source_of"],
+            v55_block=v55_block)
         # v0.12.0 (v5_epoch.spec_menu_epoch): before the v5.1.1 block the spec
         # is built here on this epoch's menu; from it, on the next epoch's
         # menu with its joins, read at its boundary (`finish_spec`, below).

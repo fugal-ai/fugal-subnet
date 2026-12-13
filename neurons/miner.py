@@ -248,11 +248,12 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
     v5_head_rules = protocol >= 5 or (protocol >= 4 and _v5_activation_block(genesis) is not None)
     v52_block = _v5_2_block(genesis) if v5_head_rules else None
     v53_block = _v5_3_block(genesis) if v5_head_rules else None
+    v55_block = _v5_5_block(genesis) if v5_head_rules else None
     if check:
         # --check: the head is checked only when given as a file; nothing is
         # provisioned.
         head_data = (_load_head_file(head_path, protocol, v53_block=v53_block,
-                                     v5_rules_active=v5_head_rules)
+                                     v5_rules_active=v5_head_rules, v55_block=v55_block)
                      if head_path else None)
     elif await_provisioning:
         # The wallet arrives over the same channel: the TD signs serve_axon and
@@ -273,7 +274,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
             raise click.ClickException(str(e)) from e
     elif head_path:
         head_data = _load_head_file(head_path, protocol, v53_block=v53_block,
-                                    v5_rules_active=v5_head_rules)
+                                    v5_rules_active=v5_head_rules, v55_block=v55_block)
     else:
         raise click.ClickException(
             "--head-path is required unless --await-provisioning is set"
@@ -281,7 +282,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
     if head_data is not None:
         _startup_head_check(head_data, protocol, mock=mock, menu_b_block=menu_b_block,
                             v52_block=v52_block, v53_block=v53_block,
-                            v5_rules_active=v5_head_rules)
+                            v5_rules_active=v5_head_rules, v55_block=v55_block)
     weights_hash = hashlib.sha256(head_data or b"").hexdigest()
 
     # The pool is consensus state: the slice is drawn from it, so the miner and
@@ -1394,7 +1395,9 @@ def _v5_session(subtensor, *, netuid: int, v4_session, first_epoch: int, blocks_
                            v511_block=(cfg.v5_1_1_block(genesis)
                                        if cfg.v5_1_block(genesis) is not None else None),
                            v52_block=v52_block, v53_block=v53_block, v54_block=v54_block,
-                           added_v5_4=added_v5_4, excluded_v5_4=excluded_v5_4)
+                           added_v5_4=added_v5_4, excluded_v5_4=excluded_v5_4,
+                           # v0.16.0: the answer budget, the head's backbones, the exam budget
+                           v55_block=_v5_5_block(genesis) if v54_block is not None else None)
 
 
 def _v5_3_block(genesis):
@@ -1419,6 +1422,28 @@ def _v5_4_block(genesis):
         return cfg.v5_4_block(genesis)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
+
+
+def _v5_5_block(genesis):
+    """Protocol v5.5's block on this chain (config.v5_5_block), or None: off. Read only
+    with a v5.4 block, as validators read it."""
+    from fugal_subnet import config as cfg
+    if _v5_4_block(genesis) is None:
+        return None
+    try:
+        return cfg.v5_5_block(genesis)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+
+
+def _head_backbones(v55_block):
+    """The backbones a head file may name on this chain: v1 and v2 with a v5.5 block (a v2
+    head proves from the epoch before its first epoch; a v1 head keeps proving but is not
+    loaded for picks from it), None (v1 alone) without."""
+    if v55_block is None:
+        return None
+    from fugal_subnet.vendor import success_contract as contract
+    return (contract.BACKBONE_V1, contract.BACKBONE_V2)
 
 
 def _v5_2_block(genesis):
@@ -2232,7 +2257,7 @@ def _is_unroutable(ip: str) -> bool:
 
 
 def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=None,
-                        v53_block=None, v5_rules_active: bool = False):
+                        v53_block=None, v5_rules_active: bool = False, v55_block=None):
     """Validate the head against the protocol this image serves, before any
     epoch's inference bill: better refused here than by every validator.
 
@@ -2255,6 +2280,9 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=No
     - v5.3 (`v53_block`): a format-2 head may have up to 128 hidden units from v5.3's
       first epoch, which this image's TD proves (v0.15.0); with no v5.3 block on this
       chain the limit is 64, as validators and the TD hold it (_hidden_limit).
+    - v5.5 (`v55_block`): a head on routing backbone v1 or v2 is accepted; a v1 head keeps
+      proving (and voting) from v5.5's first epoch but is not loaded for picks, so this
+      warns that it cannot contend for the seat.
     """
     from fugal_subnet.head_odds import check_head_bounds
 
@@ -2271,10 +2299,19 @@ def _startup_head_check(head_data, protocol, *, mock, menu_b_block, v52_block=No
         else:
             start = menu_state.load_seed()
         max_h = _hidden_limit(v53_block) if rules else None
-        why = v4_head_verdict(head_data, start, v2_rules=rules, hidden_max=max_h)
+        bbs = _head_backbones(v55_block)
+        why = v4_head_verdict(head_data, start, v2_rules=rules, hidden_max=max_h, backbones=bbs)
         if why is not None:
             raise click.ClickException(f"this head would be refused by validators: {why}")
-        _head = load_head_v4(head_data, v2_rules=rules, hidden_max=max_h)
+        _head = load_head_v4(head_data, v2_rules=rules, hidden_max=max_h, backbones=bbs)
+        if v55_block is not None:
+            from fugal_subnet.vendor import success_contract as _sc
+            if _sc.backbone_of_head(_head.success, bbs).version == 1:
+                click.echo(f"WARNING: this head was fit on routing backbone v1. From protocol "
+                           f"v5.5's first epoch (block {int(v55_block)}) it still proves and "
+                           "votes, but it is not loaded for picks, so it cannot contend for "
+                           "the seat. Fit one on backbone v2: scripts/train_head.py --v5 --backbone v2.",
+                           err=True)
         if v5 and _head.mlp is None:
             # v0.12.0: from the v5.1.1 block validators refuse a linear row over the cap.
             # Before the block the head still verifies, so warn instead of refusing.
@@ -2329,7 +2366,8 @@ def _hidden_limit(v53_block) -> int:
     return _hv2.HIDDEN_MAX_V5_3 if v53_block is not None else _hv2.HIDDEN_MAX
 
 
-def _load_head_file(path, protocol: int = 1, v53_block=None, *, v5_rules_active: bool = False):
+def _load_head_file(path, protocol: int = 1, v53_block=None, *, v5_rules_active: bool = False,
+                    v55_block=None):
     """Load and validate the head .npz file, in the format of the protocol
     this image serves: head_eval.load_head_v4 from v4 (token means optional),
     load_head_from_npz before it. The v1-v3 loader refused every v4 head
@@ -2340,9 +2378,12 @@ def _load_head_file(path, protocol: int = 1, v53_block=None, *, v5_rules_active:
     try:
         v5 = int(protocol) >= 5 or bool(v5_rules_active) or v53_block is not None
         if v5 and _head_v2_format(data):
-            load_head_v4(data, v2_rules=True, hidden_max=_hidden_limit(v53_block))
+            load_head_v4(data, v2_rules=True, hidden_max=_hidden_limit(v53_block),
+                         backbones=_head_backbones(v55_block))
+        elif int(protocol) >= 4:
+            load_head_v4(data, backbones=_head_backbones(v55_block))
         else:
-            (load_head_v4 if int(protocol) >= 4 else load_head_from_npz)(data)
+            load_head_from_npz(data)
     except ValueError as e:
         raise click.ClickException(f"Head failed validation: {e}")
     return data

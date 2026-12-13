@@ -655,6 +655,19 @@ NOT_V4.setdefault("fugal_subnet.head_v2", {}).update({
 _V5_NAMES["fugal_subnet.benchmarks.loader"] += ("DEFAULT_POOL_FILE_V5_4", "_PPM")
 _V5_NAMES["fugal_subnet.validator_setup"] += ("V5_4_COMPOSE_VARIABLE",)
 _V5_NAMES["fugal_subnet.exam_v5"] += ("ORDER_SPAN_V5_4", "_PPM")
+# v0.16.0 (protocol v5.5): its block, the answer budget, the wider exam, the compose variable
+# of its image cut, and routing backbone v2 beside v1 in the head contract (a head names its
+# backbone; before the v5.5 block every reader accepts v1 alone, so a v4 epoch reads none).
+_V5_NAMES["fugal_subnet.config"] += ("FINNEY_V5_5_BLOCK", "V5_5_BLOCK_ENV",
+                                     "V5_5_BLOCK_MALFORMED", "ANSWER_BUDGET_V5_5",
+                                     "EXAM_CALLS_PER_HOTKEY_V5_5")
+_V5_NAMES["fugal_subnet.validator_setup"] += ("V5_5_COMPOSE_VARIABLE",)
+_V5_NAMES["fugal_subnet.vendor.success_contract"] = (
+    "MODEL_ID_V2", "REVISION_V2", "PROFILE_V2", "BACKBONE_FILES_V2", "PROFILE_ID_V2",
+    "BACKBONE_V1", "BACKBONE_V2", "BACKBONES")
+NOT_V4.setdefault("fugal_subnet.config", {}).update({
+    "BACKBONE_MODEL_V2": "where backbone v2 is read from (operational, as FUGAL_BACKBONE): "
+                         "its files are checked against BACKBONE_FILES_V2 wherever it is"})
 for _module, _names in _V5_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _V5_ONLY))
 
@@ -893,7 +906,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # v5.1.1 block, registered by consensus_v5)
     # and (v0.13.0) POOL_V5_URL (where the stored v5 pool is downloaded from:
     # operational, verified against the pinned manifests; v5 only)
-    "fugal_subnet.config": ("43dcb44fe396ced6", "2b9b61905b4c5c4f"),  # v0.15.0: FINNEY_V5_4_BLOCK, POOL_V5_4_URL; the unread EMBEDDINGS_V5_3_*, POOL_V5_3_URL dropped
+    "fugal_subnet.config": ("1018234c920c1655", "2b9b61905b4c5c4f"),  # v0.16.0: FINNEY_V5_5_BLOCK, ANSWER_BUDGET_V5_5, EXAM_CALLS_PER_HOTKEY_V5_5 (v5 only), BACKBONE_MODEL_V2 (operational)
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
@@ -979,7 +992,8 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.v4_replay": ("4acd41d1fd7315e3", "4f53cda18c2baa0c"),
     # v0.13.0 (v5.2): V5_2_COMPOSE_VARIABLE and _COMPOSE_ENV, v5-only names
     # (NOT_V4), registered by consensus_v5 (the approved set by epoch).
-    "fugal_subnet.validator_setup": ("b4505eca72d37f05", "4f53cda18c2baa0c"),  # v0.15.0: V5_4_COMPOSE_VARIABLE
+    "fugal_subnet.validator_setup": ("b40c6bb589c42dcb", "4f53cda18c2baa0c"),  # v0.16.0: V5_5_COMPOSE_VARIABLE
+    "fugal_subnet.vendor.success_contract": ("bba5f0013f218f27", "4f53cda18c2baa0c"),  # v0.16.0: backbone v2 beside v1 (v5 only)
     "neurons.miner": ("cd54bd02c0ef3108", "4f53cda18c2baa0c"),
     # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
     # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,

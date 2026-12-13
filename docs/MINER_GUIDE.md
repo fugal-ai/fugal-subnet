@@ -257,6 +257,22 @@ container inside a confidential VM.
 | `--v4-challenge` | `0` | Protocol v4 only [PAID when not 0]: the challenge the TD answers each epoch, 0 (none), 500 or 1000 questions (`FUGAL_V4_CHALLENGE`; below) |
 | `--check` | off | Run the startup checks (chain, protocol, v4 options and files, pool, code sandbox, registration), print the `READY:` line and exit (0 when ready); waits for no provisioning, embeds and serves nothing. Every start logs the same line (under v4: the seed, mix and list found, the published-set seed and the reveal it is observed through, the root's hotkey for the first v4 epoch, your proposal and challenge size, and whether the list the image ships allows your proposal) |
 
+### Moving to v0.16.0 (protocol v5.5, block TBD-v55-block, epoch TBD-v55-epoch)
+
+1. **Run the new miner image before the block.** From its first epoch only images whose
+   compose sets `FUGAL_V5_5_BLOCK` are approved; an older image's proofs are refused.
+2. **Calls are capped at 2,048 completion tokens** (RouterArena's limit), reasoning
+   included. Long reasoners will truncate more often; route accordingly.
+3. **Routing backbone v2.** From the block heads are picked on the merged routing backbone
+   (`success_contract.BACKBONE_V2`). A head fit on the old backbone keeps proving and
+   refereeing (you keep your votes), but it cannot contend for the seat. Refit on v2:
+   `scripts/train_head.py --v5 --backbone v2 --matrix <your matrix> --models <ids>`.
+   A v2 head is accepted from the epoch before the block, so you can switch at the boundary.
+4. **The exam doubles** (up to 640 exam calls per hotkey per epoch). Capped calls cost less
+   each; budget for roughly the same spend or less.
+5. **The seat starts empty at the block** and is decided only on exams from two epochs
+   after it.
+
 ### Moving to v0.13.0 (protocol v5.2, block 9,653,400, epoch e00026815)
 
 v0.13.0 is one restart: one new miner image and one switch block. Until the

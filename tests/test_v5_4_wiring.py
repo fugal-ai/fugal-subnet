@@ -197,7 +197,8 @@ def test_every_constructor_gets_the_block(path, name, needs):
 
 def test_the_td_and_task_profile_read_the_v5_4_block():
     src = (ROOT / "fugal_subnet/tee/td_v5.py").read_text(encoding="utf-8")
-    assert "self.v52_block,\n                                           self.v54_block)" in src
+    assert ("self.v52_block,\n                                           self.v54_block, "
+            "self.v55_block)") in src
     assert "era_of(int(epoch), self.v51_block, self.v52_block, self.v54_block)" in src
 
 

@@ -6938,6 +6938,54 @@ by referees, referees off their own picks); the TD and verification read it
 from the spec as before (`exam_v5.assigned_cells`), so they need no change
 and a v5 TD answers a v5.1 spec exactly.
 
+### I1/I3/I8 — v5.5: backbone v2, the 2048 answer limit, the wider exam, a clean seat (v0.16.0)
+
+Owner decision 2026-12-13 (docs/decisions/OWNER_DECISIONS.md). `config.v5_5_block`
+(`FINNEY_V5_5_BLOCK`, None until a release sets it; never without a v5.4 block, and at or
+after it); R is its first epoch. Before R every rule below is off and every epoch replays
+as published (checked by `tests/test_v5_5.py` against the legacy seat digest).
+
+1. **The answer limit is the exam's task profile** (`task_profile.ARENA_V5_5`, keyed on the
+   exam's epoch like the pool era): every exam and coverage call asks for
+   `min(entry max_tokens, ANSWER_BUDGET_V5_5 = 2048)` completion tokens (the TD:
+   `td_v5.V5Session.inputs_for` -> `V5EpochInputs.answer_budget` -> `harness._run_benchmark_v5`).
+   Same pool view, wording, remix, grader and 600 s deadline as `ARENA_V5_4`.
+   `HARNESS_MAX_TOKENS` is not a v5 input (only the v1-v3 harness reads it).
+2. **A head names its backbone.** `success_contract` holds backbone v2 beside v1
+   (`BACKBONE_V1` is the v1 constants, unchanged; `BACKBONE_V2`: the merged routing LoRA,
+   same profile but its id, revision and `model.safetensors`). Every head reader takes the
+   backbones it accepts (`head_eval.validate_head_v4(..., backbones=)`; None is v1 alone,
+   with the same refusals, byte for byte). Two selectors are the only gates:
+   `head_v2.proof_backbones(epoch, v55)` = (v1, v2) from R - 1, None before (what a TD may
+   prove with; the TD, `verify.expected_v5` and the validator's collection read it), and
+   `head_v2.pick_backbone(epoch, v55)` = v2 from R, v1 before (the one backbone the next
+   spec's heads are loaded on, `_v5_score`'s `loaded`, and its embeddings computed on:
+   `EpochEmbedder.backbone_of(exam epoch) = pick_backbone(exam epoch - SPEC_LAG)`). So a
+   spec's picks and its embeddings always come from the same backbone, and a head on v1
+   proves and referees from R but never has picks: it cannot contend.
+3. **The wider exam** (`EXAM_CALLS_PER_HOTKEY_V5_5` = 640, keyed on the spec's epoch:
+   `spec_draft` -> `SpecDraft.calls_per_hotkey` -> `exam_v5.build_spec`/`_assign`). The TD
+   labels the cells assigned to it, unchanged.
+4. **A clean seat** (`v5_epoch.score_epoch(v55_block=)`): at deciding epoch R the holder,
+   its fallback and the reverted list are cleared (history and bar kept; `bar_step` then
+   moves the bar on the clean window as before), and from R only records of epochs
+   >= R + SPEC_LAG are read (the first exams picked by v2 heads and graded under the limit).
+   The reset is a pure function of the previous state and R, so a resynced node agrees.
+5. **The image.** From R the validator approves, of the entries it takes from the code,
+   only those whose frozen compose sets `FUGAL_V5_5_BLOCK` to the block
+   (`validator_setup.before_v5_5_only`, `ApprovedByEpoch`), as for v5.2 and v5.4. The TD
+   reads the block from its compose (`MINER_COMPOSE_BLOCKS`).
+6. **Unchanged on purpose:** `routing_protocol.identity_v4` (it binds the epoch's menu; the
+   backbone is bound by the head check and the measured image), `HARNESS_MAX_TOKENS`,
+   `SPEC_LAG_V5`, `N_MIN_V5_1`, the margins and the pay rules.
+7. **Order.** Validators run v0.16.0 at least SPEC_LAG + 1 = 3 epochs before the block and
+   hold backbone v2 from then (`validator_setup.backbone_status(backbone=BACKBONE_V2)` on the
+   READY line); a node with a v5.5 block and an unpublished v2 (`TBD` pins) refuses to
+   start. `scripts/release.py` refuses a compiled block fewer than
+   MIN_COMPILED_LEAD_EPOCHS (6 from v0.16.0) epochs ahead.
+
+Checks: `tests/test_v5_5.py`.
+
 ### I1/I5/I8 — v5.3 and v5.4: the head limit, then the v5.4 pool (v0.15.0)
 
 1. **v5.3 is a head limit only** (`FINNEY_V5_3_BLOCK` = 9,689,760, e00026916). From its first

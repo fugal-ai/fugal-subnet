@@ -106,7 +106,9 @@ POOL_V5_DATA_SHA256 = {
 #                pay unchanged, no private reserve)
 #   82587805...  2026-12-02, no format-2 trial (HEAD_V2_TRIAL_EPOCHS 40 -> 0)
 #   9ade1625...  2026-12-04: v5.2 decisions (owner-approved plan)
-OWNER_DECISIONS_SHA256 = "9ade162592d022d456bdec999cb3bdd5c9b30f3469eb9aa153a45be5dc2d2d09"
+#   1e73d9d7...  2026-12-13: v5.5 decisions (owner-approved plan: 2048 answer limit,
+#                backbone v2, 640 exam calls, clean seat, 4-epoch lead)
+OWNER_DECISIONS_SHA256 = "1e73d9d7a48db85bcc05f020b82a2d18fec50889462931d9ab2bbe63cabd0d59"
 OWNER_DECISIONS_PATH = ROOT / "docs" / "decisions" / "OWNER_DECISIONS.md"
 
 # The price table is the consensus cost denominator: every validator prices
@@ -1922,6 +1924,8 @@ MINER_COMPOSE_BLOCKS = (
     # v5.4 pool view on v5.4's (v0.14.0's image read neither: it capped heads at 64).
     ("FUGAL_V5_3_BLOCK", "FINNEY_V5_3_BLOCK"),
     ("FUGAL_V5_4_BLOCK", "FINNEY_V5_4_BLOCK"),
+    # v0.16.0: the TD keys v5.5's answer budget (2048) and head backbones on this block.
+    ("FUGAL_V5_5_BLOCK", "FINNEY_V5_5_BLOCK"),
 )
 
 

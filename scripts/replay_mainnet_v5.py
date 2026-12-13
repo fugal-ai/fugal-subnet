@@ -124,7 +124,11 @@ def main(argv=None) -> int:
     fin = config.FINNEY_GENESIS_HASH
     v51, v52, v53 = config.v5_1_block(fin), config.v5_2_block(fin), config.v5_3_block(fin)
     v54 = config.v5_4_block(fin)
-    print(f"blocks: v5.1 {v51}, v5.2 {v52}, v5.3 {v53}, v5.4 {v54}", flush=True)
+    # v0.16.0: with the v5.5 block compiled, every published (pre-v5.5) epoch must still
+    # read the profile it was graded under (task_profile.profile_for: ARENA_V5_5 only from
+    # the block), so the replay passes the block and expects nothing to change.
+    v55 = config.v5_5_block(fin)
+    print(f"blocks: v5.1 {v51}, v5.2 {v52}, v5.3 {v53}, v5.4 {v54}, v5.5 {v55}", flush=True)
     stored = loader.load_pool(5, v52_block=v52)
     eras = arena_sets.EraPools(stored, v51, v52, v54_block=v54)
     del stored
@@ -154,7 +158,7 @@ def main(argv=None) -> int:
         line = []
         # 1. era and profile
         era = eras.era(se)
-        prof = task_profile.profile_for(se, v51, v52, v54)
+        prof = task_profile.profile_for(se, v51, v52, v54, v55)
         ok_era = era == arena_sets.ERA_V5_2 and prof is task_profile.ARENA_V5_2
         line.append(("era", ok_era, f"{era}/{prof.id}"))
         pool_se, items, exam_part = eras.view(se)

@@ -48,6 +48,10 @@ def main():
     p.add_argument("--hidden-units", type=int, default=0,
                    help="--v5: 0 for a linear head, 1..128 for a hidden-layer head (format 2)")
     p.add_argument("--lam", type=float, default=1.0, help="--v5: the head's own lam")
+    p.add_argument("--backbone", choices=("v1", "v2"), default="v1",
+                   help="--v5: the routing backbone to embed on and name in the head. v2 "
+                        "(protocol v5.5) is the merged routing LoRA: from the v5.5 block only "
+                        "a v2 head is loaded for picks, so only a v2 head can contend")
     p.add_argument("--lr", type=float, default=.01)
     args = p.parse_args()
     if args.v5:
@@ -135,6 +139,7 @@ def main_v5(p, args):
               "image whose TD is given that block (the image released with validator-v0.15.0 "
               f"or later); an older image refuses it. Keep --hidden-units <= {head_v2.HIDDEN_MAX} "
               "on an older image.", file=sys.stderr)
+    bb = contract.BACKBONE_V2 if args.backbone == "v2" else contract.BACKBONE_V1
     if args.synthetic:
         rng = np.random.default_rng(args.seed)
         questions = [f"test-only-{i}" for i in range(args.n_questions)]
@@ -149,12 +154,13 @@ def main_v5(p, args):
             questions = list(z["questions"].astype(str))
             y = z["matrix"].astype(float)
         if args.hidden_states:
-            h = contract.load_cache(args.hidden_states, questions)
+            h = contract.load_cache(args.hidden_states, questions, profile_id=bb.profile_id)
         else:
             from fugal_subnet.backbone import compute_hidden_states
-            h = compute_hidden_states(questions)
+            h = compute_hidden_states(questions, backbone=bb)
         provenance = json.dumps({"matrix_sha256": contract.file_hash(args.matrix),
-                                 "seed": args.seed, "hidden_units": args.hidden_units})
+                                 "seed": args.seed, "hidden_units": args.hidden_units,
+                                 "backbone": args.backbone})
     train, val, _test = grouped_split(questions, args.seed)
     arrays, epoch, history = fit_capped(
         h, y, train, val, hidden_units=args.hidden_units,
@@ -163,14 +169,17 @@ def main_v5(p, args):
         epochs=args.epochs, lr=args.lr, seed=args.seed)
     if args.hidden_units:
         z = head_v2.make_head_v2(arrays["W1"], arrays["b1"], arrays["W2"], arrays["b2"],
-                                 args.models, provenance, args.lam, hidden_max=max_h)
+                                 args.models, provenance, args.lam, hidden_max=max_h, backbone=bb)
     else:
-        z = head_v2.make_head_linear(arrays["W"], arrays["b"], args.models, provenance, args.lam)
+        z = head_v2.make_head_linear(arrays["W"], arrays["b"], args.models, provenance, args.lam,
+                                     backbone=bb)
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(path, **z)
-    head_eval.load_head_v4(path.read_bytes(), v2_rules=True, hidden_max=max_h)      # as validators read it
+    head_eval.load_head_v4(path.read_bytes(), v2_rules=True, hidden_max=max_h,
+                           backbones=(bb,))      # as validators read it
     report = {"format": 2 if args.hidden_units else 1, "hidden_units": args.hidden_units,
+              "backbone": args.backbone,
               "selected_epoch": epoch, "lam": args.lam,
               "caps": {"linear": str(head_v2.ROW_NORM_CAP_LINEAR),
                        "hidden": str(head_v2.ROW_NORM_CAP_HIDDEN)},

@@ -123,6 +123,36 @@ def max_hidden(epoch: int | None = None, v53_block: int | None = None) -> int:
     return HIDDEN_MAX
 
 
+def proof_backbones(epoch: int | None, v55_block: int | None) -> tuple | None:
+    """The backbones a head may name to PROVE at epoch `epoch` (v5.5, owner decision
+    2026-12-13): v1 or v2 from the epoch before v5.5's first epoch R (so a miner that moves
+    to a v2 head at the boundary keeps serving, and an operator on a v1 head keeps voting),
+    None before it: the reader's default, v1 alone, byte for byte as before."""
+    if epoch is None or v55_block is None:
+        return None
+    from fugal_subnet import v5_rules
+    from fugal_subnet.vendor import success_contract as contract
+
+    first = v5_rules.first_epoch(v55_block, name="v5.5")
+    if int(epoch) >= first - 1:
+        return (contract.BACKBONE_V1, contract.BACKBONE_V2)
+    return None
+
+
+def pick_backbone(epoch: int | None, v55_block: int | None):
+    """The one backbone heads are LOADED on for picks, and an exam's embeddings computed on,
+    when a spec is built at epoch `epoch`: v2 from v5.5's first epoch R, v1 before. A head on
+    the other backbone does not load for picks, so it never contends (it may still prove:
+    proof_backbones)."""
+    from fugal_subnet.vendor import success_contract as contract
+
+    if epoch is not None and v55_block is not None:
+        from fugal_subnet import v5_rules
+        if v5_rules.active(int(epoch), v55_block, name="v5.5"):
+            return contract.BACKBONE_V2
+    return contract.BACKBONE_V1
+
+
 def trial(epoch: int, v511_block: int | None) -> bool:
     """Whether deciding epoch `epoch` is in format 2's trial: the
     TRIAL_EPOCHS epochs from the block's first epoch."""
@@ -382,34 +412,38 @@ def forward_exact(mlp: Mlp, hidden, rows) -> np.ndarray:
 
 
 def make_head_v2(W1, b1, W2, b2, models, provenance, lam, *,
-                 hidden_max: int = HIDDEN_MAX) -> dict:
+                 hidden_max: int = HIDDEN_MAX, backbone=None) -> dict:
     """A format-2 head's arrays (float32 parameters, as success_contract.make_head
     writes W and b), checked by head_eval.validate_head_v4 under the v2 rules.
+    `backbone` (v5.5): the success_contract.Backbone it was fit on (default v1).
     The vendored contract (byte-compared with fugal-core) is unchanged; fugal-core
     adds this writer and the forward pass, then the subnet re-vendors."""
     from fugal_subnet.head_eval import validate_head_v4
     from fugal_subnet.vendor import success_contract as contract
 
+    bb = contract.BACKBONE_V1 if backbone is None else backbone
     z = dict(W1=np.asarray(W1, dtype=np.float32), b1=np.asarray(b1, dtype=np.float32),
              W2=np.asarray(W2, dtype=np.float32), b2=np.asarray(b2, dtype=np.float32),
              head_format=np.asarray(HEAD_FORMAT, dtype=np.int64),
              models=np.asarray(list(models)), contract=np.asarray(contract.CONTRACT),
-             profile_id=np.asarray(contract.PROFILE_ID),
-             backbone_revision=np.asarray(contract.REVISION),
+             profile_id=np.asarray(bb.profile_id),
+             backbone_revision=np.asarray(bb.revision),
              provenance=np.asarray(provenance), lam=np.asarray(lam, dtype=np.float64))
-    return validate_head_v4(z, v2_rules=True, hidden_max=hidden_max)
+    return validate_head_v4(z, v2_rules=True, hidden_max=hidden_max, backbones=(bb,))
 
 
-def make_head_linear(W, b, models, provenance, lam) -> dict:
+def make_head_linear(W, b, models, provenance, lam, backbone=None) -> dict:
     """A capped format-1 head's arrays for protocol v5 (rows keyed by entry id,
-    no token manifest), checked under the v2 rules (row-norm cap)."""
+    no token manifest), checked under the v2 rules (row-norm cap). `backbone` (v5.5):
+    the success_contract.Backbone it was fit on (default v1)."""
     from fugal_subnet.head_eval import validate_head_v4
     from fugal_subnet.vendor import success_contract as contract
 
+    bb = contract.BACKBONE_V1 if backbone is None else backbone
     z = dict(W=np.asarray(W, dtype=np.float32), b=np.asarray(b, dtype=np.float32),
              models=np.asarray(list(models)), contract=np.asarray(contract.CONTRACT),
-             profile_id=np.asarray(contract.PROFILE_ID),
-             backbone_revision=np.asarray(contract.REVISION),
+             profile_id=np.asarray(bb.profile_id),
+             backbone_revision=np.asarray(bb.revision),
              provenance=np.asarray(provenance), lam=np.asarray(lam, dtype=np.float64))
-    return validate_head_v4(z, v2_rules=True)
+    return validate_head_v4(z, v2_rules=True, backbones=(bb,))
 

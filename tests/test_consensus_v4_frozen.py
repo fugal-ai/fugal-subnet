@@ -21,13 +21,16 @@ from fugal_subnet import config, consensus_v4
 # sha256 of the canonical v4 section of v0.7.0 (and of the live root's e00026591 reveal),
 # moved twice since, on purpose: v0.12.2 ships the owner-signed lab and host list serial 2
 # and v0.13.0 serial 3
-# (PINNED_FILES holds the shipped list's bytes). The section is published as information in
+# (PINNED_FILES holds the shipped list's bytes); and once more in v0.15.1, which approves
+# the TDX base GCP's 2026-12-13 firmware roll moved to (validator_setup.PINNED_BASE_MEASUREMENTS,
+# a registered v4 constant, now holds both bases). The section is published as information in
 # a reveal's `environment`; no proof check or follower compares it (a newer list reaches
 # every node through the root's reveal, verified under the pinned signers), and protocol v4
 # itself ended at the v5 block (9,585,720).
 V070_SECTION_SHA256_HISTORY = ("3f697c4132409e856af53e2f45a253ce4ea74faf58da672b7968bd753fa61c9b",
-                               "72ab2ca756adcef35094c0b01daa705de30c942199213c08d0896df4e0ddf0be")
-V070_SECTION_SHA256 = "92b6358f34998925d35bc8fddd502c6c7f49d98cad184e36fb3cf4de63972ccd"
+                               "72ab2ca756adcef35094c0b01daa705de30c942199213c08d0896df4e0ddf0be",
+                               "92b6358f34998925d35bc8fddd502c6c7f49d98cad184e36fb3cf4de63972ccd")
+V070_SECTION_SHA256 = "06ae692f8ee855f54a0c2cf0b78151f03c9fd7241b8bb54905d7428f9480c9de"
 
 
 def _section_sha256() -> str:

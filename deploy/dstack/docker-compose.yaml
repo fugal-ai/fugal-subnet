@@ -77,7 +77,7 @@ services:
       # epoch). FUGAL_V5_4_BLOCK is added here when a release compiles it.
       - FUGAL_V5_3_BLOCK=9689760
       - FUGAL_V5_4_BLOCK=9695880
-      - FUGAL_V5_5_BLOCK=9719280
+      - FUGAL_V5_5_BLOCK=9720360
       - FUGAL_EMBEDDING_CACHE=/app/results/embeddings
       # The v2 pool after its first manifest-verified load, so a restart does not
       # need Hugging Face. Verified on every read; rebuilt if it fails.

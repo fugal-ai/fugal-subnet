@@ -243,7 +243,7 @@ image is approved; a validator still on v0.5.0 after the block keeps the old
 menu and diverges. Running your own finney node (`--network ws://…`) is fine:
 the release's entries and default endpoints follow the chain's genesis hash.
 
-### v0.16.0: what changes for a validator (protocol v5.5, from block 9,719,280, epoch e00026998)
+### v0.16.0: what changes for a validator (protocol v5.5, from block 9,720,360, epoch e00027001)
 
 - **Upgrade at least 3 epochs before the block** (the first v5.5 exam is built two epochs
   ahead). `git pull` and restart; no environment change is needed.

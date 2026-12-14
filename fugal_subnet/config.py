@@ -2013,7 +2013,7 @@ if _v5_4:
 # None until a release compiles it; another chain reads FUGAL_V5_5_BLOCK. The miner's TD
 # reads it (its answer budget and head backbones), so its compose carries it
 # (check_safety_invariants.MINER_COMPOSE_BLOCKS).
-FINNEY_V5_5_BLOCK: int | None = 9719280
+FINNEY_V5_5_BLOCK: int | None = 9720360
 _v5_5 = os.getenv("FUGAL_V5_5_BLOCK", "").strip()
 V5_5_BLOCK_ENV: int | None = None
 V5_5_BLOCK_MALFORMED: str | None = None

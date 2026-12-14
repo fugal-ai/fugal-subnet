@@ -203,7 +203,7 @@ class EpochEmbedder:
     poll_s: float = 20.0
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
-    # v5.5: exam epoch -> the success_contract.Backbone its rows are computed on
+    # v5.5: exam epoch -> the backbones.Backbone its rows are computed on
     # (head_v2.pick_backbone of the epoch the spec is built at); None: v1, as before.
     backbone_of: Callable[[int], object] | None = None
 

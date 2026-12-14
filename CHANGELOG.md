@@ -15,7 +15,7 @@ block every epoch replays exactly as published.
   it each call asked for its entry's own limit (65,536 to 131,072 on the live menu).
   `HARNESS_MAX_TOKENS` (16,384) is unchanged: v5 never read it.
 - **Routing backbone v2: built, off.** The head contract carries a second backbone
-  (`success_contract.BACKBONE_V2`, Qwen3-0.6B with a merged routing LoRA, pinned by revision
+  (`backbones.BACKBONE_V2`, Qwen3-0.6B with a merged routing LoRA, pinned by revision
   and hashes) and every reader can be told which backbones it accepts, but this release ships
   it off (`config.ROUTING_BACKBONE_V2_AT_V5_5 = False`): heads stay on v1 at every epoch and
   nothing about heads changes. `scripts/train_head.py --v5 --backbone v2` can fit a head on it

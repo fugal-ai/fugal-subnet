@@ -1019,7 +1019,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 if v55_block < v54_block:
                     raise ValueError(f"the v5.5 block {v55_block} is before the v5.4 "
                                      f"block {v54_block}")
-                from fugal_subnet.vendor import success_contract as _sc
+                from fugal_subnet import backbones as _sc
                 if _cfg.ROUTING_BACKBONE_V2_AT_V5_5 and not _sc.BACKBONE_V2.published:
                     raise ValueError("protocol v5.5 is set but routing backbone v2 is not "
                                      "published in this release (success_contract "
@@ -1368,7 +1368,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     # v0.16.0: with a v5.5 block set, backbone v2 too (from two epochs before the block the
     # exams are embedded on it; head_v2.pick_backbone).
     if backbone_ok == "ok" and v55_block is not None and _cfg.ROUTING_BACKBONE_V2_AT_V5_5:
-        from fugal_subnet.vendor import success_contract as _sc
+        from fugal_subnet import backbones as _sc
         backbone_ok = validator_setup.backbone_status(backbone=_sc.BACKBONE_V2)
         if backbone_ok != "ok":
             backbone_ok = f"v2 {backbone_ok}"

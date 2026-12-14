@@ -49,57 +49,6 @@ def digest(value):
 
 PROFILE_ID = digest(PROFILE)
 
-# Backbone v2 (fugal-subnet protocol v5.5): Qwen3-0.6B with a routing LoRA merged into
-# its weights (same architecture, tokenizer, prompt format, 2048-token limit and pooling;
-# only model.safetensors differs). v1 above is untouched: a head names its backbone by
-# `profile_id` and `backbone_revision`, and a reader accepts the backbones it is given
-# (BACKBONE_V1 alone unless told otherwise). Published 2026-12-13 (Apache-2.0): the
-# hashes below were checked against the hub's files at this revision and against the
-# export (fugal-research training/export_merged_backbone.py).
-MODEL_ID_V2 = "fugal-ai/qwen3-0.6b-routing-v1"
-REVISION_V2 = "4194a67647f14622716790316fcbd754f011f4e3"
-PROFILE_V2 = {**PROFILE, "version": "qwen3-routing-lora-2048-v2", "model": MODEL_ID_V2,
-              "model_revision": REVISION_V2, "tokenizer_revision": REVISION_V2}
-BACKBONE_FILES_V2 = {
-    **BACKBONE_FILES,
-    "model.safetensors": "96633170779f4f743b01ff888e1565a29ba63a800a010242d2811180ddaeb6e5",
-}
-PROFILE_ID_V2 = digest(PROFILE_V2)
-
-
-class Backbone:
-    """One embedding backbone: its hub id and revision, its profile id and file hashes."""
-
-    __slots__ = ("model_id", "revision", "profile_id", "files", "version")
-
-    def __init__(self, model_id, revision, profile_id, files, version):
-        self.model_id, self.revision, self.profile_id = model_id, revision, profile_id
-        self.files, self.version = dict(files), version
-
-    @property
-    def published(self):
-        return "TBD" not in (self.model_id, self.revision) and "TBD" not in self.files.values()
-
-    def __repr__(self):
-        return f"Backbone(v{self.version}, {self.model_id}@{self.revision[:12]})"
-
-
-BACKBONE_V1 = Backbone(MODEL_ID, REVISION, PROFILE_ID, BACKBONE_FILES, 1)
-BACKBONE_V2 = Backbone(MODEL_ID_V2, REVISION_V2, PROFILE_ID_V2, BACKBONE_FILES_V2, 2)
-BACKBONES = (BACKBONE_V1, BACKBONE_V2)
-
-
-def backbone_of_head(z, accepted=(BACKBONE_V1,)):
-    """The backbone among `accepted` a head's arrays name (its `profile_id` and
-    `backbone_revision` both match), or ValueError."""
-    pid, rev = scalar(z, "profile_id"), scalar(z, "backbone_revision")
-    for bb in accepted:
-        if pid == bb.profile_id and rev == bb.revision:
-            return bb
-    if all(pid != bb.profile_id for bb in accepted):
-        raise ValueError("unsupported profile_id")
-    raise ValueError("unsupported backbone_revision")
-
 
 def file_hash(path):
     h = hashlib.sha256()
@@ -109,15 +58,13 @@ def file_hash(path):
     return h.hexdigest()
 
 
-def check_backbone(directory, files=None):
-    """`files`: the expected {name: sha256} (default BACKBONE_FILES, backbone v1)."""
-    files = BACKBONE_FILES if files is None else files
+def check_backbone(directory):
     directory = Path(directory)
-    for name, expected in files.items():
+    for name, expected in BACKBONE_FILES.items():
         if file_hash(directory / name) != expected:
             raise ValueError(f"backbone/tokenizer identity mismatch: {name}")
     # Prevent transformers preferring another local weight format or custom code.
-    permitted = set(files) | {"generation_config.json"}
+    permitted = set(BACKBONE_FILES) | {"generation_config.json"}
     for path in directory.iterdir():
         if path.suffix in {".safetensors", ".bin", ".py", ".json"} and path.name not in permitted:
             raise ValueError(f"unexpected model loading file: {path.name}")

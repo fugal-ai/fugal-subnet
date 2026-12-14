@@ -502,8 +502,9 @@ def backbone_status(model_name: str | None = None, backbone=None) -> str:
         from fugal_subnet.vendor import success_contract as contract
         if backbone is not None and backbone.version != 1:
             # v5.5: backbone v2 (FUGAL_BACKBONE_V2, else its hub snapshot), checked by hash.
+            from fugal_subnet import backbones
             from fugal_subnet.backbone import resolve_backbone_dir
-            contract.check_backbone(resolve_backbone_dir(backbone=backbone), backbone.files)
+            backbones.check_backbone(resolve_backbone_dir(backbone=backbone), backbone.files)
             return "ok"
         name = model_name or config.BACKBONE_MODEL
         if name == contract.MODEL_ID:

@@ -92,8 +92,8 @@ def set_block(new: int) -> None:
     if _compiled("FINNEY_V5_4_BLOCK", text) is None:
         raise SystemExit("no v5.4 block is compiled: v5.5 applies only on top of v5.4")
     sys.path.insert(0, str(ROOT))
-    from fugal_subnet.vendor import success_contract as contract
-    if not contract.BACKBONE_V2.published:
+    from fugal_subnet import backbones
+    if not backbones.BACKBONE_V2.published:
         raise SystemExit("routing backbone v2 is not published in this tree (success_contract "
                          "MODEL_ID_V2 / REVISION_V2 / BACKBONE_FILES_V2 are TBD): no node "
                          "could run v5.5")

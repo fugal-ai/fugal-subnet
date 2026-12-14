@@ -139,12 +139,12 @@ _V4_MAX_ID_LEN = 256           # as the contract bounds a row id today
 
 def _check_identity(z: dict, backbones=None) -> None:
     """`contract` the pinned contract, and `profile_id` + `backbone_revision` naming one of
-    `backbones` (success_contract.Backbone; None: v1 alone, the check as it was before v5.5,
+    `backbones` (backbones.Backbone; None: v1 alone, the check as it was before v5.5,
     which compares profile_id, then backbone_revision, with the same refusals)."""
     if contract.scalar(z, "contract") != contract.CONTRACT:
         raise ValueError("unsupported contract")
-    contract.backbone_of_head(z, (contract.BACKBONE_V1,) if backbones is None
-                              else tuple(backbones))
+    from fugal_subnet import backbones as _bb
+    _bb.backbone_of_head(z, (_bb.BACKBONE_V1,) if backbones is None else tuple(backbones))
 
 
 def validate_head_v4(z: dict, *, v2_rules: bool = False,

@@ -13,7 +13,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from fugal_subnet import config, exam_v5, head_eval, head_v2, seat_v5, task_profile, v5_epoch
+from fugal_subnet import (
+    backbones,
+    config,
+    exam_v5,
+    head_eval,
+    head_v2,
+    seat_v5,
+    task_profile,
+    v5_epoch,
+)
 from fugal_subnet import validator_setup as vs
 from fugal_subnet.vendor import success_contract as contract
 from tests import menu_fixtures as mf
@@ -24,7 +33,7 @@ from tests.test_v5_4_wiring import world as world  # noqa: F401  (the pytest fix
 
 R = R54 + 50                  # v5.5's first epoch
 B55 = R * BPE
-V1, V2 = contract.BACKBONE_V1, contract.BACKBONE_V2
+V1, V2 = backbones.BACKBONE_V1, backbones.BACKBONE_V2
 
 
 @pytest.fixture
@@ -59,7 +68,7 @@ def test_v1_is_untouched():
 
 
 def test_v2_differs_only_in_identity_and_weights():
-    keep = {k: v for k, v in contract.PROFILE_V2.items()
+    keep = {k: v for k, v in backbones.PROFILE_V2.items()
             if k not in ("version", "model", "model_revision", "tokenizer_revision")}
     assert keep == {k: v for k, v in contract.PROFILE.items()
                     if k not in ("version", "model", "model_revision", "tokenizer_revision")}
@@ -304,9 +313,9 @@ def test_as_shipped_the_td_and_validator_read_v1_heads_only(world55, epoch):
     assert td.head_backbones is None and exp.v4.head_backbones is None
     assert td.answer_budget == (2048 if epoch >= R else None)
     v1, v2 = _head(menu.ids(), V1), _head(menu.ids(), V2)
-    for backbones in (td.head_backbones, exp.v4.head_backbones):
-        assert head_eval.v4_head_verdict(v1, menu, v2_rules=True, backbones=backbones) is None
-        assert head_eval.v4_head_verdict(v2, menu, v2_rules=True, backbones=backbones)
+    for accepted in (td.head_backbones, exp.v4.head_backbones):
+        assert head_eval.v4_head_verdict(v1, menu, v2_rules=True, backbones=accepted) is None
+        assert head_eval.v4_head_verdict(v2, menu, v2_rules=True, backbones=accepted)
     from neurons import miner as m
     assert m._head_backbones(B55) is None
 

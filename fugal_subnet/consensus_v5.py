@@ -128,8 +128,8 @@ REGISTERED: dict[str, tuple[str, ...]] = {
                                      "V5_5_COMPOSE_VARIABLE"),
     # v0.16.0 (v5.5): routing backbone v2, the one heads are read on for picks from the
     # v5.5 block (head_v2.pick_backbone): its hub id, revision, profile and file hashes.
-    "fugal_subnet.vendor.success_contract": ("MODEL_ID_V2", "REVISION_V2", "PROFILE_V2",
-                                             "BACKBONE_FILES_V2", "PROFILE_ID_V2"),
+    "fugal_subnet.backbones": ("MODEL_ID_V2", "REVISION_V2", "PROFILE_V2",
+                               "BACKBONE_FILES_V2", "PROFILE_ID_V2"),
     # v0.11.0 (v5.1): a failed call is priced at what it could have produced
     # while it ran (honest_cost.ran_tokens).
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),

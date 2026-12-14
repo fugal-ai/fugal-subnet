@@ -662,7 +662,7 @@ _V5_NAMES["fugal_subnet.config"] += ("FINNEY_V5_5_BLOCK", "V5_5_BLOCK_ENV",
                                      "V5_5_BLOCK_MALFORMED", "ANSWER_BUDGET_V5_5",
                                      "EXAM_CALLS_PER_HOTKEY_V5_5", "ROUTING_BACKBONE_V2_AT_V5_5")
 _V5_NAMES["fugal_subnet.validator_setup"] += ("V5_5_COMPOSE_VARIABLE",)
-_V5_NAMES["fugal_subnet.vendor.success_contract"] = (
+_V5_NAMES["fugal_subnet.backbones"] = (
     "MODEL_ID_V2", "REVISION_V2", "PROFILE_V2", "BACKBONE_FILES_V2", "PROFILE_ID_V2",
     "BACKBONE_V1", "BACKBONE_V2", "BACKBONES")
 NOT_V4.setdefault("fugal_subnet.config", {}).update({
@@ -992,8 +992,8 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.v4_replay": ("4acd41d1fd7315e3", "4f53cda18c2baa0c"),
     # v0.13.0 (v5.2): V5_2_COMPOSE_VARIABLE and _COMPOSE_ENV, v5-only names
     # (NOT_V4), registered by consensus_v5 (the approved set by epoch).
+    "fugal_subnet.backbones": ("bba5f0013f218f27", "4f53cda18c2baa0c"),  # v0.16.0: backbone v2 beside v1, subnet-side (v5 only; the vendored contract stays core's bytes)
     "fugal_subnet.validator_setup": ("b40c6bb589c42dcb", "4f53cda18c2baa0c"),  # v0.16.0: V5_5_COMPOSE_VARIABLE
-    "fugal_subnet.vendor.success_contract": ("bba5f0013f218f27", "4f53cda18c2baa0c"),  # v0.16.0: backbone v2 beside v1 (v5 only)
     "neurons.miner": ("cd54bd02c0ef3108", "4f53cda18c2baa0c"),
     # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
     # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,

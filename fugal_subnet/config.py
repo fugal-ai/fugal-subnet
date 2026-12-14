@@ -1069,7 +1069,7 @@ API_RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504}
 
 # --- Backbone ---
 BACKBONE_MODEL = os.getenv("FUGAL_BACKBONE", "Qwen/Qwen3-0.6B")
-# v5.5: an optional local directory holding routing backbone v2 (success_contract.BACKBONE_V2);
+# v5.5: an optional local directory holding routing backbone v2 (backbones.BACKBONE_V2);
 # empty: download it at its pinned revision. Its files are checked against the pins either way.
 BACKBONE_MODEL_V2 = os.getenv("FUGAL_BACKBONE_V2", "").strip()
 # Two questions bound memory for the 2048-token CPU profile. Mask-aware pooling
@@ -1836,7 +1836,7 @@ CONSENSUS_ENV_INPUTS_V5 = (
 )
 OPERATIONAL_ENV_VARS_V5 = (
     # v0.16.0 (v5.5): a local copy of routing backbone v2, checked against
-    # success_contract.BACKBONE_FILES_V2 wherever it is.
+    # backbones.BACKBONE_FILES_V2 wherever it is.
     "FUGAL_BACKBONE_V2",
     # The pool is verified against pool_manifest_v5's content hash and the
     # embeddings against EMBEDDINGS_V5_SHA256 whatever file or cache they came
@@ -2004,7 +2004,7 @@ if _v5_4:
         V5_4_BLOCK_MALFORMED = _v5_4
 # Protocol v5.5 (v0.16.0, owner decision 2026-12-13): from this block (an epoch boundary at
 # or after FINNEY_V5_4_BLOCK) (1) heads are read on routing backbone v2
-# (success_contract.BACKBONE_V2, the merged routing LoRA): a head proves on v1 or v2 from
+# (backbones.BACKBONE_V2, the merged routing LoRA): a head proves on v1 or v2 from
 # the epoch before the block's first epoch R, and only a v2 head is loaded for picks from R
 # (head_v2.proof_backbones / pick_backbone); (2) every exam and coverage call asks for at
 # most ANSWER_BUDGET_V5_5 completion tokens (task_profile.ARENA_V5_5, keyed on the exam's
@@ -2024,7 +2024,7 @@ if _v5_5:
     else:
         V5_5_BLOCK_MALFORMED = _v5_5
 # v5.5 (owner decision 2026-12-13, revised the same day): routing backbone v2 is built and
-# pinned (success_contract.BACKBONE_V2) but OFF. Measured on route_text, the text v5 picks
+# pinned (backbones.BACKBONE_V2) but OFF. Measured on route_text, the text v5 picks
 # are made on, the LoRA-merged head was the best single entry alone (+0.02 [-0.15, +0.11]),
 # so switching every head's backbone would gain nothing measured. While False,
 # head_v2.proof_backbones is None (v1 alone) and pick_backbone is v1 at every epoch, exactly

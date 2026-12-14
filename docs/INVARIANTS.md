@@ -6953,7 +6953,7 @@ as published (checked by `tests/test_v5_5.py` against the legacy seat digest).
    `td_v5.V5Session.inputs_for` -> `V5EpochInputs.answer_budget` -> `harness._run_benchmark_v5`).
    Same pool view, wording, remix, grader and 600 s deadline as `ARENA_V5_4`.
    `HARNESS_MAX_TOKENS` is not a v5 input (only the v1-v3 harness reads it).
-2. **A head names its backbone.** `success_contract` holds backbone v2 beside v1
+2. **A head names its backbone.** `fugal_subnet.backbones` holds backbone v2 beside v1 (the vendored `success_contract` stays fugal-core's bytes)
    (`BACKBONE_V1` is the v1 constants, unchanged; `BACKBONE_V2`: the merged routing LoRA,
    same profile but its id, revision and `model.safetensors`). Every head reader takes the
    backbones it accepts (`head_eval.validate_head_v4(..., backbones=)`; None is v1 alone,

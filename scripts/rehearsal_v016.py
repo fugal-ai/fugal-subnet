@@ -39,8 +39,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import rehearsal_v013 as R13  # noqa: E402
 import rehearsal_v015 as R15  # noqa: E402
 
+from fugal_subnet import backbones as contract  # noqa: E402
 from fugal_subnet import exam_v5, head_eval, head_v2, v5_epoch, v5_node  # noqa: E402
-from fugal_subnet.vendor import success_contract as contract  # noqa: E402
 
 A, BPE = R13.A, R13.BPE
 H, D = R15.H, R15.D                # v5.3's and v5.4's first epochs

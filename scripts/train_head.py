@@ -139,7 +139,8 @@ def main_v5(p, args):
               "image whose TD is given that block (the image released with validator-v0.15.0 "
               f"or later); an older image refuses it. Keep --hidden-units <= {head_v2.HIDDEN_MAX} "
               "on an older image.", file=sys.stderr)
-    bb = contract.BACKBONE_V2 if args.backbone == "v2" else contract.BACKBONE_V1
+    from fugal_subnet import backbones
+    bb = backbones.BACKBONE_V2 if args.backbone == "v2" else backbones.BACKBONE_V1
     if args.synthetic:
         rng = np.random.default_rng(args.seed)
         questions = [f"test-only-{i}" for i in range(args.n_questions)]

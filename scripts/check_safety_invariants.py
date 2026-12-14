@@ -106,7 +106,10 @@ POOL_V5_DATA_SHA256 = {
 #                pay unchanged, no private reserve)
 #   82587805...  2026-12-02, no format-2 trial (HEAD_V2_TRIAL_EPOCHS 40 -> 0)
 #   9ade1625...  2026-12-04: v5.2 decisions (owner-approved plan)
-OWNER_DECISIONS_SHA256 = "9ade162592d022d456bdec999cb3bdd5c9b30f3469eb9aa153a45be5dc2d2d09"
+#   dbb50052...  2026-12-13: v5.5 decisions (owner-approved plan: 2048 answer limit,
+#                640 exam calls, clean seat, 4-epoch lead; backbone v2 built but off
+#                after the route_text measurement, owner's OK the same day)
+OWNER_DECISIONS_SHA256 = "dbb500520592fa2a8371a70b4105f0858ae74f4e073319ec55a3a7bc94a7e5ce"
 OWNER_DECISIONS_PATH = ROOT / "docs" / "decisions" / "OWNER_DECISIONS.md"
 
 # The price table is the consensus cost denominator: every validator prices
@@ -1922,6 +1925,8 @@ MINER_COMPOSE_BLOCKS = (
     # v5.4 pool view on v5.4's (v0.14.0's image read neither: it capped heads at 64).
     ("FUGAL_V5_3_BLOCK", "FINNEY_V5_3_BLOCK"),
     ("FUGAL_V5_4_BLOCK", "FINNEY_V5_4_BLOCK"),
+    # v0.16.0: the TD keys v5.5's answer budget (2048) and head backbones on this block.
+    ("FUGAL_V5_5_BLOCK", "FINNEY_V5_5_BLOCK"),
 )
 
 
@@ -2010,6 +2015,29 @@ def check_v5_4_release(errors: list[str], root: Path | None = None, cfg=None) ->
         errors.append(
             f"no frozen finney compose sets {vs.V5_4_COMPOSE_VARIABLE}={block}, the compiled "
             "FINNEY_V5_4_BLOCK: from v5.4's first epoch validators on this release approve no "
+            "miner image from the code. Build the image, freeze its compose and commit it")
+
+
+def check_v5_5_release(errors: list[str], root: Path | None = None, cfg=None) -> None:
+    """A release that compiles FINNEY_V5_5_BLOCK must ship a frozen finney compose that sets
+    FUGAL_V5_5_BLOCK to it (from v5.5's first epoch validators approve only such an image,
+    validator_setup.ApprovedByEpoch). A failure at --release, a warning otherwise."""
+    import sys
+
+    if cfg is None:
+        from fugal_subnet import config as cfg
+    block = getattr(cfg, "FINNEY_V5_5_BLOCK", None)
+    if block is None:
+        return
+    sys.path.insert(0, str(ROOT))
+    from fugal_subnet import validator_setup as vs
+
+    root = ROOT if root is None else Path(root)
+    code = vs.frozen_compose_entries("finney", str(root))
+    if len(vs.before_v5_5_only(code, block, str(root))) == len(code):
+        errors.append(
+            f"no frozen finney compose sets {vs.V5_5_COMPOSE_VARIABLE}={block}, the compiled "
+            "FINNEY_V5_5_BLOCK: from v5.5's first epoch validators on this release approve no "
             "miner image from the code. Build the image, freeze its compose and commit it")
 
 
@@ -3380,11 +3408,11 @@ def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
             # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0;
-            # v5.3: v0.14.0; v5.4: v0.15.0) come after v5's.
+            # v5.3: v0.14.0; v5.4: v0.15.0; v5.5: v0.16.0) come after v5's.
             if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
                                    "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK",
                                    "FINNEY_V5_2_BLOCK", "FINNEY_V5_3_BLOCK",
-                                   "FINNEY_V5_4_BLOCK") \
+                                   "FINNEY_V5_4_BLOCK", "FINNEY_V5_5_BLOCK") \
                     and earlier is not None and block <= int(earlier):
                 out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
@@ -3501,6 +3529,7 @@ def main(argv: list[str] | None = None) -> None:
     check_finney_compose_carries_compiled_blocks(errors)
     check_v5_2_image_approved_from_code(errors if args.release else launch_gate)
     check_v5_4_release(errors if args.release else launch_gate)
+    check_v5_5_release(errors if args.release else launch_gate)
     if args.release:
         check_v5_4_pool_published(errors)
     check_menu_seeds_not_single_host(errors)

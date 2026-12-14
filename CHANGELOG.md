@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.16.0] - TBD (validator-v0.16.0, protocol v5.5)
+
+Protocol v5.5 activates on finney at block 9,720,360 (epoch e00027001). Validators must
+run this release at least 3 epochs before that block (the first v5.5 exam is published two
+epochs ahead). Miners must run the miner image released with it from that block. Before that
+block every epoch replays exactly as published.
+
+- **RouterArena's answer limit.** From the block every exam and coverage call asks for at
+  most 2,048 completion tokens, reasoning included (`config.ANSWER_BUDGET_V5_5`, task profile
+  `arena-v5.5`), as RouterArena grades. An entry whose own limit is lower keeps it. Before
+  it each call asked for its entry's own limit (65,536 to 131,072 on the live menu).
+  `HARNESS_MAX_TOKENS` (16,384) is unchanged: v5 never read it.
+- **Routing backbone v2: built, off.** The head contract carries a second backbone
+  (`backbones.BACKBONE_V2`, Qwen3-0.6B with a merged routing LoRA, pinned by revision
+  and hashes) and every reader can be told which backbones it accepts, but this release ships
+  it off (`config.ROUTING_BACKBONE_V2_AT_V5_5 = False`): heads stay on v1 at every epoch and
+  nothing about heads changes. `scripts/train_head.py --v5 --backbone v2` can fit a head on it
+  for offline measurement.
+- **A wider exam.** From the block each verified hotkey makes up to 640 exam calls an epoch
+  (`EXAM_CALLS_PER_HOTKEY_V5_5`, was 320), so a seat comparison reaches 1,000 paired
+  questions about twice as soon.
+- **A clean seat.** At the block's first epoch R the holder, its fallback and the reverted
+  list are cleared (history and bar kept), and the seat reads only exams from R + 2 on (the
+  first picked by v2 heads and answered under the 2,048 limit).
+- **Image cut.** From R only miner images whose compose sets `FUGAL_V5_5_BLOCK` are
+  approved.
+- **Release lead.** `scripts/release.py` refuses a compiled block under 6 epochs ahead
+  (was 8); validators still upgrade at least 3 epochs before it (owner decision 2026-12-13).
+- **Consensus digest.** As with v0.15.0, a v0.16.0 node's `consensus_digest` differs from a
+  v0.15.0 node's from the moment it upgrades (new v5 names registered). Diagnostic only.
 ## [0.15.1] - 2026-12-13 (validator only; no block, no new miner image)
 
 - **TDX base rotation.** GCP rolled its TDX firmware: a TD restarted on 2026-12-13 measures

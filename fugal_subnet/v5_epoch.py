@@ -996,7 +996,7 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
                 tie_of: Callable[[str, str, int], str] | None = None,
                 window_rules: WindowRules | None = None,
                 v511_block: int | None = None, v52_block: int | None = None,
-                v52_start: Iterable[str] = ()) -> V5Result:
+                v52_start: Iterable[str] = (), v55_block: int | None = None) -> V5Result:
     """Epoch `epoch`'s seat and weights. `window` is the earlier epochs'
     records (this epoch's `record` is added); `heads` the book before this
     epoch; `first_published` the published set as of this epoch
@@ -1029,9 +1029,22 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
     warm-up while there is none); an empty or unpaid seat's share burns.
     `V5Result.spec_baseline` (what the next spec is built against) is then
     the bar, or B* of the clean window while there is no bar;
-    `V5Result.baseline` stays B*."""
+    `V5Result.baseline` stays B*.
+
+    v5.5 (`v55_block`, its first epoch R; v0.16.0): the seat starts clean. At deciding epoch R
+    the holder, its fallback and the reverted list are cleared (the history and the bar are
+    kept), so no head fit to backbone v1 holds the seat on the file; and from R only the
+    window's records of epochs >= R + SPEC_LAG are read: the first exams whose picks were
+    made by heads on backbone v2 (head_v2.pick_backbone) and answered under the 2048 budget.
+    A head on v1 then has no items and cannot take the seat. Before R, as before."""
     rules = seat_v5.rules_for(epoch, v51_block, v511_block, v52_block)
     first52 = v5_rules.first_epoch(v52_block)
+    first55 = v5_rules.first_epoch(v55_block, name="v5.5")
+    v55 = first55 is not None and int(epoch) >= first55
+    if v55 and int(epoch) == first55:
+        import dataclasses
+        state = dataclasses.replace(state, holder=None, holder_since=None, fallback=None,
+                                    reverted=())
     if rules.v52 and (window_rules is None or window_rules.v52_block != v52_block):
         raise ValueError(f"epoch {epoch} is under v5.2: window_rules must carry its block")
     if raw_commit_blocks:
@@ -1048,6 +1061,8 @@ def score_epoch(*, epoch: int, state: seat_v5.SeatStateV5, heads: Mapping[str, H
     recs = window_of([*[r for r in window if r.epoch != record.epoch], record], epoch)
     if rules.v52:
         recs = [r for r in recs if r.epoch >= first52]       # the clean window
+    if v55:
+        recs = [r for r in recs if r.epoch >= first55 + SPEC_LAG]   # v5.5's clean start
     full_entries = list(full_entries)
     base, table = baseline_entry(recs, full_entries, window_rules)
     bar, bar_doc = None, None
@@ -1132,6 +1147,8 @@ class SpecDraft:
     weights_ppm: Mapping
     cover_by_dataset: Mapping | None
     v511_block: int | None
+    # v5.5: each hotkey's exam call budget for the spec's epoch (None: EXAM_CALLS_PER_HOTKEY).
+    calls_per_hotkey: int | None = None
 
 
 def next_spec(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
@@ -1199,7 +1216,8 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
                v511_block: int | None = None, v52_block: int | None = None,
                v54_block: int | None = None,
                sub_weights: Mapping[str, Mapping[str, int]] | None = None,
-               source_of: Mapping[str, str] | None = None) -> SpecDraft:
+               source_of: Mapping[str, str] | None = None,
+               v55_block: int | None = None) -> SpecDraft:
     """The menu-free half of `next_spec` (same arguments, no menu): the
     candidate questions, the contenders, v5.1's remix and the embeddings the
     picks are made on, the ring. `v52_block` (v5.2) chooses the exam epoch's
@@ -1264,7 +1282,10 @@ def spec_draft(*, epoch: int, nonce: bytes, decision: seat_v5.SeatDecisionV5,
         remix=remix, emb=emb, ring=ring, v51=v51, rules_v51=bool(rules.v51), baseline=baseline,
         loaded={c.head: loaded[c.head] for c in chosen if c.head in loaded},
         coldkeys={h: f.coldkey for h, f in heads.items()}, weights_ppm=dict(weights_ppm),
-        cover_by_dataset=cover_by_dataset, v511_block=v511_block)
+        cover_by_dataset=cover_by_dataset, v511_block=v511_block,
+        # v5.5 (keyed on the spec's epoch, the exam's): the wider exam budget.
+        calls_per_hotkey=(int(config.EXAM_CALLS_PER_HOTKEY_V5_5)
+                          if v5_rules.active(spec_epoch, v55_block, name="v5.5") else None))
 
 
 def spec_on_menu(draft: SpecDraft, state_menu) -> tuple[ExamSpec, dict]:
@@ -1295,7 +1316,7 @@ def spec_on_menu(draft: SpecDraft, state_menu) -> tuple[ExamSpec, dict]:
               if draft.v51 else None)
     spec = exam_v5.build_spec(draft.spec_epoch, draft.key, picks, entries, pool, ring,
                               draft.baseline, owners=owners, v51=draft.v51, remix=draft.remix,
-                              emb=draft.emb)
+                              emb=draft.emb, calls_per_hotkey=draft.calls_per_hotkey)
     costs = {e: int(c * NANO) for e, c in sorted(_ms.pick_costs(state_menu).items())}
     if (draft.cover_by_dataset is not None
             and dense_coverage.active(draft.spec_epoch, draft.v511_block)):

@@ -243,6 +243,15 @@ image is approved; a validator still on v0.5.0 after the block keeps the old
 menu and diverges. Running your own finney node (`--network ws://…`) is fine:
 the release's entries and default endpoints follow the chain's genesis hash.
 
+### v0.16.0: what changes for a validator (protocol v5.5, from block 9,720,360, epoch e00027001)
+
+- **Upgrade at least 3 epochs before the block** (the first v5.5 exam is built two epochs
+  ahead). `git pull` and restart; no environment change is needed.
+- **No new backbone.** A second routing backbone is built into the release but off; exams
+  are embedded on the current one, as before.
+- From the block: answers capped at 2,048 tokens, exams up to 640 calls per hotkey, the seat
+  restarts empty, and only miner images whose compose sets `FUGAL_V5_5_BLOCK` are approved.
+
 ### v0.13.0: what changes for a validator (protocol v5.2, from block 9,653,400, epoch e00026815)
 
 v0.13.0 switches the subnet to protocol v5.2 at block 9,653,400. Until

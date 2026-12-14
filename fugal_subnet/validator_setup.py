@@ -250,6 +250,24 @@ def before_v5_4_only(code_entries, v54_block: int | None, root: str | None = Non
             if not marks.get(_compose_half(entry), ("", False))[1]}
 
 
+# v0.16.0: the variable that marks a frozen compose as built for protocol v5.5. An image from
+# before it calls without the 2048 answer budget and refuses a head on backbone v2, so from
+# v5.5's first epoch only entries whose compose carries the v5.5 block are approved.
+V5_5_COMPOSE_VARIABLE = "FUGAL_V5_5_BLOCK"
+
+
+def before_v5_5_only(code_entries, v55_block: int | None, root: str | None = None
+                     ) -> dict[str, str]:
+    """before_v5_2_only for protocol v5.5: {entry: frozen file name} of the code's entries
+    whose frozen compose does not set FUGAL_V5_5_BLOCK to `v55_block`. {} when `v55_block`
+    is None."""
+    if v55_block is None:
+        return {}
+    marks = _v5_2_marks(v55_block, root, V5_5_COMPOSE_VARIABLE)
+    return {entry: name for entry, name in code_entries
+            if not marks.get(_compose_half(entry), ("", False))[1]}
+
+
 class ApprovedByEpoch:
     """The approved entries each epoch's proofs are checked against.
 
@@ -261,7 +279,8 @@ class ApprovedByEpoch:
 
     def __init__(self, entries, before_v5_2: dict[str, str] | None = None,
                  v52_block: int | None = None, before_v5_4: dict[str, str] | None = None,
-                 v54_block: int | None = None):
+                 v54_block: int | None = None, before_v5_5: dict[str, str] | None = None,
+                 v55_block: int | None = None):
         self.entries = set(entries)
         self.before_v5_2 = ({e: n for e, n in (before_v5_2 or {}).items() if e in self.entries}
                             if v52_block is not None else {})
@@ -271,6 +290,15 @@ class ApprovedByEpoch:
         self.before_v5_4 = ({e: n for e, n in (before_v5_4 or {}).items() if e in self.entries}
                             if v54_block is not None else {})
         self.v54_block = v54_block
+        # v0.16.0: the same cut at v5.5's first epoch (before_v5_5_only).
+        self.before_v5_5 = ({e: n for e, n in (before_v5_5 or {}).items() if e in self.entries}
+                            if v55_block is not None else {})
+        self.v55_block = v55_block
+
+    def _cut_v55(self, epoch: int) -> bool:
+        from fugal_subnet import v5_rules
+
+        return bool(self.before_v5_5) and v5_rules.active(epoch, self.v55_block, name="v5.5")
 
     def _cut_v54(self, epoch: int) -> bool:
         from fugal_subnet import v5_rules
@@ -292,12 +320,23 @@ class ApprovedByEpoch:
         out = self._from_v52 if self._cut(epoch) else self.entries
         if self._cut_v54(epoch):
             out = out - set(self.before_v5_4)
+        if self._cut_v55(epoch):
+            out = out - set(self.before_v5_5)
         return out
 
     def retired_apps(self, epoch: int) -> dict[str, str]:
         """{compose hash: why} of the entries left out for `epoch`, for the
         refusal's wording (tee/verify.verify_proof `retired_apps`)."""
         out = {}
+        if self._cut_v55(epoch):
+            from fugal_subnet import v5_rules
+            first55 = v5_rules.first_epoch(self.v55_block, name="v5.5")
+            for entry, name in self.before_v5_5.items():
+                out[entry.split(":", 1)[1].lower()] = (
+                    f"{name} is approved only for epochs before protocol v5.5's first epoch "
+                    f"e{first55:08d} (its compose does not set "
+                    f"{V5_5_COMPOSE_VARIABLE}={self.v55_block}); the miner must run the "
+                    "v5.5 image")
         if self._cut_v54(epoch):
             from fugal_subnet import v5_rules
             first = v5_rules.first_epoch(self.v54_block, name="v5.4")
@@ -450,7 +489,7 @@ def ensure_embeddings(path: str, pin: str | None, url: str | None, *, fetch=None
     return f"embeddings: fetched {path} from {url} (sha256 matches the pin)"
 
 
-def backbone_status(model_name: str | None = None) -> str:
+def backbone_status(model_name: str | None = None, backbone=None) -> str:
     """'ok' when the pinned routing backbone (Qwen3-0.6B at success_contract.REVISION) can be
     had here and its files are the pinned ones (success_contract.check_backbone), else
     'failed:<why>'. From the v5.1 block a validator embeds each exam with it
@@ -461,6 +500,12 @@ def backbone_status(model_name: str | None = None) -> str:
     try:
         from fugal_subnet import config
         from fugal_subnet.vendor import success_contract as contract
+        if backbone is not None and backbone.version != 1:
+            # v5.5: backbone v2 (FUGAL_BACKBONE_V2, else its hub snapshot), checked by hash.
+            from fugal_subnet import backbones
+            from fugal_subnet.backbone import resolve_backbone_dir
+            backbones.check_backbone(resolve_backbone_dir(backbone=backbone), backbone.files)
+            return "ok"
         name = model_name or config.BACKBONE_MODEL
         if name == contract.MODEL_ID:
             from huggingface_hub import snapshot_download

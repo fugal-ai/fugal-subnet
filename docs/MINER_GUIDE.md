@@ -257,6 +257,19 @@ container inside a confidential VM.
 | `--v4-challenge` | `0` | Protocol v4 only [PAID when not 0]: the challenge the TD answers each epoch, 0 (none), 500 or 1000 questions (`FUGAL_V4_CHALLENGE`; below) |
 | `--check` | off | Run the startup checks (chain, protocol, v4 options and files, pool, code sandbox, registration), print the `READY:` line and exit (0 when ready); waits for no provisioning, embeds and serves nothing. Every start logs the same line (under v4: the seed, mix and list found, the published-set seed and the reveal it is observed through, the root's hotkey for the first v4 epoch, your proposal and challenge size, and whether the list the image ships allows your proposal) |
 
+### Moving to v0.16.0 (protocol v5.5, block 9,720,360, epoch e00027001)
+
+1. **Run the new miner image before the block.** From its first epoch only images whose
+   compose sets `FUGAL_V5_5_BLOCK` are approved; an older image's proofs are refused.
+2. **Calls are capped at 2,048 completion tokens** (RouterArena's limit), reasoning
+   included. Long reasoners will truncate more often; route accordingly.
+3. **Your head is unchanged.** Heads stay on the current backbone; a second backbone is
+   built into the release but off. No refit is needed.
+4. **The exam doubles** (up to 640 exam calls per hotkey per epoch). Capped calls cost less
+   each; budget for roughly the same spend or less.
+5. **The seat starts empty at the block** and is decided only on exams from two epochs
+   after it.
+
 ### Moving to v0.13.0 (protocol v5.2, block 9,653,400, epoch e00026815)
 
 v0.13.0 is one restart: one new miner image and one switch block. Until the

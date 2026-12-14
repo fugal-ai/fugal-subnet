@@ -1069,6 +1069,9 @@ API_RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504}
 
 # --- Backbone ---
 BACKBONE_MODEL = os.getenv("FUGAL_BACKBONE", "Qwen/Qwen3-0.6B")
+# v5.5: an optional local directory holding routing backbone v2 (backbones.BACKBONE_V2);
+# empty: download it at its pinned revision. Its files are checked against the pins either way.
+BACKBONE_MODEL_V2 = os.getenv("FUGAL_BACKBONE_V2", "").strip()
 # Two questions bound memory for the 2048-token CPU profile. Mask-aware pooling
 # removes padding from the mean; numerical batch/single conformance is checked
 # separately. Larger batches require more memory and conformance verification.
@@ -1825,11 +1828,16 @@ CONSENSUS_ENV_INPUTS_V5 = (
     "FUGAL_V5_3_BLOCK",
     # Off finney only: the v5.4 block (finney compiles FINNEY_V5_4_BLOCK).
     "FUGAL_V5_4_BLOCK",
+    # Off finney only: the v5.5 block (finney compiles FINNEY_V5_5_BLOCK).
+    "FUGAL_V5_5_BLOCK",
     # Off finney only: where the schedule fold starts (finney compiles
     # FINNEY_SCHEDULE_FROM_BLOCK; docs/decisions/SIGNED_SCHEDULE.md).
     "FUGAL_SCHEDULE_FROM_BLOCK",
 )
 OPERATIONAL_ENV_VARS_V5 = (
+    # v0.16.0 (v5.5): a local copy of routing backbone v2, checked against
+    # backbones.BACKBONE_FILES_V2 wherever it is.
+    "FUGAL_BACKBONE_V2",
     # The pool is verified against pool_manifest_v5's content hash and the
     # embeddings against EMBEDDINGS_V5_SHA256 whatever file or cache they came
     # from; FUGAL_ARENA_CACHE_DIR is only where a build downloads its sources.
@@ -1994,6 +2002,42 @@ if _v5_4:
         V5_4_BLOCK_ENV = int(_v5_4)
     else:
         V5_4_BLOCK_MALFORMED = _v5_4
+# Protocol v5.5 (v0.16.0, owner decision 2026-12-13): from this block (an epoch boundary at
+# or after FINNEY_V5_4_BLOCK) (1) heads are read on routing backbone v2
+# (backbones.BACKBONE_V2, the merged routing LoRA): a head proves on v1 or v2 from
+# the epoch before the block's first epoch R, and only a v2 head is loaded for picks from R
+# (head_v2.proof_backbones / pick_backbone); (2) every exam and coverage call asks for at
+# most ANSWER_BUDGET_V5_5 completion tokens (task_profile.ARENA_V5_5, keyed on the exam's
+# epoch); (3) an exam's call budget is EXAM_CALLS_PER_HOTKEY_V5_5 per hotkey; (4) the seat
+# starts clean at R (v5_epoch.score_epoch). Before it every epoch replays as published.
+# None until a release compiles it; another chain reads FUGAL_V5_5_BLOCK. The miner's TD
+# reads it (its answer budget and head backbones), so its compose carries it
+# (check_safety_invariants.MINER_COMPOSE_BLOCKS).
+FINNEY_V5_5_BLOCK: int | None = 9720360
+_v5_5 = os.getenv("FUGAL_V5_5_BLOCK", "").strip()
+V5_5_BLOCK_ENV: int | None = None
+V5_5_BLOCK_MALFORMED: str | None = None
+if _v5_5:
+    _v5_5_digits = _v5_5[1:] if _v5_5.startswith("-") else _v5_5
+    if _v5_5_digits.isascii() and _v5_5_digits.isdigit():
+        V5_5_BLOCK_ENV = int(_v5_5)
+    else:
+        V5_5_BLOCK_MALFORMED = _v5_5
+# v5.5 (owner decision 2026-12-13, revised the same day): routing backbone v2 is built and
+# pinned (backbones.BACKBONE_V2) but OFF. Measured on route_text, the text v5 picks
+# are made on, the LoRA-merged head was the best single entry alone (+0.02 [-0.15, +0.11]),
+# so switching every head's backbone would gain nothing measured. While False,
+# head_v2.proof_backbones is None (v1 alone) and pick_backbone is v1 at every epoch, exactly
+# as before v5.5. A later release turns it on with its own block once a head on v2 shows a
+# provable gain on route_text.
+ROUTING_BACKBONE_V2_AT_V5_5 = False
+# v5.5: RouterArena's answer limit (its llm_inference asks max_tokens=2048), for every v5.5
+# exam and coverage call, reasoning included. An entry whose own limit is lower keeps it.
+ANSWER_BUDGET_V5_5 = 2048
+# v5.5: exam calls one verified hotkey makes per epoch (v5: EXAM_CALLS_PER_HOTKEY_V5 = 320).
+# Doubles how many questions an exam can carry, so a seat comparison reaches N_MIN about
+# twice as soon. 640 capped calls at HARNESS_CONCURRENCY 40 fit EXAM_BUDGET_S_V5.
+EXAM_CALLS_PER_HOTKEY_V5_5 = 640
 # --- v5.1 seat constants (seat_v5) ---
 # v5.1 (owner, 2026-11-29; docs/decisions/OWNER_DECISIONS.md): every seat
 # comparison (a take, a holder's update, its fallback, the bound over B*) is
@@ -2195,6 +2239,15 @@ def v5_4_block(genesis_hash: str | None) -> int | None:
     if V5_4_BLOCK_MALFORMED is not None:
         raise ValueError(f"FUGAL_V5_4_BLOCK={V5_4_BLOCK_MALFORMED!r} is not a block number")
     return _chain_block(genesis_hash, FINNEY_V5_4_BLOCK, V5_4_BLOCK_ENV, "FUGAL_V5_4_BLOCK")
+
+
+def v5_5_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v5.5 (backbone v2, the 2048 answer budget, the wider exam, the clean
+    seat) applies from (FINNEY_V5_5_BLOCK on finney; FUGAL_V5_5_BLOCK on any other chain), or
+    None: off. Never without a v5.4 block (the callers resolve it only then)."""
+    if V5_5_BLOCK_MALFORMED is not None:
+        raise ValueError(f"FUGAL_V5_5_BLOCK={V5_5_BLOCK_MALFORMED!r} is not a block number")
+    return _chain_block(genesis_hash, FINNEY_V5_5_BLOCK, V5_5_BLOCK_ENV, "FUGAL_V5_5_BLOCK")
 
 
 def v5_commit_fix_block(genesis_hash: str | None) -> int | None:

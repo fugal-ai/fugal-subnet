@@ -123,7 +123,7 @@ def close(local, published) -> str | None:
 COMPUTE_THREADS_MAX = 4
 
 
-def resolve_model_dir() -> str:
+def resolve_model_dir(backbone=None) -> str:
     """The pinned backbone's local directory, resolved ONCE per exam (snapshot_download at
     the pinned revision; served from the local cache when it is complete). Passing the
     directory to backbone.compute_hidden_states keeps it from resolving the hub repository
@@ -131,15 +131,20 @@ def resolve_model_dir() -> str:
     exam on a network blip. backbone.get_backbone checks the files' hashes either way."""
     from huggingface_hub import snapshot_download
 
-    from fugal_subnet import backbone
     from fugal_subnet.vendor import success_contract as contract
 
-    if backbone.BACKBONE_MODEL != contract.MODEL_ID:
-        return backbone.BACKBONE_MODEL
+    if backbone is not None and backbone.version != 1:
+        # v5.5: backbone v2 (FUGAL_BACKBONE_V2 or its hub snapshot, backbone_mod resolves it)
+        from fugal_subnet import backbone as backbone_mod
+        return backbone_mod.resolve_backbone_dir(backbone=backbone)
+    from fugal_subnet import backbone as backbone_mod
+    if backbone_mod.BACKBONE_MODEL != contract.MODEL_ID:
+        return backbone_mod.BACKBONE_MODEL
     return snapshot_download(contract.MODEL_ID, revision=contract.REVISION)
 
 
-def compute(texts: Sequence[str], model_name: str | None = None) -> np.ndarray:
+def compute(texts: Sequence[str], model_name: str | None = None,
+            backbone_v=None) -> np.ndarray:
     """The pinned success-profile embeddings of `texts` (backbone.compute_hidden_states, batch
     1, float32 (n, DIM)), on up to COMPUTE_THREADS_MAX intra-op threads (never more than the
     host's CPUs, whatever FUGAL_BACKBONE_THREADS says).
@@ -158,13 +163,15 @@ def compute(texts: Sequence[str], model_name: str | None = None) -> np.ndarray:
 
     backbone.configure_determinism()
     if model_name is None:
-        model_name = resolve_model_dir()
+        model_name = resolve_model_dir() if backbone_v is None else resolve_model_dir(backbone_v)
     before = torch.get_num_threads()
     # The CPUs this process may run on (a container's or taskset's limit), not the host's.
     cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     torch.set_num_threads(max(1, min(COMPUTE_THREADS_MAX, cpus or 1)))
     try:
         kw = {"model_name": model_name}
+        if backbone_v is not None:
+            kw["backbone"] = backbone_v
         out = np.zeros((len(texts), DIM), dtype=np.float32)
         for i, t in enumerate(texts):
             out[i] = backbone.compute_hidden_states([str(t)], batch_size=1, **kw)[0]
@@ -196,6 +203,9 @@ class EpochEmbedder:
     poll_s: float = 20.0
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
+    # v5.5: exam epoch -> the backbones.Backbone its rows are computed on
+    # (head_v2.pick_backbone of the epoch the spec is built at); None: v1, as before.
+    backbone_of: Callable[[int], object] | None = None
 
     def _agreed(self, data: bytes | None, qids, local) -> tuple[np.ndarray, str] | None:
         if data is None:
@@ -217,7 +227,11 @@ class EpochEmbedder:
         if len(qids) != len(texts):
             raise ValueError("one text per question")
         key = artifact_key(self.netuid, exam_epoch)
-        local = np.asarray((self.compute_fn or compute)(list(texts)), dtype=np.float32)
+        if self.compute_fn is not None:
+            local = np.asarray(self.compute_fn(list(texts)), dtype=np.float32)
+        else:
+            bb = self.backbone_of(int(exam_epoch)) if self.backbone_of is not None else None
+            local = np.asarray(compute(list(texts), backbone_v=bb), dtype=np.float32)
         if self.solo:
             data = encode(qids, local)
             return decode(data)[1], digest(data)

@@ -59,6 +59,10 @@ REGISTERED: dict[str, tuple[str, ...]] = {
         "FINNEY_V5_3_BLOCK",
         # v0.15.0: protocol v5.4 from this block (the v5.4 pool view and its family draw)
         "FINNEY_V5_4_BLOCK",
+        # v0.16.0: protocol v5.5 from this block (backbone v2, the answer budget, the wider
+        # exam, the clean seat)
+        "FINNEY_V5_5_BLOCK", "ANSWER_BUDGET_V5_5", "EXAM_CALLS_PER_HOTKEY_V5_5",
+        "ROUTING_BACKBONE_V2_AT_V5_5",
         # v5.1's seat: the minimum paired questions and the reverted heads kept
         "N_MIN_V5_1", "SEAT_REVERTED_MAX_V5_1",
         # v5.1: the plausibility test's noise floor (v5_epoch.implausible)
@@ -119,7 +123,13 @@ REGISTERED: dict[str, tuple[str, ...]] = {
     # block, and the parser that reads it.
     "fugal_subnet.validator_setup": ("V5_2_COMPOSE_VARIABLE", "_COMPOSE_ENV",
                                      # v0.15.0: the same cut at v5.4's first epoch
-                                     "V5_4_COMPOSE_VARIABLE"),
+                                     "V5_4_COMPOSE_VARIABLE",
+                                     # v0.16.0: and at v5.5's
+                                     "V5_5_COMPOSE_VARIABLE"),
+    # v0.16.0 (v5.5): routing backbone v2, the one heads are read on for picks from the
+    # v5.5 block (head_v2.pick_backbone): its hub id, revision, profile and file hashes.
+    "fugal_subnet.backbones": ("MODEL_ID_V2", "REVISION_V2", "PROFILE_V2",
+                               "BACKBONE_FILES_V2", "PROFILE_ID_V2"),
     # v0.11.0 (v5.1): a failed call is priced at what it could have produced
     # while it ran (honest_cost.ran_tokens).
     "fugal_subnet.honest_cost": ("RAN_RATE_TOKENS_PER_S", "NANO", "PICO"),

@@ -55,7 +55,10 @@ DEFAULT_NOTICE_EPOCHS = 20                # about a day: a warning below it, not
 # must then run the release at least SPEC_LAG + 1 = 3 epochs before the block (the spec of
 # its first epoch is published SPEC_LAG = 2 epochs ahead); plus 2 epochs of margin. Below
 # it a release cannot be safe and is refused; under DEFAULT_NOTICE_EPOCHS it is a warning.
-MIN_COMPILED_LEAD_EPOCHS = 8
+# v0.16.0 (owner decision 2026-12-13, v5.5): 6. The release work is cut to ~2 epochs and
+# the margin to 1: validators still run the release >= SPEC_LAG + 1 = 3 epochs before the
+# block. If the release slips, the block is re-chosen (and the image rebuilt), never kept.
+MIN_COMPILED_LEAD_EPOCHS = 6
 # The owner's key (deploy/keys/README.md). Left unquoted in printed commands
 # so the shell expands $HOME.
 RELEASE_KEY = "$HOME/.ssh/fugal_release"
@@ -69,13 +72,15 @@ COMPOSE_IMAGE_RE = re.compile(r"^(    image: )ghcr\.io/fugal-ai/fugal-miner@sha2
 # writes each everywhere it is written (config.py, the finney compose, docs).
 SETTERS = {"v4": "set_v4_activation_block.py", "v5": "set_v5_activation_block.py",
            "v5_1": "set_v5_1_block.py", "v5_1_1": "set_v5_1_1_block.py",
-           "v5_2": "set_v5_2_block.py", "v5_4": "set_v5_4_block.py"}
+           "v5_2": "set_v5_2_block.py", "v5_4": "set_v5_4_block.py",
+           "v5_5": "set_v5_5_block.py"}
 COMPILED = (("v2", "FINNEY_V2_ACTIVATION_BLOCK"), ("v3", "FINNEY_V3_ACTIVATION_BLOCK"),
             ("odds_seat", "FINNEY_ODDS_SEAT_BLOCK"), ("menu_b", "FINNEY_MENU_B_BLOCK"),
             ("v4", "FINNEY_V4_ACTIVATION_BLOCK"), ("v5", "FINNEY_V5_ACTIVATION_BLOCK"),
             ("v5_commit_fix", "FINNEY_V5_COMMIT_FIX_BLOCK"), ("v5_1", "FINNEY_V5_1_BLOCK"),
             ("v5_1_1", "FINNEY_V5_1_1_BLOCK"), ("v5_2", "FINNEY_V5_2_BLOCK"),
             ("v5_3", "FINNEY_V5_3_BLOCK"), ("v5_4", "FINNEY_V5_4_BLOCK"),
+            ("v5_5", "FINNEY_V5_5_BLOCK"),
             ("schedule_from", "FINNEY_SCHEDULE_FROM_BLOCK"))
 
 

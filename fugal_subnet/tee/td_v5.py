@@ -292,6 +292,9 @@ class V5EpochInputs:
     # every validator reads it (tee/verify.expected_v5).
     head_v2_rules: bool = False
     head_v2_hidden_max: int | None = None
+    # v0.16.0 (v5.5, head_v2.proof_backbones): the backbones the head may name (None: v1
+    # alone, as before), as every validator reads it (tee/verify.expected_v5).
+    head_backbones: tuple | None = None
 
     def menu(self):
         return self.v4.menu()
@@ -305,8 +308,12 @@ class V5Session:
                  protocol_of=None, blocks_per_epoch: int | None = None, pool=(),
                  v51_block: int | None = None, v511_block: int | None = None,
                  v52_block: int | None = None, v53_block: int | None = None,
-                 v54_block: int | None = None, added_v5_4=None, excluded_v5_4=()):
+                 v54_block: int | None = None, added_v5_4=None, excluded_v5_4=(),
+                 v55_block: int | None = None):
         self.v4 = v4_session
+        # v0.16.0: protocol v5.5's block (the answer budget, the head's backbones and the
+        # exam's call budget; config.v5_5_block).
+        self.v55_block = v55_block
         # v0.12.0: protocol v5.1.1's block (head_v2.active: the head rules).
         self.v511_block = v511_block
         self.v53_block = v53_block
@@ -357,13 +364,14 @@ class V5Session:
             v4_inputs = dataclasses.replace(v4_inputs, challenge=None)
         from fugal_subnet import task_profile
         profile = task_profile.profile_for(epoch, self.v51_block, self.v52_block,
-                                           self.v54_block)
+                                           self.v54_block, self.v55_block)
         from fugal_subnet import head_v2
         return V5EpochInputs(epoch=epoch, v4=v4_inputs, exam=self.exam(epoch),
                              pool=self.pool_for(epoch), call_deadline_s=profile.deadline_s,
                              answer_budget=profile.answer_budget,
                              head_v2_rules=head_v2.active(epoch, self.v511_block),
-                             head_v2_hidden_max=head_v2.max_hidden(epoch, self.v53_block))
+                             head_v2_hidden_max=head_v2.max_hidden(epoch, self.v53_block),
+                             head_backbones=head_v2.proof_backbones(epoch, self.v55_block))
 
     def pool_for(self, epoch: int) -> tuple:
         """The pool epoch `epoch`'s calls are made and graded on: the v5.4

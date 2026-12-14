@@ -137,8 +137,18 @@ V4_PARAM_DTYPES = ("<f4", "<f8")
 _V4_MAX_ID_LEN = 256           # as the contract bounds a row id today
 
 
+def _check_identity(z: dict, backbones=None) -> None:
+    """`contract` the pinned contract, and `profile_id` + `backbone_revision` naming one of
+    `backbones` (backbones.Backbone; None: v1 alone, the check as it was before v5.5,
+    which compares profile_id, then backbone_revision, with the same refusals)."""
+    if contract.scalar(z, "contract") != contract.CONTRACT:
+        raise ValueError("unsupported contract")
+    from fugal_subnet import backbones as _bb
+    _bb.backbone_of_head(z, (_bb.BACKBONE_V1,) if backbones is None else tuple(backbones))
+
+
 def validate_head_v4(z: dict, *, v2_rules: bool = False,
-                     hidden_max: int | None = None) -> dict:
+                     hidden_max: int | None = None, backbones=None) -> dict:
     """The v4 acceptance of a head's arrays, or ValueError.
 
     `v2_rules` (v0.12.0, head_v2.active: from protocol v5.1.1's block): a
@@ -159,15 +169,12 @@ def validate_head_v4(z: dict, *, v2_rules: bool = False,
     from fugal_subnet.head_odds import check_head_bounds
 
     if v2_rules and "head_format" in z:
-        return _validate_head_v2(z, hidden_max=hidden_max)
+        return _validate_head_v2(z, hidden_max=hidden_max, backbones=backbones)
     fields = set(z)
     if not V4_REQUIRED_FIELDS <= fields or fields - V4_REQUIRED_FIELDS - V4_IGNORED_FIELDS:
         raise ValueError("unsupported head fields: "
                          f"{sorted((V4_REQUIRED_FIELDS - fields) | (fields - V4_REQUIRED_FIELDS - V4_IGNORED_FIELDS))}")
-    for key, expected in (("contract", contract.CONTRACT), ("profile_id", contract.PROFILE_ID),
-                          ("backbone_revision", contract.REVISION)):
-        if contract.scalar(z, key) != expected:
-            raise ValueError(f"unsupported {key}")
+    _check_identity(z, backbones)
     if not contract.scalar(z, "provenance").strip():
         raise ValueError("missing provenance")
     if "cost_profile_id" in z:
@@ -204,14 +211,11 @@ def validate_head_v4(z: dict, *, v2_rules: bool = False,
     return z
 
 
-def _check_common_v4(z: dict) -> int:
+def _check_common_v4(z: dict, backbones=None) -> int:
     """The fields a format-1 and a format-2 head share, checked alike: the
     contract identity, provenance, cost profile id, `models` and the shapes
     of `lam` and the optional token means. Returns the number of rows."""
-    for key, expected in (("contract", contract.CONTRACT), ("profile_id", contract.PROFILE_ID),
-                          ("backbone_revision", contract.REVISION)):
-        if contract.scalar(z, key) != expected:
-            raise ValueError(f"unsupported {key}")
+    _check_identity(z, backbones)
     if not contract.scalar(z, "provenance").strip():
         raise ValueError("missing provenance")
     if "cost_profile_id" in z:
@@ -236,7 +240,7 @@ def _check_common_v4(z: dict) -> int:
     return n
 
 
-def _validate_head_v2(z: dict, *, hidden_max: int | None = None) -> dict:
+def _validate_head_v2(z: dict, *, hidden_max: int | None = None, backbones=None) -> dict:
     """A format-2 head (head_v2): the v2 fields required, the format-1
     optional fields allowed, nothing else (never W or b)."""
     from fugal_subnet import head_v2
@@ -249,20 +253,21 @@ def _validate_head_v2(z: dict, *, hidden_max: int | None = None) -> dict:
     if not head_v2.V2_REQUIRED_FIELDS <= fields or fields - allowed:
         raise ValueError("unsupported head fields: "
                          f"{sorted((head_v2.V2_REQUIRED_FIELDS - fields) | (fields - allowed))}")
-    n = _check_common_v4(z)
+    n = _check_common_v4(z, backbones)
     hmax = head_v2.HIDDEN_MAX if hidden_max is None else int(hidden_max)
     head_v2.validate(z, n, hidden_max=hmax)
     return z
 
 
-def head_format(data: bytes, *, hidden_max: int | None = None) -> int:
+def head_format(data: bytes, *, hidden_max: int | None = None, backbones=None) -> int:
     """1 or 2: the format of a head file that loads (`load_head_v4` under the
     v2 rules); a format-2 head is the one with a `head_format` member."""
-    return 2 if load_head_v4(data, v2_rules=True, hidden_max=hidden_max).mlp is not None else 1
+    return 2 if load_head_v4(data, v2_rules=True, hidden_max=hidden_max,
+                             backbones=backbones).mlp is not None else 1
 
 
 def load_head_v4(data: bytes, *, v2_rules: bool = False,
-                 hidden_max: int | None = None) -> HeadArtifact:
+                 hidden_max: int | None = None, backbones=None) -> HeadArtifact:
     """Load a protocol v4 head from raw .npz bytes: the same byte, archive and
     no-pickle bounds as `load_head_from_npz`, then `validate_head_v4`
     (`v2_rules`: from protocol v5.1.1's block, head_v2.active; a format-2
@@ -278,7 +283,7 @@ def load_head_v4(data: bytes, *, v2_rules: bool = False,
         # cannot unpack (and other errors for other damage): a v4 head the
         # reader cannot unpack is refused like any other unreadable head.
         raise ValueError(f"Head is not a readable .npz archive ({type(e).__name__}: {e})") from e
-    z = validate_head_v4(arrays, v2_rules=v2_rules, hidden_max=hidden_max)
+    z = validate_head_v4(arrays, v2_rules=v2_rules, hidden_max=hidden_max, backbones=backbones)
     if "head_format" in z:
         from fugal_subnet import head_v2
         return HeadArtifact(None, None, z["models"].tolist(), "", z, mlp=head_v2.mlp_of(z))
@@ -296,7 +301,7 @@ def linear_rows(head) -> tuple:
 
 
 def v4_head_verdict(head_bytes: bytes | None, state, *, v2_rules: bool = False,
-                    hidden_max: int | None = None) -> str | None:
+                    hidden_max: int | None = None, backbones=None) -> str | None:
     """None, or why a head cannot run a v4 epoch whose menu is `state`
     (a menu_state.MenuState): it does not load as a v4 head, or it has no
     row for any entry on the menu. Rows for other ids are never read, and an
@@ -305,7 +310,8 @@ def v4_head_verdict(head_bytes: bytes | None, state, *, v2_rules: bool = False,
     try:
         if head_bytes is None:
             raise ValueError("missing success head bytes")
-        head = load_head_v4(head_bytes, v2_rules=v2_rules, hidden_max=hidden_max)
+        head = load_head_v4(head_bytes, v2_rules=v2_rules, hidden_max=hidden_max,
+                            backbones=backbones)
     except ValueError as e:
         return f"Incompatible success head: {e}"
     ids = set(state.ids())

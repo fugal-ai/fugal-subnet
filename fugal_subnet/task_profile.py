@@ -71,14 +71,28 @@ ARENA_V5_4 = TaskProfile(
     grader="arena", answer_budget=None, deadline_s=int(config.EXAM_CALL_DEADLINE_S_V5),
     coverage_layout="scattered")
 
-PROFILES = {p.id: p for p in (ARENA_V5, ARENA_V5_1, ARENA_V5_2, ARENA_V5_4)}
+# v0.16.0 (v5.5, owner decision 2026-12-13): v5.4's profile with RouterArena's answer limit,
+# every exam and coverage call capped at config.ANSWER_BUDGET_V5_5 completion tokens
+# (reasoning included). Same pool view, wording, remix, grader and deadline.
+ARENA_V5_5 = TaskProfile(
+    id="arena-v5.5", pool_era=arena_sets.ERA_V5_4, remix=arena_sets.REMIX_DATASETS,
+    grader="arena", answer_budget=int(config.ANSWER_BUDGET_V5_5),
+    deadline_s=int(config.EXAM_CALL_DEADLINE_S_V5), coverage_layout="scattered")
+
+PROFILES = {p.id: p for p in (ARENA_V5, ARENA_V5_1, ARENA_V5_2, ARENA_V5_4, ARENA_V5_5)}
 
 
 def profile_for(epoch: int, v51_block: int | None,
                 v52_block: int | None = None,
-                v54_block: int | None = None) -> TaskProfile:
-    """Epoch `epoch`'s task profile, by its pool era (arena_sets.era_of): ARENA_V5_4 from the
-    v5.4 block, ARENA_V5_2 from the v5.2 block, ARENA_V5_1 from the v5.1 block, ARENA_V5 before."""
+                v54_block: int | None = None,
+                v55_block: int | None = None) -> TaskProfile:
+    """Epoch `epoch`'s task profile, by its pool era (arena_sets.era_of): ARENA_V5_5 from the
+    v5.5 block (keyed on the exam's epoch, as the era), ARENA_V5_4 from the v5.4 block,
+    ARENA_V5_2 from the v5.2 block, ARENA_V5_1 from the v5.1 block, ARENA_V5 before."""
     era = arena_sets.era_of(int(epoch), v51_block, v52_block, v54_block)
+    if era == arena_sets.ERA_V5_4 and v55_block is not None:
+        from fugal_subnet import v5_rules
+        if v5_rules.active(int(epoch), v55_block, name="v5.5"):
+            return ARENA_V5_5
     return {arena_sets.ERA_V5_4: ARENA_V5_4, arena_sets.ERA_V5_2: ARENA_V5_2,
             arena_sets.ERA_V5_1: ARENA_V5_1}.get(era, ARENA_V5)

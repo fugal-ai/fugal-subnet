@@ -409,13 +409,17 @@ def _ring(ring: Iterable[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
 
 def _assign(nonce: bytes, cells: Sequence[tuple[str, str]],
             ring: Sequence[tuple[str, str]], votes: int, *,
-            pickers: Mapping[tuple[str, str], frozenset[str]] | None = None
+            pickers: Mapping[tuple[str, str], frozenset[str]] | None = None,
+            calls_per_hotkey: int | None = None
             ) -> dict[tuple[str, str], tuple[str, ...]]:
     """Each cell's referees: walking the sorted ring from the cell's keyed
     offset, hotkeys of distinct coldkeys under their budget. With `pickers`
     (v5.1: {cell: the coldkeys whose own contender picked that entry on that
     question}) a first walk skips those coldkeys and a second walk, from the
-    same offset, fills what is still short from them; None is v5's walk."""
+    same offset, fills what is still short from them; None is v5's walk.
+    `calls_per_hotkey`: each hotkey's budget (None: EXAM_CALLS_PER_HOTKEY; v5.5 passes
+    config.EXAM_CALLS_PER_HOTKEY_V5_5)."""
+    cap = EXAM_CALLS_PER_HOTKEY if calls_per_hotkey is None else int(calls_per_hotkey)
     key = exam_nonce(nonce)
     load = dict.fromkeys((h for h, _ in ring), 0)
     out: dict[tuple[str, str], tuple[str, ...]] = {}
@@ -432,7 +436,7 @@ def _assign(nonce: bytes, cells: Sequence[tuple[str, str]],
                     if len(picked) == votes:
                         break
                     hk, ck = ring[(start + i) % n]
-                    if ck in seen_ck or ck in skip or load[hk] >= EXAM_CALLS_PER_HOTKEY:
+                    if ck in seen_ck or ck in skip or load[hk] >= cap:
                         continue
                     picked.append(hk)
                     seen_ck.add(ck)
@@ -462,7 +466,7 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
                menu: Iterable[str], pool: Sequence[str], ring: Iterable[tuple[str, str]],
                baseline: str, *, owners: Mapping[str, str] | None = None,
                v51: bool = False, remix: Mapping[str, Sequence[int]] | None = None,
-               emb: str = "") -> ExamSpec:
+               emb: str = "", calls_per_hotkey: int | None = None) -> ExamSpec:
     """One epoch's exam spec.
 
     `pool` is the candidate question ids in exam order (`draw_exam`, with
@@ -479,7 +483,11 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
 
     `remix` / `emb` (v5.1's exam remix, v5_epoch.next_spec): the option order of each
     remixed candidate and the sha256 of the embeddings the picks were made on; the spec
-    keeps the orders of the questions it takes. Empty / "" is a spec without a remix."""
+    keeps the orders of the questions it takes. Empty / "" is a spec without a remix.
+
+    `calls_per_hotkey` (v5.5, keyed on the exam's epoch by the caller): each hotkey's call
+    budget; None is EXAM_CALLS_PER_HOTKEY, the spec byte for byte as before."""
+    cap = EXAM_CALLS_PER_HOTKEY if calls_per_hotkey is None else int(calls_per_hotkey)
     entries = set(str(e) for e in menu)
     base = str(baseline) if str(baseline) in entries else _NO_PICK
     pool = [str(q) for q in pool]
@@ -494,7 +502,7 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
         picks_in[h] = p
     ring_t = _ring(ring)
     votes = min(EXAM_VOTES, len({c for _, c in ring_t}))
-    budget = EXAM_CALLS_PER_HOTKEY * len(ring_t)
+    budget = cap * len(ring_t)
     own = {str(h): str(c) for h, c in (owners or {}).items()} if v51 else {}
     used, taken = 0, 0
     cells: set[tuple[str, str]] = set()
@@ -509,7 +517,7 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
         if v51 and need:
             grown = tuple(sorted(cells | {(q, e) for e in need}))
             got = _assign(nonce, grown, ring_t, votes,
-                          pickers=_pickers(grown, pool, picks_in, own))
+                          pickers=_pickers(grown, pool, picks_in, own), calls_per_hotkey=cap)
             if any(len(got[c]) < votes for c in grown):
                 break
         used += cost
@@ -525,7 +533,8 @@ def build_spec(epoch: int, nonce: bytes, contenders: Mapping[str, Sequence[str]]
         baseline=base,
         baseline_questions=questions[:EXAM_BASELINE_QUESTIONS] if base else (),
         cells=cells_t, ring=ring_t,
-        assignment=_assign(nonce, cells_t, ring_t, votes, pickers=pickers),
+        assignment=_assign(nonce, cells_t, ring_t, votes, pickers=pickers,
+                           calls_per_hotkey=cap),
         remix={q: tuple(int(i) for i in (remix or {})[q]) for q in questions
                if q in (remix or {})} if emb else {},
         emb=str(emb))

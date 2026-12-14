@@ -51,6 +51,11 @@ fugal_subnet.v5_epoch.IDENTICAL_MIN_QUESTIONS_V5_2 = 200
 # The join gate's answered share (95%) and the menu limit (64), kept by the 2026-12-04 decisions
 fugal_subnet.menu_state.PROPOSAL_MIN_ANSWERED_BP = 9500
 fugal_subnet.menu_state.MENU_CAP = 64
+# Protocol v5.5 (decided 2026-12-13, v0.16.0): RouterArena's answer limit and the wider exam
+fugal_subnet.config.ANSWER_BUDGET_V5_5 = 2048
+fugal_subnet.config.EXAM_CALLS_PER_HOTKEY_V5_5 = 640
+fugal_subnet.config.ROUTING_BACKBONE_V2_AT_V5_5 = False
+PENDING fugal_subnet.config.FINNEY_V5_5_BLOCK = 0
 ```
 
 ## The goal
@@ -75,7 +80,7 @@ fugal_subnet.menu_state.MENU_CAP = 64
 | 2026-11-29 | The question pool grows (about 95,000 questions, `CAP_TOTAL_V5_1`), same sources, RouterArena's items still excluded. Questions are not recycled. | Each exam uses unseen questions; a reused question tests memory, not routing. | locked (v5.1) |
 | 2026-12-01 | **Exam items are remixed after commitment.** From the v5.1 block, each multiple-choice exam item's options are shuffled (its answer key remapped) with randomness that exists only after the routers it judges were committed. Rewording and new question sources come later. | Routers are scored on variants nobody could prepare for, so the seat rewards routing that generalises. | locked (v5.1); part superseded 2026-12-04 (below) |
 | 2026-12-01 | **Exam embeddings are computed live each epoch.** The root validator computes and publishes them; every other validator recomputes them, checks they match within a tolerance, and uses the root's bytes. A validator that cannot verify them does not score that epoch. | Remixed items are new text each epoch; identical bytes on every validator keep consensus exact across CPU types. | locked (v5.1) |
-| 2026-12-01 | **Task profiles.** The exam's question source, remix, grader, answer budget and call deadline are settings of a swappable task profile; today's values are unchanged (each model's own answer limit, 600 s). There is no global answer cap. | Composability: new task types (e.g. agentic) bring their own settings. | locked (v5.1) |
+| 2026-12-01 | **Task profiles.** The exam's question source, remix, grader, answer budget and call deadline are settings of a swappable task profile; today's values are unchanged (each model's own answer limit, 600 s). There is no global answer cap. | Composability: new task types (e.g. agentic) bring their own settings. | locked (v5.1); part superseded 2026-12-13 (below) |
 | 2026-12-01 | **Honest cost for long calls.** A call that times out or runs away counts in the menu's cost means at a realistic cost, not at $0. | A model that sometimes rambles must show its real price to routers. | locked (v5.1) |
 | 2026-12-01 | **Dense coverage.** Coverage calls are laid out so every menu model answers the same few questions each epoch, and all grades are published; the per-miner call budget is unchanged. New models keep extra coverage for their join gates. | Complete, comparable training data for every miner at the same cost. | locked (v0.12.0) |
 | 2026-12-01 | **Router head format 2 (optional hidden layer).** From the v0.12.0 block a head may carry one hidden layer (≤64 units), evaluated exactly on every validator; linear heads stay valid and the exam decides. No trial: from 2026-12-02 a format-2 head competes for the seat from the block (`HEAD_V2_TRIAL_EPOCHS` = 0). | On held-out pool questions a capped hidden-layer head beat a capped linear one by +4.0 [+2.0, +6.0]; on 771 unseen RouterArena questions it tied it. The trial was dropped once format 2 was verified across CPUs, against fugal-core and in both rehearsals; every current head is refused at the switch, so a trial would only tilt the restart toward linear heads. | locked (v0.12.0) |
@@ -85,6 +90,9 @@ fugal_subnet.menu_state.MENU_CAP = 64
 | 2026-12-04 | **Failed calls:** only timeouts count against a model, and only when at least half the miners who called that model that epoch also timed out. Refused or errored calls count as nothing. | A refused or errored call measures the caller's account, not the model. Supersedes the all-failed sentence of 2026-11-29. A proof with too many failed calls is still not counted (unchanged). | locked (v5.2) |
 | 2026-12-04 | **Pricing:** RouterArena's rule; our validator reads the public price list. | Rank routers as RouterArena does: its formula (already) and its pricing rule. Supersedes "OpenRouter's list price, as the menu publishes it" of 2026-11-29. | locked (v5.2) |
 | 2026-12-04 | Rejected (not doing): held-back, AI-written or code-computed questions; a new router design; reusing old grades; notes to miners or other validators now. | One last, lean update in which each part does one job. | locked |
+| 2026-12-13 | **RouterArena's answer limit.** From the v5.5 block every exam and coverage call asks for at most 2,048 completion tokens, reasoning included (`ANSWER_BUDGET_V5_5`, task profile `arena-v5.5`); an entry whose own limit is lower keeps it. | RouterArena grades every model at `max_tokens` 2048; grading at each model's own limit (up to 131,072) favoured long reasoners, so a router that wins one board did not win the other. Supersedes "There is no global answer cap" of 2026-12-01. | locked (v5.5) |
+| 2026-12-13 | **Routing backbone v2: built, pinned, off.** Qwen3-0.6B with a routing LoRA merged into its weights (`fugal-ai/qwen3-0.6b-routing-v1`, pinned by revision and file hashes) is in the head contract, but v5.5 ships it off (`ROUTING_BACKBONE_V2_AT_V5_5 = False`): heads are read on v1 at every epoch, as before. A later release turns it on with its own block once a head on v2 shows a provable gain on `route_text`. | Measured the same day on `route_text` (the text the exam's picks use), the LoRA head was the best single model alone (+0.02 [-0.15, +0.11]); its RouterArena gain came from templated input the subnet does not use. Switching every head's backbone would cost miners their heads for no measured gain. | locked (v5.5) |
+| 2026-12-13 | **A wider exam.** From the v5.5 block each verified hotkey makes up to 640 exam calls an epoch (`EXAM_CALLS_PER_HOTKEY_V5_5`, was 320). | A seat comparison reaches its 1,000 paired questions about twice as soon. Calls are capped at 2,048 tokens, so each costs less than before. | locked (v5.5) |
 
 ## The v5 seat and pay
 
@@ -128,6 +136,7 @@ fugal_subnet.menu_state.MENU_CAP = 64
 | Date | Decision | Why | Status |
 |---|---|---|---|
 | 2026-11-29 | Mechanism 1 shipped switched off in v0.9.0; entry is by invitation at first. | Bring the second mechanism up safely. | locked |
+| 2026-12-13 | **A clean seat at v5.5.** At v5.5's first epoch the holder, its fallback and the reverted list are cleared (history and bar kept), and the seat reads only exams from two epochs after it (the first picked by heads on backbone v2 and answered under the 2,048 limit). | Grades at the old limit and picks on the old backbone do not measure the new task; a v1 holder could otherwise keep the seat on the file with no evidence. | locked (v5.5) |
 | 2026-11-30 | Mechanism 1 pays from block 9,628,200 (`FINNEY_INFERENCE_LEDGER_ON_BLOCK`, v0.10.0). The emission split between mechanism 0 and mechanism 1 is 50/50 (`[32768, 32767]` of 65535, set on chain by the owner; no code reads a fixed split). | Owner's emission decision. | locked |
 
 ## Operations and safety
@@ -143,6 +152,7 @@ fugal_subnet.menu_state.MENU_CAP = 64
 | 2026-12-01 | **One release, one switch (v0.12.0).** v0.11.0 (v5.1) and v0.11.1 (v5.1.1) are not shipped separately; v0.12.0 carries both and their blocks are set to the same block. | The owner wants the next version to be the final one, not a sequence of planned follow-ups. | locked (v0.12.0) |
 | 2026-12-01 | **No owner-held private question reserve**, except as a last resort. | Keep the exam public and auditable; memorisation is met by the row-norm caps, remixing and the RouterArena monitor. | locked |
 | 2026-12-04 | **One restart, 6 hours' notice.** If a validator is not upgraded at the switch, proceed (nothing is paid in the first half day anyway). | Miners reinstall once; the other validators upgrade once. | locked (v0.13.0) |
+| 2026-12-13 | **v5.5's short lead.** The v5.5 block is set 4 epochs (about 5 hours) after validators can run the release, the minimum the exam's 2-epoch lead allows plus one; `scripts/release.py` refuses a compiled block under 6 epochs (was 8). | Ship RouterArena alignment fast; validators still upgrade at least 3 epochs before the block. | locked (v0.16.0) |
 
 ## Superseded (kept so they are not re-decided by accident)
 
@@ -156,4 +166,5 @@ fugal_subnet.menu_state.MENU_CAP = 64
 | 2026-11-29 | (part of the cost row) "(OpenRouter's list price, as the menu publishes it)" | From the v5.2 block the menu price is RouterArena's rule (2026-12-04, Pricing). Cost = menu price x attested tokens stands. |
 | 2026-11-29 | (part of the referees row) "A cell counts as a wrong answer at zero cost only when **every** usable referee failed." | From the v5.2 block only timeouts count, and only when at least half the miners who called that model that epoch also timed out; refused or errored calls count as nothing (2026-12-04, Failed calls). |
 | 2026-11-29 | (part of the holder's update row) "not shown worse than B\*" and "the holder is paid through the fallback until the update is proven" | From the v5.2 block measured against today's bar, and paid only while the router or its previous file beats today's bar; a new file with the same picks keeps its count (2026-12-04, Pay). |
+| 2026-12-01 | (part of the task profiles row) "today's values are unchanged (each model's own answer limit, 600 s). There is no global answer cap." | From the v5.5 block every call is capped at 2,048 completion tokens (2026-12-13, RouterArena's answer limit). The 600 s deadline is unchanged. |
 | 2026-12-01 | (part of the remix row) "Rewording and new question sources come later." | Rewording from the v5.2 block: our own instruction wording; questions, sources and mix unchanged (2026-12-04, Our own instruction wording); held-back, AI-written or code-computed questions are not being done (2026-12-04, Rejected). |

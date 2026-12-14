@@ -441,9 +441,10 @@ def test_validator_tag_refuses_a_config_that_still_says_placeholder(capsys, tmp_
 
 def test_a_compiled_block_needs_the_minimum_lead():
     """v0.15.0: a compiled block is refused under MIN_COMPILED_LEAD_EPOCHS epochs ahead
-    (release, notice, validators SPEC_LAG + 1 epochs early, miners on the new image)."""
+    (release, notice, validators SPEC_LAG + 1 epochs early, miners on the new image).
+    v0.16.0 (owner decision 2026-12-13): 6, never under SPEC_LAG + 1 plus the release work."""
     n = rt.MIN_COMPILED_LEAD_EPOCHS
-    assert n == 8
+    assert n == 6
     p, _ = rt.check_block(HEAD + (n - 1) * BPE, head=HEAD, min_lead_epochs=n)
     assert p and "MIN_COMPILED_LEAD_EPOCHS" in p[0]
     assert rt.check_block(HEAD + n * BPE, head=HEAD, min_lead_epochs=n)[0] == []

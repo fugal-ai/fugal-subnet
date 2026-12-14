@@ -55,21 +55,43 @@ def configure_determinism() -> None:
     )
 
 
+def resolve_backbone_dir(model_name: str = BACKBONE_MODEL, backbone=None) -> str:
+    """The local directory of `backbone` (backbones.Backbone; None: v1): `model_name`
+    when it names a local copy, else the hub snapshot at the pinned revision. For v2 a local
+    copy is FUGAL_BACKBONE_V2 (config.BACKBONE_MODEL_V2); FUGAL_BACKBONE names v1's only."""
+    from fugal_subnet import backbones
+    bb = backbones.BACKBONE_V1 if backbone is None else backbone
+    if bb.version != 1:
+        if not bb.published:
+            raise ValueError(f"routing backbone v{bb.version} is not published in this release "
+                             "(backbones.MODEL_ID_V2/REVISION_V2 are TBD)")
+        from fugal_subnet.config import BACKBONE_MODEL_V2
+        if BACKBONE_MODEL_V2:
+            return BACKBONE_MODEL_V2
+        model_name = bb.model_id
+    if model_name == bb.model_id:
+        from huggingface_hub import snapshot_download
+        return snapshot_download(bb.model_id, revision=bb.revision)
+    return model_name
+
+
 def get_backbone(
     model_name: str = BACKBONE_MODEL,
     device: str = "cpu",
     dtype: torch.dtype | None = None,
+    backbone=None,
 ) -> tuple:
-    """Load the pinned CPU float32 reference model, checking actual local bytes."""
+    """Load the pinned CPU float32 reference model, checking actual local bytes.
+    `backbone` (v5.5): the backbones.Backbone to load (None: v1)."""
     if device != "cpu" or dtype not in (None, torch.float32):
         raise ValueError("success embedding profile requires CPU float32")
-    if model_name == contract.MODEL_ID:
-        from huggingface_hub import snapshot_download
-        model_name = snapshot_download(contract.MODEL_ID, revision=contract.REVISION)
-    cache_key = f"{model_name}:{contract.PROFILE_ID}"
+    from fugal_subnet import backbones
+    bb = backbones.BACKBONE_V1 if backbone is None else backbone
+    model_name = resolve_backbone_dir(model_name, bb)
+    cache_key = f"{model_name}:{bb.profile_id}"
     if cache_key in _model_cache:
         return _model_cache[cache_key]
-    contract.check_backbone(model_name)
+    backbones.check_backbone(model_name, bb.files)
     from transformers import AutoModel, AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(model_name, local_files_only=True, trust_remote_code=False)
     model = AutoModel.from_pretrained(model_name, dtype=torch.float32, local_files_only=True,
@@ -84,12 +106,14 @@ def compute_hidden_states(
     device: str = "cpu",
     batch_size: int = 2,
     max_length: int = 2048,
+    backbone=None,
 ) -> np.ndarray:
-    """Standalone, mask-mean-L2 embeddings under the shared success profile."""
+    """Standalone, mask-mean-L2 embeddings under the shared success profile.
+    `backbone` (v5.5): the backbones.Backbone (None: v1)."""
     if max_length != 2048:
         raise ValueError("benchmark embeddings require the 2048-token profile")
     configure_determinism()
-    tokenizer, model = get_backbone(model_name, device)
+    tokenizer, model = get_backbone(model_name, device, backbone=backbone)
     return contract.embed(tokenizer, model, prompts, batch_size)
 
 

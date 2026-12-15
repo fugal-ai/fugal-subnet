@@ -190,6 +190,17 @@ unchanged.
   ends `burn-only (before_activation)` instead of `burn-only (not_scheduled)`.
 - *From the block:* the mechanism-1 line names the ledger's epoch and the
   UIDs it paid, or `burn-only (...)` with the rule that refused the ledger.
+
+**Receipts release (relay 2.0) timing:** the release notice gives the
+receipts activation block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`, an epoch
+boundary). Update and restart before it; nothing to set. From that block the
+validator also checks the signed relay receipts published with each ledger
+and pays only receipt-backed earnings ("Receipts (relay 2.0)" below). It reads
+the ledger from `https://api.fugalai.com/ledger` first and falls back to
+`https://fugalai.com/ledger` (same bytes). **If you have not upgraded by the
+block, your mechanism-1 weights stay identical to an upgraded validator's
+whenever every receipt is valid**: the receipts change the result only when a
+receipt is missing or does not verify, or when a ledger arrives late.
   A ledger that is late is asked for again about every minute.
 - *Something looks wrong:* set `FUGAL_INFERENCE_SCORER=burn` and restart
   (burn-only from the next step), and tell the owner. Not
@@ -691,6 +702,46 @@ blocks before the epoch ends), it submits all-burn once and stops asking, so
 a ledger that never arrives does not leave the last epoch's weights paying.
 Nothing here needs a setting.
 
+### Receipts (relay 2.0)
+
+From the receipts activation block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`;
+before it nothing changes) each ledger epoch carries, beside the ledger files
+the scorer already reads, a **receipt bundle**: every relay receipt behind the
+epoch's earnings (`receipts.jsonl`), the attestation binding each relay's
+signing key to its hotkey (`relays.jsonl`), and a manifest signed by the same
+ledger key with the two files' hashes and **one Merkle root per miner**
+(RFC 6962) over that miner's receipts. The validator:
+
+1. checks the ledger exactly as before;
+2. checks the bundle: sizes, hashes, the manifest signature, its link to the
+   ledger manifest, sort order and every Merkle root, recomputed from the
+   receipts. A bundle that fails any check backs nothing that epoch;
+3. checks each relay's attestation (a real TDX quote on finney, bound to the
+   hotkey and the signing key, with a measurement on the approved relay list
+   and relay major version 2). A key that fails backs nothing;
+4. checks each receipt's signature and its fields against the ledger (hotkey,
+   epoch, request id, provider). A receipt that fails backs nothing; the
+   others stand;
+5. pays, per ledger row, the smaller of the row's earnings and the sum of its
+   valid receipts. The weight formula is unchanged and the denominator is the
+   ledger's own, so unbacked dollars burn. **When every receipt is valid the
+   vector is identical to that of a validator without the release.**
+
+**A late ledger.** A ledger published too late for the next epoch is scored
+one epoch later, together with the following ledger, each capped by its own
+pool. A ledger is scored once at most: on time or one epoch late, never both
+and never later. A validator without the release burns such an epoch.
+
+**The ledger key.** The release may pin a next ledger signing key with its own
+activation block, overlapping the current key by one epoch. A validator
+without the release never trusts the new key, so a rotation happens only
+after validators holding most of the stake have upgraded; the release notice
+says when.
+
+Log lines name the bundle's outcome per epoch, and `inference.jsonl` records
+it beside the ledger outcome. Nothing here needs a setting;
+`FUGAL_INFERENCE_SCORER=burn` stays the emergency switch.
+
 **Mixed releases.** A validator on a release without the activation block
 keeps burning mechanism 1 after it. Mechanism 1's weights then differ between
 validators on the old release (all to the burn UID) and on the new one (the
@@ -771,8 +822,9 @@ point, not a floor.
   (`FUGAL_PCCS_URL`), Hugging Face for the benchmark datasets the pool is
   built from (not needed when a manifest-matching `pool.json.gz` is
   provided; the token manifest ships in the repo), GitHub and PyPI for the
-  build, the reveal bucket, and from v0.10.0 the inference ledger store
-  (`https://fugalai.com/ledger/...`, HTTPS).
+  build, the reveal bucket, and the inference ledger store
+  (`https://api.fugalai.com/ledger/...`, falling back to
+  `https://fugalai.com/ledger/...`, HTTPS).
 - **Reveal uploads.** `google-cloud-storage` is not in the lock, so
   `reveal_publisher` uses the `gcloud` CLI. Install it on the host and
   activate the bucket's writer service account **as the service user**

@@ -1,19 +1,19 @@
 # Fugal Subnet - Inference Mining Guide
 
-> **Payment starts at a block release 0.10.0 compiles**
-> (`FINNEY_INFERENCE_LEDGER_ON_BLOCK` in `fugal_subnet/config.py`; the
-> release notice gives it with its date). Until then validators burn
-> mechanism 1's whole share. Entry is by invitation. The current relay image
-> is image 2: its digest is pinned in `deploy/relay/docker-compose.yaml`, its
-> frozen compose is `deploy/relay/app-compose.frozen-2026-12-01-finney.json`,
-> and its approved entry is in the signed tag `inference-image-v2026.12.01`
-> (measured on one live GCP TD on 2026-11-30). It ships eight providers:
-> `openai`, `anthropic`, `google`, `openrouter`, `saygm`, `engy`,
-> `cheaperinference` and `chutes`. Image 1 (`inference-image-v2026.11.29`,
-> frozen compose `deploy/relay/app-compose.frozen-2026-11-29-finney.json`)
-> ships the first four. Items marked **(to be confirmed)** are not final.
-> Push a real key only once you are invited, and only to a relay whose
-> attestation matches that entry.
+> **Relay 2.0 (image 3).** Mechanism 1 pays from the signed ledger the gateway
+> publishes each epoch (`FINNEY_INFERENCE_LEDGER_ON_BLOCK` in
+> `fugal_subnet/config.py`). Relay 2.0 adds a **signed receipt** for every
+> request a relay serves, and validators from the receipts release pay only
+> receipt-backed earnings (see [How Payment Works](#how-payment-works)). The
+> current relay image is **image 3** (`RELAY_VERSION` 2.0.0): its digest is
+> pinned in `deploy/relay/docker-compose.yaml`, and its approved entry is in
+> the signed `inference-image-v<date>` tag the release notice names. It ships
+> three providers: `venice`, `saygm` and `openrouter`. The gateway refuses
+> relays older than 2.0.0, so images 1 and 2 no longer serve billed traffic.
+> Entry is by invitation. The registry is `https://api.fugalai.com/registry/v1`
+> and the ledger store is `https://api.fugalai.com/ledger`. Push a real key
+> only once you are invited, and only to a relay whose attestation matches the
+> approved entry.
 
 Serve model requests from your own provider accounts and, once payment
 starts, earn alpha for it.
@@ -24,9 +24,13 @@ which is not changed by anything here. You can do either, or both.
 
 A **relay**: a small sealed virtual machine that holds your model-provider API
 keys. An owner-run **gateway** sends buyer requests to relays. For each request
-the relay adds one of your keys and forwards the request to a provider. The
-gateway publishes a signed record each epoch of the dollars each miner served.
-Validators turn that record into mechanism-1 weights.
+the relay adds one of your keys, forwards the request to a provider, and at the
+end of the reply signs a **receipt**: the usage the provider reported and a
+hash of the bytes it relayed, signed with a key that only exists inside your
+attested relay. The gateway publishes a signed record each epoch of the dollars
+each miner served, together with every receipt behind them and one Merkle root
+per miner. Validators check the receipts and turn the record into mechanism-1
+weights.
 
 **You pay your own provider bill.** You are paid in alpha, not dollars (see
 [How Payment Works](#how-payment-works)).
@@ -40,11 +44,12 @@ Validators turn that record into mechanism-1 weights.
   told to call anything else.
 - It removes the gateway's own headers and the buyer's credential headers
   before the request leaves.
-- It talks to a provider in that provider's own format. Three formats are
-  built: OpenAI's, Anthropic's and Google's. Each served real requests
-  through an attested relay on 2026-11-28 and 2026-11-29. Not every model has
-  been tried: several newer Gemini models were capacity-limited at Google
-  during those runs.
+- It talks to a provider in that provider's own format. All three providers
+  in image 3 use the OpenAI chat-completions format. (The relay code also has
+  Anthropic's and Google's formats, for later images.)
+- It signs a receipt at the end of every reply it relays to completion (see
+  [Receipts](#receipts)). A reply that is cut or fails midway gets no receipt
+  and earns nothing.
 - For version 1 it does not pass provider beta features or server-side tool
   features through: the `anthropic-beta` and `openai-beta` headers are
   dropped, and the Responses API (`/v1/responses`), whose purpose is tools the
@@ -62,8 +67,9 @@ Validators turn that record into mechanism-1 weights.
   second mechanism is added the subnet has 128 UIDs, not 256.
 - **An invitation.** Entry is by invitation at first: the hotkey must be on an
   allowlist. Ask the operator, and give them the hotkey's SS58 address.
-- **The gateway's registry address and the catalog's model ids.** The operator
-  gives you the address. An offer names a model by the catalog's id (for
+- **The registry address and the catalog's model ids.** The registry is
+  `https://api.fugalai.com/registry/v1`: in the commands below,
+  `<gateway>` is `api.fugalai.com`. An offer names a model by the catalog's id (for
   example `openai/<model>`), not by the provider's own id; the gateway's
   public `GET /v1/models` (its buyer API, not the registry) lists the
   catalog's ids.
@@ -92,20 +98,18 @@ it, and you must offer each model under the provider that actually serves it.
 
 | Provider id | Class | Supply label | Notes |
 |---|---|---|---|
-| `anthropic`, `openai`, `google` | maker | Direct only | the model's own maker; `openai` requests always carry `store: false`; `google` is the Gemini API (not Vertex AI) |
-| `saygm`, `engy`, `chutes` | marketplace | Best price | the model is run by independent operators, by an operator the provider does not name, or through other people's keys; `engy` requests always carry `provider.zdr: true` |
-| `cheaperinference` | reseller | Best price | requests always carry `zdr: true` |
-| `openrouter` | marketplace | not accepted from miners at present | in the image; requests always carry `provider.data_collection: "deny"`, and replies served with an account's own provider key are refused |
+| `venice` | aggregator | Best price | requests always carry `venice_parameters.include_venice_system_prompt: false` |
+| `saygm` | marketplace | Best price | the model is run by independent operators |
+| `openrouter` | marketplace | Best price | requests always carry `provider.data_collection: "deny"`, and replies served with an account's own provider key are refused |
 
 "Direct only" supply can serve both kinds of buyer (below); "Best price"
 supply serves only buyers who chose Best price.
 
-This image ships only the providers that passed a real request through a real
-attested relay. The relay code supports more (DeepSeek, Mistral, xAI, Z.ai,
-Moonshot, MiniMax, Amazon Bedrock, Google Vertex AI, DeepInfra, Tinfoil,
-RedPill, NEAR AI, MoonMath),
-and they are added in tested batches, each batch a new image and a new approved
-entry. Models a provider documents as a customer's own (OpenAI `ft:`
+Image 3 ships only these three. Providers that earlier images carried
+(`openai`, `anthropic`, `google`, `engy`, `cheaperinference`, `chutes`) are not
+in it. The relay code supports more, and any provider joins a later image only
+after a real request through a real attested relay, each time as a new image
+and a new approved entry. Models a provider documents as a customer's own (OpenAI `ft:`
 fine-tunes, for example) are refused by the relay; offer only the provider's
 public catalog models. Azure OpenAI and Microsoft Foundry were considered and
 are not offered. Hosts, paths, sources, test status and what was left out are
@@ -123,8 +127,8 @@ reseller or a marketplace is shown to the buyer as such. Supply offered under a
 class it does not have is mislabelled supply, and the operator may suspend the
 worker for it ([miner terms](INFERENCE_MINER_TERMS.md), sections 3 and 6).
 
-Vertex AI and the other providers the relay code knows are not in the current
-image; their setup is documented when an image ships them
+The other providers the relay code knows are not in the current image; their
+setup is documented when an image ships them
 ([INFERENCE_UPSTREAMS.md](INFERENCE_UPSTREAMS.md)).
 
 **Content stays out of your provider account.** The relay protects your key
@@ -148,9 +152,8 @@ Deploy the relay image on a GCP TDX VM, the same way as a router miner. The
 relay's own recipe is [deploy/relay/README.md](../deploy/relay/README.md)
 (application settings, ports, what is measured); the toolchain is the router
 miner's ([deploy/dstack/README.md](../deploy/dstack/README.md)). The compose
-file is `deploy/relay/docker-compose.yaml`, with the first release image
-pinned by digest
-(`ghcr.io/fugal-ai/fugal-inference-relay@sha256:a7fda581028e39e58c9162abb6b8ecabec556c8dcea749586fc676d14ac40159`).
+file is `deploy/relay/docker-compose.yaml`, with image 3
+(`ghcr.io/fugal-ai/fugal-inference-relay`, relay 2.0.0) pinned by digest.
 Use it byte for byte, comments included: every byte is inside the compose hash.
 
 The steps, in order (the commands are in the relay README):
@@ -186,9 +189,10 @@ the router miner's list (`image-v<date>` tags, `FUGAL_TEE_MEASUREMENTS`) is
 separate, and one image is never on both. The gateway, not a validator, checks
 your relay's attestation against the relay list: the gateway operator keeps
 the approved entries in a file the gateway reads. Validators need nothing for
-this. Image 2's frozen compose is
-`deploy/relay/app-compose.frozen-2026-12-01-finney.json` (image 1's,
-`app-compose.frozen-2026-11-29-finney.json`, stays beside it). See
+this. Image 3's frozen compose is the
+`deploy/relay/app-compose.frozen-<date>-finney.json` its release names (the
+frozen composes of images 1 and 2 stay beside it for the record; the gateway
+no longer accepts them for billed traffic). See
 [APPROVED_ENTRY_ROTATION.md](APPROVED_ENTRY_ROTATION.md), "Relay image list".
 You can read the entry a tag approves yourself:
 
@@ -197,11 +201,11 @@ python scripts/fetch_approved_entries.py --list inference \
     --tag inference-image-v<date> --network finney
 ```
 
-Image 2's tag is `inference-image-v2026.12.01`. Its finney entry is
-`f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1`;
-`sha256sum shared/app-compose.json` after `prepare` must print the part after
-the colon. (Image 1's tag, `inference-image-v2026.11.29`, approves
-`f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:f8338111c9ca57ae61127f9ae2258bd9b94cf99788b1522a9518da99dd4fbe5d`.)
+Image 3's tag and its finney entry
+(`<base_measurement>:<compose_hash>`) are given in the release notice and in
+the tag itself; `sha256sum shared/app-compose.json` after `prepare` must print
+the part after the colon. A base measurement can move when Google updates its
+TD firmware; the approved list then carries both values for a while.
 
 ### Step 2: Check its attestation
 
@@ -235,7 +239,7 @@ python scripts/inference_provision.py \
     --approved <base_measurement>:<compose_hash> --instance-id <from --inspect> \
     --hotkey-ss58 <your hotkey's address> \
     --node-secret-file ~/.fugal/relay-node.secret \
-    --key-file openai=~/.fugal/openai.keys \
+    --key-file venice=~/.fugal/venice.keys \
     --out relay-worker.json
 ```
 
@@ -256,8 +260,8 @@ python scripts/inference_provision.py --terms-only --registry https://<gateway> 
 
 Keys never go on the command line. Each `--key-file` is `PROVIDER=PATH`: a file
 of one provider's keys, one per line, mode 0600 (the run refuses otherwise).
-Give one `--key-file` per provider you serve. Named models start with
-OpenAI's, so the example pushes OpenAI keys only.
+Give one `--key-file` per provider you serve (`venice`, `saygm`,
+`openrouter`); the example pushes Venice keys only.
 The node secret file is made (0600) if it does not exist. Only your hotkey's
 address is given; no hotkey private key is read or sent. `--dry-run` checks
 everything locally and contacts nothing.
@@ -292,7 +296,7 @@ python scripts/inference_miner.py register --registry https://<gateway> \
     --worker-file relay-worker.json --node-secret-file ~/.fugal/relay-node.secret \
     --wallet <coldkey name> --hotkey <hotkey name>
 python scripts/inference_miner.py offer --registry https://<gateway> \
-    --provider openai --model <model id> --discount-bp 1500 \
+    --provider venice --model <model id> --discount-bp 1500 \
     --wallet <coldkey name> --hotkey <hotkey name>
 ```
 
@@ -307,8 +311,8 @@ wallet; it never leaves your machine):
    **discount** in basis points off the catalog list price (100 basis points is
    1%). The discount can be 0 to 9990. A higher discount makes you cheaper, and
    so more likely to be chosen, but you earn less per token. `--provider` is a
-   provider name in the relay's `upstreams.json` (`openai`, `anthropic`,
-   `google`, ..., see [Providers and Classes](#providers-and-classes)) for
+   provider name in the relay's `upstreams.json` (`venice`, `saygm`,
+   `openrouter`, see [Providers and Classes](#providers-and-classes)) for
    which you pushed a key; `--model` is the catalog's id for
    the model. An id the catalog does not list is accepted but never eligible
    (`product_not_in_catalog`).
@@ -317,7 +321,7 @@ To take an offer back:
 
 ```bash
 python scripts/inference_miner.py withdraw --registry https://<gateway> \
-    --provider openai --model <model id> \
+    --provider venice --model <model id> \
     --wallet <coldkey name> --hotkey <hotkey name>
 ```
 
@@ -326,8 +330,6 @@ needed. A larger discount (a lower price) applies at once. A smaller discount
 (a higher price) waits a day (the gateway's setting; one day by default), and
 the old, lower price stays in force until then. Withdrawing and offering again
 does not skip that wait.
-
-*The registry's address: to be confirmed.*
 
 ### Step 5: Check status
 
@@ -368,20 +370,21 @@ minutes after it registers. Without an offer there is no capability check, so
 offer before you wait. Meanwhile an offer reads
 `eligible False (provider_check_failing)` even while every check is passing:
 the status script adds a note saying the checks are still in progress. The
-summary prints each provider's check: `provider openai probation` while it is
-passing so far, `provider openai healthy` once it has passed three in a row,
+summary prints each provider's check: `provider venice probation` while it is
+passing so far, `provider venice healthy` once it has passed three in a row,
 and `provider_key_rejected` if the provider refused your key (see "One push
 per boot" in Step 3).
 
 ## How Payment Works
 
-**What is built today.** Validators already have the mechanism-1 step: once the
-subnet runs a second mechanism, each validator sets its mechanism-1 weights
-every epoch. The rule below turns on at the block release 0.10.0 compiles
-(the same block on every validator; no local setting on mainnet turns it on),
-with the gateway's ledger store and the public key its record must be signed
-with. Before that block the whole of that weight goes to the burn UID. From it,
-each epoch pays the previous epoch's signed record ("Mechanism 1's scorer" in
+**What validators do.** Every validator sets mechanism-1 weights every epoch.
+Each epoch pays the previous epoch's signed record, read from the ledger store
+(`https://api.fugalai.com/ledger`, with `https://fugalai.com/ledger` serving
+the same bytes) and believed for its signature, never for its URL. The rule
+switched on at a block compiled into the release (the same block on every
+validator; no local setting on mainnet changes it). Receipt checking switches
+on the same way, at the block the receipts release names (see
+[Receipts](#receipts)) ("Mechanism 1's scorer" in
 the [Validator Guide](VALIDATOR_GUIDE.md); [INVARIANTS.md](INVARIANTS.md),
 "Mechanism 1", M5 and "Mechanism 1: the ledger scorer").
 
@@ -403,7 +406,8 @@ For a request your relay serves, you earn:
 You earn only on what the gateway collected. If a buyer's credit did not cover
 the bill, the earning is scaled down in the same proportion. A request the
 gateway could not charge at all earns nothing. The tokens used are the counts
-your relay reports, capped at what the request could have used.
+in your relay's signed receipt, capped at what the request could have used. A
+request with no valid receipt is not billed and earns nothing.
 
 You pay your provider for the same tokens at your own price. The gap between
 the two is yours to manage. It can be negative.
@@ -447,6 +451,46 @@ rose, but it is a share of an emission worth less per alpha: 26.7% of a $50 pool
 is about $13.33, against $16.00 in case A. When your earnings come in alpha, what
 they are worth is set by the alpha price when you sell. These numbers are not a forecast.
 
+## Receipts
+
+From relay 2.0 every request your relay serves to the end carries a signed
+receipt. The exact byte format ships with the receipts release; in short:
+
+- **What it holds:** your hotkey, the relay's TD signing key, the epoch and the
+  gateway's request id, the provider and host it called, the model it asked for
+  and the model the provider reported, the input, output and cached token
+  counts the provider reported, and the SHA-256 and length of the reply bytes
+  it relayed.
+- **Who signs it:** an Ed25519 key that is made inside your relay at boot and
+  is bound to your hotkey by the relay's TDX attestation. Nobody, you and the
+  gateway operator included, can sign a receipt for a relay that did not serve
+  the request.
+- **When there is none:** the provider did not answer `200`, reported no usage,
+  or the reply was cut or failed midway. No receipt means no earning for that
+  request.
+- **How it travels:** on a whole JSON reply in two response headers; on a
+  stream as one final event, `fugal_relay_receipt`, which the gateway removes
+  before the buyer sees it.
+
+**The receipt-backed ledger.** Each epoch the gateway publishes, beside the
+signed ledger files validators already read, every receipt behind the
+epoch's earnings (`receipts.jsonl`), the attestation that binds each relay key
+to its hotkey (`relays.jsonl`), and a signed manifest with **one Merkle root
+per miner** over that miner's receipts (RFC 6962). Anyone can recompute the
+roots. You can check that each of your requests is in your root, and that your
+earnings in the ledger match your receipts.
+
+**What validators pay.** A validator running the receipts release checks every
+receipt: the signature, the relay's attestation against the approved relay
+list, the hotkey, epoch, request id and provider. Per ledger row it pays the
+smaller of the row's earnings and the sum of its valid receipts; the rest
+burns. When every receipt is valid this gives exactly the weights a validator
+without the release sets, so honest ledgers pay the same either way.
+
+**A late ledger.** If the gateway publishes an epoch's ledger too late for the
+next epoch, validators running the receipts release score it one epoch later
+instead of losing it. A ledger is scored once, never twice.
+
 ## What Makes a Worker Ineligible
 
 An ineligible worker is not sent requests and earns nothing. Reasons include:
@@ -457,6 +501,8 @@ An ineligible worker is not sent requests and earns nothing. Reasons include:
 - **The attestation does not check out:** the quote is missing, stale, or does
   not match an entry on the gateway's approved relay list, or the relay's TLS
   key is not the one you registered.
+- **The relay runs a version older than 2.0.0,** or its replies stop carrying
+  valid receipts.
 - **The model check fails.** The gateway compares the model a provider reports
   with the one it asked for. A mismatch counts against the worker.
 - **The relay is unreachable** or fails its health check.
@@ -481,12 +527,11 @@ be confirmed.*
 
 ## Not Yet Available
 
-- **Clouds other than GCP.** Only GCP is supported for images 1 and 2 (their
-  base measurement is the only one approved).
-- **Providers other than image 2's eight** (`openai`, `anthropic`, `google`,
-  `openrouter`, `saygm`, `engy`, `cheaperinference`, `chutes`). The relay code
-  knows more; each joins a later image
-  only after its own real request through an attested relay.
+- **Clouds other than GCP.** Only GCP is supported for image 3 (its base
+  measurements are the only ones approved).
+- **Providers other than image 3's three** (`venice`, `saygm`, `openrouter`).
+  The relay code knows more; each joins a later image only after its own real
+  request through an attested relay.
 - **Azure OpenAI and Microsoft Foundry.** Not offered: a deployment can serve
   a customer's own weights under any name, and the relay cannot bind a
   deployment to a catalog model yet ([INFERENCE_UPSTREAMS.md](INFERENCE_UPSTREAMS.md)).

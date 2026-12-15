@@ -186,10 +186,14 @@ the VM's network tag, for example
 The relay image is approved on a list of its own, never on the router miner's.
 Approved relay entries are published as signed `inference-image-v<date>` tags;
 the router miner's list (`image-v<date>` tags, `FUGAL_TEE_MEASUREMENTS`) is
-separate, and one image is never on both. The gateway, not a validator, checks
-your relay's attestation against the relay list: the gateway operator keeps
-the approved entries in a file the gateway reads. Validators need nothing for
-this. Image 3's frozen compose is the
+separate, and one image is never on both. The gateway checks your relay's
+attestation against the relay list before it sends you traffic: the gateway
+operator keeps the approved entries in a file the gateway reads. From the
+receipts block, validators check it too: each relay key that signed a receipt
+in the epoch's ledger must attest to an approved relay image, and the
+validators' list is compiled into their release (both GCP bases with the
+relay composes that release commits), so run the image the release names.
+Image 3's frozen compose is the
 `deploy/relay/app-compose.frozen-<date>-finney.json` its release names (the
 frozen composes of images 1 and 2 stay beside it for the record; the gateway
 no longer accepts them for billed traffic). See

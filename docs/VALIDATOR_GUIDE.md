@@ -190,6 +190,12 @@ unchanged.
   ends `burn-only (before_activation)` instead of `burn-only (not_scheduled)`.
 - *From the block:* the mechanism-1 line names the ledger's epoch and the
   UIDs it paid, or `burn-only (...)` with the rule that refused the ledger.
+  A ledger that is late is asked for again about every minute.
+- *Something looks wrong:* set `FUGAL_INFERENCE_SCORER=burn` and restart
+  (burn-only from the next step), and tell the owner. Not
+  `FUGAL_INFERENCE_MECH1=0`.
+- *Rollback:* check out v0.9.0 again and restart. That validator then burns
+  mechanism 1 again; mechanism 0 is the same in both releases.
 
 **Receipts release (relay 2.0) timing:** the release notice gives the
 receipts activation block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`, an epoch
@@ -201,12 +207,13 @@ the ledger from `https://api.fugalai.com/ledger` first and falls back to
 block, your mechanism-1 weights stay identical to an upgraded validator's
 whenever every receipt is valid**: the receipts change the result only when a
 receipt is missing or does not verify, or when a ledger arrives late.
-  A ledger that is late is asked for again about every minute.
-- *Something looks wrong:* set `FUGAL_INFERENCE_SCORER=burn` and restart
-  (burn-only from the next step), and tell the owner. Not
-  `FUGAL_INFERENCE_MECH1=0`.
-- *Rollback:* check out v0.9.0 again and restart. That validator then burns
-  mechanism 1 again; mechanism 0 is the same in both releases.
+
+- *Before the block:* the mechanism-1 line is the same as on the release
+  before; the receipts block is named in the release notice.
+- *Rollback:* check out the release before the receipts release (the one you
+  ran until then, not v0.9.0) and restart. Its mechanism-1 weights equal an
+  upgraded validator's whenever every receipt is valid; it keeps paying
+  mechanism 1 from the ledger, so nothing burns that would not.
 
 **v0.9.0 (mechanism 1, switched off) timing:** update and restart (the
 commands above) **at least 24 hours before the block the subnet owner adds

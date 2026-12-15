@@ -7,38 +7,34 @@ the status of each entry: where its API facts come from, what has and has not
 been checked, and what was left out. It is not part of the image, so it can be
 corrected without a new image; the list itself cannot.
 
-> **Relay 2.0 (image 3, in this checkout, not yet built or measured) ships
-> three entries: `openrouter`, `saygm` and `venice`** (owner decision
-> 2026-12-14). Every other provider is dropped from the shipped list; its row
-> stays in the reference list. `venice` is new: Venice's OpenAI-compatible API
-> at `api.venice.ai/api/v1/chat/completions`, class `aggregator`, with
+> **Relay 2.0 (image 3) ships three entries: `venice` (aggregator), `saygm`
+> (marketplace) and `openrouter` (marketplace)** (owner decision 2026-12-14).
+> Every other entry is out of the image, including image 2's `openai`,
+> `anthropic`, `google`, `engy`, `chutes` and `cheaperinference`; their rows
+> stay in the reference list. Each shipped row is copied byte for byte from
+> the reference list, and each passes a real request through a real attested
+> relay running image 3 before the image is approved ("What must happen at
+> release"). SayGM and OpenRouter each passed a real request through an
+> attested relay on earlier images (OpenRouter on 2026-11-28, SayGM on
+> 2026-11-30 UTC); Venice is new in image 3: Venice's OpenAI-compatible API
+> at `api.venice.ai/api/v1/chat/completions`, with
 > `venice_parameters: {"include_venice_system_prompt": false}` forced whole
 > on every request (the same rule the gateway applies to its own Venice
-> calls). It needs its own real request through a real attested relay before
-> image 3 is released.
+> calls).
 >
-> **Relay image 2 (`inference-image-v2026.12.01`) ships eight entries:**
-> image 1's four (`anthropic`, `openai`, `google`, `openrouter`) and
-> `engy`, `chutes`, `saygm` (marketplace) and `cheaperinference` (reseller).
-> Each row is copied byte for byte from the reference list.
+> Images 1 and 2 (`inference-image-v2026.11.29`, `inference-image-v2026.12.01`)
+> are retired: the gateway refuses a relay older than 2.0.0 for billed traffic,
+> because only relay 2.0 signs a receipt on streamed replies (see "Receipts").
 >
-> Image 1's four each passed a real request through a real attested relay
-> running a test build of these same rows: OpenRouter on 2026-11-28 (full menu
-> sweep), OpenAI, Anthropic and Google on 2026-11-29 UTC (Google:
-> `gemini-3.5-flash-lite` and `gemini-4-hydrogen` only; newer Gemini models
-> were capacity or quota limited). Engy, Chutes, SayGM and Cheaper Inference
-> each passed a real request through a real attested relay running a test
-> build of image 2 on 2026-11-30 UTC. OpenRouter is in the image but its supply
-> is not accepted from miners at present.
->
-> Every other row below is **untested** and is **not in the image**. Those rows
+> Every row below that is not in image 3 is **not in the image**. Those rows
 > are kept, byte for byte, in `tests/fixtures/inference_upstreams_reference.json`,
 > the reference list the relay's request-path tests run against; a provider
 > joins the image by copying its row back after its own real test (a new image
 > and a new approved entry). The reference list also holds one fictitious
 > row, `otherreseller` (a plain reseller), which exists only for the tests and
 > is not a provider. The facts were read from each provider's public
-> documentation on **2026-11-28**; a provider can change them at any time.
+> documentation on **2026-11-28**; a provider can
+> change them at any time.
 
 ## Classes
 
@@ -74,15 +70,17 @@ equals a forced name only when case or width is ignored (`"ZDR"` for
 `"zdr"`), and one with two top-level names that differ only in case: an
 upstream that reads names without regard to case could take the other value
 (addressed in v0.10.0; tests `test_a_forced_field_under_another_case_is_refused`).
-Five entries use it: four for the provider's own per-request no-retention or
-no-store switch, and `vertex_anthropic` for the API version Vertex requires in
-the body:
+Six entries use it: four for the provider's own per-request no-retention or
+no-store switch, `venice` to keep Venice's own system prompt out of the
+request, and `vertex_anthropic` for the API version Vertex requires in the
+body:
 
 | Provider | Forced | Why |
 |---|---|---|
 | `engy` | `"provider": {"zdr": true}` | Without it a request may go to a worker run by an independent operator; with it, "only workers with zero data retention serve the request", and the request fails with 503 when none is available. https://engy.ai/docs/using-the-api/data-retention |
 | `openai` | `"store": false` | "Whether or not to store the output of this chat completion request for use in our model distillation or evals products"; default false, so forcing it changes nothing a request did not ask for. https://developers.openai.com/api/reference/resources/chat |
 | `openrouter` | `provider.data_collection: "deny"` (nested) | "use only providers which do not collect user data". The key is added inside the request's own `provider` object (or a `provider` object is added), and the other routing keys (`order`, `allow_fallbacks`, ...) go on as sent. Siblings allowed: `order`, `allow_fallbacks`, `require_parameters`, `zdr`, `enforce_distillable_text`, `quantizations`, `sort`, `preferred_min_throughput`, `preferred_max_latency`, `max_price`; any other key in `provider` is refused, `only`, `ignore` and `options` among them (they would let the account choose where a public model id runs). (`provider.zdr` is stricter and not forced: it cannot override account settings and narrows the models sharply.) https://openrouter.ai/docs/guides/routing/provider-selection |
+| `venice` | `"venice_parameters": {"include_venice_system_prompt": false}` | Venice adds a system prompt of its own unless told not to; forcing it off keeps the request the buyer sent. Source recorded with the real test at release. |
 | `vertex_anthropic` | `"anthropic_version": "vertex-2023-10-16"` | Claude on Vertex takes the version in the body, not a header. https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/use-claude |
 | `cheaperinference` | `"zdr": true` | "Unless zero data retention is on, Cheaper Inference may retain the content of your requests." The field is stripped before it is forwarded on. https://www.cheaperinference.com/docs |
 
@@ -118,10 +116,10 @@ and path?
 | `redpill` | aggregator | `tee.redpill.ai` | `/v1/chat/completions` | bearer | openai | untested. **Class changed from `attested_host`**: the TEE gateway "verifies the upstream provider and enforces a channel binding before forwarding" to upstream providers it does not name. The host `tee.redpill.ai` is from the TEE-endpoint guide; the overview pages name only `api.redpill.ai` (re-check at release) | https://docs.redpill.ai/guides/tee-endpoint.md, https://docs.redpill.ai/confidential-ai/how-it-works.md |
 | `nearai` | aggregator | `cloud-api.near.ai` | `/v1/chat/completions` | bearer | openai | untested. **Class changed from `attested_host`**: "The LLM Gateway routes your request to the appropriate Private LLM Node"; models run on NEAR AI's own TEEs, third parties' TEEs ("3P Confidential TEE"), or, for "Incognito" models, are proxied to OpenAI, Anthropic, Google and others outside any TEE | https://docs.near.ai/cloud/private-inference.md, https://docs.near.ai/cloud/models.md |
 | `tinfoil` | attested_host | `inference.tinfoil.sh` | `/v1/chat/completions` | bearer | openai | untested; the host is Tinfoil's "confidential model router", which "only forwards to enclaves it has verified against a fixed model-to-repository mapping"; customer containers get their own hostnames, not this path. Tinfoil says direct access "skips the automatic attestation verification our SDKs perform" | https://docs.tinfoil.sh/verification/attestation-architecture, https://docs.tinfoil.sh/sdk/direct-api-access.md |
-| `openrouter` | marketplace | `openrouter.ai` | `/api/v1/chat/completions` | bearer | openai | untested. **Class changed from `aggregator`**: behind a miner it is the miner's own keys and account configuration (its own provider keys, presets, routing settings) behind one API. Replies served with the account's own provider key are refused (below); `preset`, `models`, `route` and `@preset/` model ids refused; `provider.data_collection: "deny"` forced | https://openrouter.ai/docs/api/reference/overview, https://openrouter.ai/docs/guides/overview/auth/byok |
+| `openrouter` | marketplace | `openrouter.ai` | `/api/v1/chat/completions` | bearer | openai | **in image 3**; real request through an attested relay 2026-11-28. **Class changed from `aggregator`**: behind a miner it is the miner's own keys and account configuration (its own provider keys, presets, routing settings) behind one API. Replies served with the account's own provider key are refused (below); `preset`, `models`, `route` and `@preset/` model ids refused; `provider.data_collection: "deny"` forced | https://openrouter.ai/docs/api/reference/overview, https://openrouter.ai/docs/guides/overview/auth/byok |
 | `cheaperinference` | reseller | `api.cheaperinference.com` | `/v1/chat/completions` | bearer | openai | untested; ZDR forced | https://www.cheaperinference.com/docs |
-| `saygm` | marketplace | `api.saygm.com` | `/v1/chat/completions` | bearer | openai | untested; miners' own provider keys behind one routing gateway | https://docs.saygm.com/api/overview/, https://docs.saygm.com/mining/overview/ |
-| `venice` | aggregator | `api.venice.ai` | `/api/v1/chat/completions` | bearer | openai | relay 2.0; untested through a relay; `venice_parameters.include_venice_system_prompt: false` forced (the object forced whole); no reasoning settings forwarded | the gateway's own Venice supplier entry (base URL `https://api.venice.ai/api/v1`, OpenAI wire) |
+| `saygm` | marketplace | `api.saygm.com` | `/v1/chat/completions` | bearer | openai | **in image 3**; real request through an attested relay 2026-11-30; miners' own provider keys behind one routing gateway | https://docs.saygm.com/api/overview/, https://docs.saygm.com/mining/overview/ |
+| `venice` | aggregator | `api.venice.ai` | `/api/v1/chat/completions` | bearer | openai | **in image 3**; new; `venice_parameters.include_venice_system_prompt: false` forced (the object forced whole); no reasoning settings forwarded. Venice runs some models itself and routes others on to other hosts, so it is labelled by the stricter class | the gateway's own Venice supplier entry (base URL `https://api.venice.ai/api/v1`, OpenAI wire); source recorded with the real test at release |
 
 ## Vertex AI: a host that names a region
 
@@ -402,19 +400,29 @@ checks to it at the gateway.
 
 ## Receipts and cached input
 
-Relay 2.0 receipts (schema `fugal.inference.receipt/2`, `receipt.py`) are
-signed over the domain `fugal-inference-receipt/2\n` and the payload, and
-carry the hotkey, the TD key, the gateway's epoch (`x-fugal-epoch`), the
-requested and echoed model, whether the reply was streamed, and the sha256
-and length of the body bytes sent. A streamed reply's receipt is the last SSE
-event (`fugal_relay_receipt`); an upstream event of that name is dropped.
-The relay adds `stream_options.include_usage: true` to a streamed
-OpenAI-wire chat request (a request that sets it to anything else is
-refused), so the stream ends with a usage chunk to sign.
+From relay 2.0 the relay signs a receipt (schema `fugal.inference.receipt/2`,
+`receipt.py`, signed over the domain `fugal-inference-receipt/2\n` and the
+payload) on every reply it relays to completion: on a whole JSON reply in the
+`x-fugal-receipt` and `x-fugal-receipt-payload` headers, on a stream as one
+final `fugal_relay_receipt` event, a reserved name like `fugal_relay_cut` (an
+upstream event of that name is dropped, so the only one a gateway sees is the
+relay's). It carries the hotkey and the relay's TD key, the usage below, the
+provider and host, the requested and reported model, whether the reply was
+streamed, the gateway's request id and epoch (`x-fugal-epoch`), and the
+SHA-256 and length of the reply bytes relayed before it. It is signed with
+the relay's attested TD key. The relay adds `stream_options.include_usage:
+true` to a streamed OpenAI-wire chat request (a request that sets it to
+anything else is refused), so the stream ends with a usage chunk to sign. A
+reply that is cut, fails midway or reports no usage has no receipt. The
+gateway publishes every receipt with the epoch's ledger, with one Merkle root
+per miner, and from the receipts block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`,
+None in validator v0.17.0, so not active yet) validators pay only
+receipt-backed earnings ([INFERENCE_MINING.md](INFERENCE_MINING.md),
+"Receipts"; [VALIDATOR_GUIDE.md](VALIDATOR_GUIDE.md)).
 
 `input_tokens` in a receipt is the whole billable input, cache reads and
 writes included, and two counts are reported beside it: the part read from
-the cache and the part written to it (test
+the cache and the part written to it (`receipt.py`; test
 `test_usage_is_read_per_wire_shape_or_not_at_all`):
 
 - Anthropic wire (`anthropic`, `bedrock`, `vertex_anthropic`):
@@ -432,13 +440,15 @@ the cache and the part written to it (test
   Exception: for Google Search grounding Google says retrieved context "is
   not charged as input tokens", so the receipt over-counts such a request;
   the gateway should not enable search grounding on miner routes. Output is
-  `candidatesTokenCount` + `thoughtsTokenCount`.
-- OpenAI-shaped: cached tokens are inside `prompt_tokens`; the cache read
-  count is `prompt_tokens_details.cached_tokens` (or
+  `candidatesTokenCount` + `thoughtsTokenCount`. The cache read count is
+  `cachedContentTokenCount`, inside `promptTokenCount`.
+- OpenAI-shaped (all three image 3 providers): cached tokens are inside
+  `prompt_tokens`; the cache read count is
+  `prompt_tokens_details.cached_tokens` (or
   `input_tokens_details.cached_tokens`) and the cache write count
-  `prompt_tokens_details.cache_write_tokens`, each 0 when absent.
-- Gemini: the cache read count is `cachedContentTokenCount`, inside
-  `promptTokenCount`.
+  `prompt_tokens_details.cache_write_tokens`, each 0 when absent. On a stream
+  the relay asks for usage (`stream_options.include_usage`) and reads the
+  last chunk that carries it.
 
 ## Customers' own models on shared hosts
 
@@ -734,81 +744,30 @@ logging, storage or review of content, no-retention settings on where they
 exist, removal on breach); and the class label, which tells a buyer who
 actually runs the model.
 
-## Gateway-side requirements now outstanding
+## What the gateway must do with relay traffic
 
-For the gateway; this release does not change the gateway.
+The gateway is not part of this repository. These are the rules the relay
+assumes on the other side:
 
-- [ ] Copy `upstreams.schema.json`, `attestation_info.schema.json` and
-      `worker_registration.schema.json` byte for byte from
-      `fugal_subnet/inference/relay/schemas/` (pins in
-      `tests/test_inference_relay_contract.py`). Until then the gateway's
-      validation of the new list fails on `host_template` and the missing
-      `host`.
-- [ ] Read each provider's `target` from the attestation document and the
-      signed registration, require them equal, refuse a templated provider
-      without one, and compare the worker's `target.host` with each
-      receipt's `upstream_host`.
-- [ ] Vertex probes and routes use per-worker paths:
-      `<paths[0] with {project} and {region} from target><model>:<method>`
-      (never the `/v1beta/models/...` Gemini default); `vertex_anthropic`
-      sends no `model` in the body; `?alt=sse` for a Gemini stream.
-- [ ] Compare the reply's `modelVersion` (Gemini) or `model` (Claude, which
-      may carry `@<date>`) with the requested publisher model on every Vertex
-      reply, streams included.
-- [ ] On miner routes send only exact catalog model ids per provider (no
-      `USERNAME/...`, ARNs, `deploy_id:`, `ft:`, presets, endpoint ids).
-- [ ] Never send a forced field with another value, or a top-level field that
-      differs from a forced one only in case (the relay answers 400
-      `forced_field` or `bad_body`); in particular no `provider` object to
-      `engy` and no `store` to `openai` unless exactly the forced value. To
-      `openrouter` a `provider` object may carry its documented routing keys
-      (`order`, `allow_fallbacks`, ...) and must not set `data_collection`
-      to anything but `"deny"`.
-- [ ] Use the new classes: `chutes`, `engy`, `moonmath` and `openrouter` are
-      `marketplace`; `redpill`
-      and `nearai` are `aggregator`; `deepinfra` stays `host` (its Anthropic
-      and Gemini models are refused by the relay, so do not route them there).
-- [ ] Read each provider row's `logging` from the attestation document
-      (`verified_off`, `enabled`, `unknown`, `not_verifiable`, with
-      `checked_at`, and per model for Vertex); show it to the miner in plain
-      words; keep `enabled`, `unknown` and `not_verifiable` routes away from
-      buyers who ask for privacy; treat 403 `provider_logging_enabled` and
-      503 `provider_logging_unknown` as the worker's state for that model,
-      not a transient fault; offer on Vertex only the worker's
-      `target.models`.
-- [ ] Carry router picks' reasoning settings by translating the menu's
-      `reasoning` object to each entry's own field per "Reasoning settings"
-      (the relay checks, never translates); keep effort-pinned picks off the
-      entries that cannot carry one; send the budget as the field that bounds
-      reasoning too (`max_completion_tokens` for OpenAI, `max_tokens` for
-      Anthropic, `maxOutputTokens` for Gemini); treat 400
-      `reasoning_not_allowed` as a route error.
-- [ ] Always send a token cap on relay requests: every provider bounds
-      reasoning by it.
-- [ ] Treat a miner route whose upstream class is `aggregator` or
-      `marketplace` as "Best price" supply: behind a miner only `maker`,
-      `cloud`, `host` and `attested_host` are "Direct only".
-- [ ] On an OpenRouter miner route, a stream without `data: [DONE]` is not
-      complete: no charge, no earning, whatever finish reason or usage it
-      carried (the relay cuts a BYOK or unmarked stream before its end).
-      A stream ending in `event: fugal_relay_cut` is the relay's own cut
-      (reason `own_key_reply_refused` or `own_key_unverified`): consume it,
-      never forward it, and count it toward suspending the worker.
-- [ ] Refuse, and do not pay for, replies marked as served with the
-      account's own provider key (OpenRouter BYOK; the relay answers 502
-      `own_key_reply_refused` or `own_key_unverified` and cuts a stream
-      before its end, see "OpenRouter behind a miner").
-- [ ] Send exact catalog model ids per provider (the relay refuses some
-      customer-model shapes; the catalog is the real guard).
-- [ ] Receipts now carry `cache_creation_input_tokens` and
-      `cache_read_input_tokens`, and `input_tokens` is the whole billable
-      input (Anthropic: input + cache creation + cache read, the gateway's own
-      adapter rule; Gemini: prompt + tool-use prompt). Update the receipt
-      key set and `receipt_usage` to match.
-- [ ] Probe outcomes: a 401 with `{"error": "provider_credential_refused"}`
-      is the provider refusing the miner's key; 502 `token_endpoint_failed`
-      and 429 `token_rate_limited` are transient; 400 `model_not_public` is a
-      route error, not a worker fault.
+- Send only exact catalog model ids per provider (no presets, customer-model
+  shapes or endpoint ids); the relay refuses some, the catalog is the real
+  guard.
+- Never send a forced field with another value, or a top-level field that
+  differs from a forced one only in case.
+- Treat a miner route whose upstream class is `aggregator` or `marketplace` as
+  "Best price" supply: behind a miner only `maker`, `cloud`, `host` and
+  `attested_host` are "Direct only".
+- Always send a token cap on relay requests, and carry router picks'
+  reasoning settings per "Reasoning settings".
+- Bill and pay only on a valid receipt from a relay of version 2.0.0 or later:
+  no receipt, or one that does not verify, means no charge and no earning for
+  that request. Strip the receipt event before the buyer sees the stream.
+- Consume `fugal_relay_cut`, never forward it, and pay nothing for a cut
+  stream.
+- Probe outcomes: a 401 with `{"error": "provider_credential_refused"}` is the
+  provider refusing the miner's key; 502 `token_endpoint_failed` and 429
+  `token_rate_limited` are transient; 400 `model_not_public` is a route error,
+  not a worker fault.
 
 ## Key prefixes the provisioning script refuses under another provider
 
@@ -853,8 +812,8 @@ correction found below, is a new image and a new approved entry.
    cents through a relay running that image, with a key the owner provides,
    approved by the owner for that run. It checks the host answers on that path
    with that auth style, the model echo and usage the gateway reads, the
-   receipt, and, for `engy` and `cheaperinference`, that the forced field is
-   accepted. An entry that fails is corrected (a new image) or removed.
+   signed receipt (whole reply and stream), and, for `venice`, `engy` and
+   `cheaperinference`, that the forced field is accepted. An entry that fails is corrected (a new image) or removed.
    For `vertex` and `vertex_anthropic` also: a token made with the read-only
    scope is accepted (else the fallback scope, in a new image), and the reply's
    `modelVersion` / `model` names the requested publisher model. For `openai`

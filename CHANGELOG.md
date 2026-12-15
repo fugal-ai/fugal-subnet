@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased (next validator release)
+
+- **Finney's epoch length is the default on finney.** With `FUGAL_EPOCH_INTERVAL` unset and
+  `FUGAL_NETWORK=finney`, config fills it in with 4320 s (360 blocks, netuid 70's tempo) before
+  `EPOCH_INTERVAL` reads it, so such a validator runs and fingerprints exactly as one that sets it.
+  The unset default elsewhere stays 3600, and an explicit value always wins. A finney validator
+  whose network comes only from `--network` or a URL, with the variable unset, is refused at
+  startup with the fix instead of a message about an activation block; an explicit non-4320
+  value on finney is kept and logged as an error. The validator logs `Epoch length: <s> s =
+  <n> blocks (<source>)` at startup.
+
 ## [0.17.0] - TBD (validator-v0.17.0, mechanism 1 receipts)
 
 Mechanism 1 only: nothing of mechanism 0 changes, and no mechanism-0 digest moves.

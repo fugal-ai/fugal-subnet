@@ -913,7 +913,7 @@ are consensus state, their values are in the digest every reveal carries, and
 |----------|---------|-------------|
 | `FUGAL_NETWORK` | `test` | Network: `finney`, `test`, `local` |
 | `FUGAL_NETUID` | `1` | Subnet netuid |
-| `FUGAL_EPOCH_INTERVAL` | `3600` | Seconds between epochs. **Mainnet: 4320** (tempo 360 × 12 s); must equal tempo × 12 on every neuron |
+| `FUGAL_EPOCH_INTERVAL` | `4320` when `FUGAL_NETWORK=finney`, else `3600` | Seconds between epochs. **Mainnet: 4320** (tempo 360 × 12 s); must equal tempo × 12 on every neuron. An explicit value always wins. A finney validator whose network comes only from `--network` (or a URL) with this unset is refused at startup with the fix; the startup log names the epoch length in use (`Epoch length: … s = … blocks`) |
 | `FUGAL_V2_ACTIVATION_BLOCK` | unset | The epoch boundary block at which protocol v2 activates. A consensus input: identical on every validator, recorded in the consensus digest; refused at startup if it is not an epoch boundary. **Finney: 9485640**; a live finney validator with any other value, or none, is refused at startup. Elsewhere, unset means v1 forever. See "Protocol v2: flip procedure" |
 | `FUGAL_TEE_MEASUREMENTS` | — | Comma-separated approved entries, each `<base_measurement>:<compose_hash>`. Required for `--live`, which refuses a bare base: one would accept any application on that image, and the application fixes the model upstream (see `deploy/dstack/README.md`) |
 | `FUGAL_PCCS_URL` | `https://pccs.phala.network` | Where DCAP collateral is fetched. Not a trust root; point at a local caching proxy to remove the third party from the epoch path |

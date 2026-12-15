@@ -272,6 +272,7 @@ def test_no_relay_compose_is_in_the_miners_directory():
     assert [p.name for p in frozen] == [
         "app-compose.frozen-2026-11-29-finney.json",
         "app-compose.frozen-2026-12-01-finney.json",
+        "app-compose.frozen-2026-12-15-finney.json",
     ], "a frozen relay compose arrives with a release, by the release procedure"
     for path in frozen:
         app = json.loads(path.read_bytes())
@@ -284,9 +285,9 @@ def test_no_relay_compose_is_in_the_miners_directory():
 
 def test_the_released_relay_images_are_the_measured_ones():
     """Each released image's frozen compose hash and the digest it pins, as
-    measured on a live TD: image 1 (inference-image-v2026.11.29, 2026-11-29)
-    and image 2 (inference-image-v2026.12.01, 2026-11-30). The checkout's
-    compose is image 2's; its upstream list is relay 2.0's."""
+    measured on a live TD: image 1 (inference-image-v2026.11.29, 2026-11-29),
+    image 2 (inference-image-v2026.12.01, 2026-11-30) and image 3 (relay
+    2.0.0, 2026-12-15). The checkout's compose is image 3's."""
     import hashlib
 
     def sha(path):
@@ -300,10 +301,17 @@ def test_the_released_relay_images_are_the_measured_ones():
     image2 = DEPLOY / "app-compose.frozen-2026-12-01-finney.json"
     assert sha(image2) == "95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1"
     assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
-            "51b413534edc5bdd58f5826a06a6af75f93d35a3a3b47c27ea360bde8377c47e") in COMPOSE
+            "51b413534edc5bdd58f5826a06a6af75f93d35a3a3b47c27ea360bde8377c47e"
+            ) in json.loads(image2.read_bytes())["docker_compose_file"]
+    # Image 3 (relay 2.0.0, built from 339d1e0, measured 2026-12-15): the
+    # checkout's compose.
+    image3 = DEPLOY / "app-compose.frozen-2026-12-15-finney.json"
+    assert sha(image3) == "a4264d9051e413ffa6aca8d2c31f527cfc4fae0985465223b575812b551dd018"
+    assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
+            "08e3d9fd1726eacd7bad3d50e7f4303ef607053cd080de70aecb8900390ddd8f") in COMPOSE
     # Image 2's upstream list had sha256 c4f2497b...d036. The checkout's list
-    # is relay 2.0's (image 3, not yet built or measured): pinned here so a
-    # change to it is a deliberate one.
+    # is relay 2.0's, the one inside image 3: pinned here so a change to it is
+    # a deliberate one (and a new image).
     upstreams = ROOT / "fugal_subnet" / "inference" / "relay" / "upstreams.json"
     assert sha(upstreams) == "26a96cf218167088378837fc1f5968c831c7ff25720e65c9356cee7c3809f1b8"
 

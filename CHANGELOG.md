@@ -22,6 +22,11 @@ until image 3 is built, measured on a live TD and published under its own signed
   aggregator, with `venice_parameters.include_venice_system_prompt: false` forced). The other
   rows stay in the reference list the request-path tests use.
 - `RELAY_VERSION` is `2.0.0`.
+- **Image 3 built and measured (2026-12-15).** Image
+  `ghcr.io/fugal-ai/fugal-inference-relay@sha256:08e3d9fd1726eacd7bad3d50e7f4303ef607053cd080de70aecb8900390ddd8f`,
+  built from `339d1e0`; frozen compose `deploy/relay/app-compose.frozen-2026-12-15-finney.json`
+  (compose hash `a4264d9051e413ffa6aca8d2c31f527cfc4fae0985465223b575812b551dd018`), measured on a
+  live GCP TD on pinned base `f4be9383…a427`. Not yet published under a signed tag.
 
 ## [0.16.0] - TBD (validator-v0.16.0, protocol v5.5)
 

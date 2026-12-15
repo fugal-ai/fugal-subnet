@@ -427,6 +427,9 @@ SHIPPED_LIST = {
     "openrouter": ("marketplace", "openrouter.ai", ("/api/v1/chat/completions",), "bearer",
                    "openai", ()),
     "saygm": ("marketplace", "api.saygm.com", _OPENAI_CHAT, "bearer", "openai", ()),
+    # an aggregator whose default system prompt is turned off on every call
+    "venice": ("aggregator", "api.venice.ai", ("/api/v1/chat/completions",), "bearer", "openai",
+               (("venice_parameters", '{"include_venice_system_prompt":false}'),)),
 }
 
 
@@ -507,7 +510,11 @@ def test_the_retention_flags_the_providers_document_are_forced():
     # Vertex's Anthropic entry forces the API version Vertex requires in the
     # body (not a retention flag; tests/test_inference_relay_clouds.py).
     assert [p for p, u in listed.items() if u.force_body] == [
-        "openai", "vertex_anthropic", "engy", "cheaperinference"]
+        "openai", "vertex_anthropic", "engy", "cheaperinference", "venice"]
+    # Venice's default system prompt is off on every call, the whole object
+    # forced (a caller's own venice_parameters must be exactly it)
+    assert listed["venice"].force_body == (
+        ("venice_parameters", '{"include_venice_system_prompt":false}'),)
     # documented per-request no-store / no-collection switches
     assert listed["openai"].force_body == (("store", "false"),)
     # one key inside OpenRouter's routing object, its documented siblings kept
@@ -950,21 +957,32 @@ def test_each_calling_address_has_its_own_bucket_under_a_shared_one():
 
 
 def test_a_whole_json_reply_carries_a_receipt_signed_by_the_td_key(world):
+    import hashlib
+
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    from fugal_subnet.inference.relay import receipt as receipts
 
     _s, doc, _der = _attestation(world, "0f" * 32)
     status, headers, body = world.call()
     assert status == 200
     signature = base64.b64decode(headers["x-fugal-receipt"])
     payload = base64.b64decode(headers["x-fugal-receipt-payload"])
-    Ed25519PublicKey.from_public_bytes(bytes.fromhex(doc["td_pubkey"])).verify(signature, payload)
+    Ed25519PublicKey.from_public_bytes(bytes.fromhex(doc["td_pubkey"])).verify(
+        signature, b"fugal-inference-receipt/2\n" + payload)
     receipt = json.loads(payload)
     ts = receipt.pop("ts")
     assert isinstance(ts, int) and ts > 1_700_000_000
-    assert receipt == {"request_id": "01JTESTREQUESTID0000000000", "provider": "anthropic",
-                       "upstream_host": "api.anthropic.com", "model_echo": "claude-test-1",
-                       "input_tokens": 11, "output_tokens": 7,
-                       "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+    assert receipt == {
+        "schema": "fugal.inference.receipt/2", "relay_version": "2.0.0",
+        "hotkey": support.ALICE, "td_pubkey": doc["td_pubkey"], "epoch_index": 27050,
+        "request_id": "01JTESTREQUESTID0000000000", "provider": "anthropic",
+        "upstream_host": "api.anthropic.com", "model_requested": "claude-test-1",
+        "model_echo": "claude-test-1", "streamed": False, "status": 200,
+        "input_tokens": 11, "output_tokens": 7,
+        "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+        "body_sha256": hashlib.sha256(body).hexdigest(), "body_bytes": len(body)}
+    assert set(receipt) | {"ts"} == set(receipts.FIELDS)
     assert payload == contract.canonical_json({**receipt, "ts": ts})
     # the body is the upstream's, untouched
     assert json.loads(body)["usage"] == {"input_tokens": 11, "output_tokens": 7}
@@ -978,6 +996,12 @@ def test_no_receipt_without_usage_or_without_a_request_id(world):
     no_id = {k: v for k, v in headers.items() if k != "x-fugal-request-id"}
     status, got, _b = world.call(headers=no_id)
     assert status == 200 and "x-fugal-receipt" not in got
+    for epoch in (None, "", "-1", "+5", "1.0", "x", "1" * 17):
+        bad = {k: v for k, v in headers.items() if k != "x-fugal-epoch"}
+        if epoch is not None:
+            bad["x-fugal-epoch"] = epoch
+        status, got, _b = world.call(headers=bad)
+        assert status == 200 and "x-fugal-receipt" not in got, epoch
     world.upstream.respond = no_usage
     status, got, body = world.call(headers=headers)
     assert status == 200 and "x-fugal-receipt" not in got
@@ -1009,21 +1033,22 @@ def test_a_reply_larger_than_the_receipt_bound_is_still_delivered_whole(world, m
     ("gemini", {"modelVersion": "g", "usageMetadata": {
         "promptTokenCount": 7, "candidatesTokenCount": 8}}, ("g", 7, 8, 0, 0)),
     # Anthropic reports cached input outside input_tokens: it is added, and
-    # each cache count is also reported on its own
+    # each cache count is also reported on its own (read, then creation)
     ("anthropic", {"model": "m", "usage": {"input_tokens": 5, "output_tokens": 6,
                                            "cache_creation_input_tokens": 100,
                                            "cache_read_input_tokens": 1000}},
-     ("m", 1105, 6, 100, 1000)),
+     ("m", 1105, 6, 1000, 100)),
     ("anthropic", {"model": "m", "usage": {"input_tokens": 5, "output_tokens": 6,
                                            "cache_read_input_tokens": -1}}, None),
     # Gemini's tool-use prompt tokens are billed input
     ("gemini", {"modelVersion": "g", "usageMetadata": {
         "promptTokenCount": 7, "candidatesTokenCount": 8, "toolUsePromptTokenCount": 30,
-        "cachedContentTokenCount": 5}}, ("g", 37, 8, 0, 0)),
-    # OpenAI's cached tokens are inside prompt_tokens: not added again
+        "cachedContentTokenCount": 5}}, ("g", 37, 8, 5, 0)),
+    # OpenAI's cached tokens are inside prompt_tokens: not added again, and
+    # reported as the part of the input read from the cache
     ("openai", {"model": "m", "usage": {"prompt_tokens": 3, "completion_tokens": 4,
                                         "prompt_tokens_details": {"cached_tokens": 2}}},
-     ("m", 3, 4, 0, 0)),
+     ("m", 3, 4, 2, 0)),
     ("anthropic", {"model": "m", "usage": {"input_tokens": 5}}, None),
     ("anthropic", {"model": "m", "usage": {"input_tokens": -1, "output_tokens": 6}}, None),
     ("anthropic", {"model": "m", "usage": {"input_tokens": True, "output_tokens": 6}}, None),
@@ -1128,7 +1153,8 @@ def _headers_for(provider: str, model: str | None = None, key_of: str | None = N
             "x-fugal-slot": contract.slot_id(bytes.fromhex(NODE_SECRET),
                                              ALL_KEYS[key_of or provider][0]),
             "x-fugal-upstream-model": model, "x-fugal-request-id": "01JTESTREQUESTID0000000000",
-            "content-type": "application/json", "anthropic-version": "2023-06-01"}
+            "x-fugal-epoch": support.EPOCH, "content-type": "application/json",
+            "anthropic-version": "2023-06-01"}
 
 
 def _call_for(provider: str) -> tuple[str, dict]:
@@ -1464,7 +1490,7 @@ REASONING = {
                    "reasoning.enabled"},
     "cheaperinference": {"reasoning_effort", "reasoning.effort", "reasoning.max_tokens"},
 }
-CANNOT_CARRY_REASONING = {"chutes", "moonmath", "nearai", "otherreseller", "saygm"}
+CANNOT_CARRY_REASONING = {"chutes", "moonmath", "nearai", "otherreseller", "saygm", "venice"}
 
 
 def test_the_reasoning_allowlists_are_the_reviewed_ones():

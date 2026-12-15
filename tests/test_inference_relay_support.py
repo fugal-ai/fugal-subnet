@@ -33,6 +33,8 @@ ALICE = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
 ALICE_PUBKEY = "d43593c715fdd31c61141abd04a99fd6822c8558854ccde39a5684e7a56da27d"
 
 NODE_SECRET = "5ec2e7" + "ab" * 29
+# The gateway's billing epoch every test request names (x-fugal-epoch).
+EPOCH = "27050"
 PROVIDER_KEYS = {
     "anthropic": ["sk-ant-TESTKEY-anthropic-one", "sk-ant-TESTKEY-anthropic-two"],
     "openai": ["sk-TESTKEY-openai-one"],
@@ -253,8 +255,8 @@ class World:
                         slot: int = 0, **extra) -> dict:
         return {"x-fugal-node-key": NODE_SECRET, "x-fugal-provider": provider,
                 "x-fugal-slot": self.slot(provider, slot), "x-fugal-upstream-model": model,
-                "x-fugal-request-id": "01JTESTREQUESTID0000000000", "content-type":
-                "application/json", **extra}
+                "x-fugal-request-id": "01JTESTREQUESTID0000000000", "x-fugal-epoch": EPOCH,
+                "content-type": "application/json", **extra}
 
     def connect(self, timeout: float = 10) -> http.client.HTTPSConnection:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)

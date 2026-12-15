@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## Relay 2.0.0 - unreleased (relay image 3, not yet built or measured)
+
+Mechanism 1's relay (`fugal_subnet/inference/relay/`). Validators and router miners are not
+affected; the released relay image (image 2, `inference-image-v2026.12.01`) is unchanged
+until image 3 is built, measured on a live TD and published under its own signed tag.
+
+- **Receipts on streams.** A streamed reply now ends with one signed receipt event,
+  `fugal_relay_receipt`, written after the upstream's last byte; a whole JSON reply keeps its
+  two receipt headers. Addressed in relay 2.0: a streamed reply previously had no receipt.
+- **Receipt v2** (`fugal.inference.receipt/2`): the hotkey, the TD key, the gateway's billing
+  epoch (new request header `x-fugal-epoch`), the requested and echoed model, the cache read
+  and cache write parts of the input on every wire, and the sha256 and length of the body
+  bytes sent. Signed over a receipt domain prefix. No receipt without the request id and the
+  epoch header, without readable usage, or for a reply that does not end properly.
+- **Usage on streams.** A streamed OpenAI-wire chat request is sent with
+  `stream_options.include_usage: true`; a request that sets it otherwise is refused.
+- **Upstreams.** The shipped list is exactly `openrouter`, `saygm` and `venice` (new,
+  aggregator, with `venice_parameters.include_venice_system_prompt: false` forced). The other
+  rows stay in the reference list the request-path tests use.
+- `RELAY_VERSION` is `2.0.0`.
+
 ## [0.16.0] - TBD (validator-v0.16.0, protocol v5.5)
 
 Protocol v5.5 activates on finney at block 9,720,360 (epoch e00027001). Validators must

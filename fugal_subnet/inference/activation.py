@@ -125,6 +125,38 @@ def compiled_keys(table: Mapping) -> tuple[LedgerKey, ...]:
     return tuple(out)
 
 
+def rotated_keys(keys: tuple[LedgerKey, ...], rotation) -> tuple[LedgerKey, ...]:
+    """`keys` after the release's pinned rotation (config.INFERENCE_LEDGER_KEY_ROTATION):
+    the new key signs ledger epochs from `first_epoch`, the retired one through
+    `first_epoch + 1` (one epoch of overlap) and no later. A rotation whose
+    public key is still None is a placeholder and changes nothing. Raises
+    ValueError on anything that is not exactly the documented form."""
+    if rotation is None:
+        return keys
+    if not isinstance(rotation, Mapping) or set(rotation) != {"retire", "key_id", "public_key",
+                                                              "first_epoch"}:
+        raise ValueError("INFERENCE_LEDGER_KEY_ROTATION is not {retire, key_id, public_key, "
+                         "first_epoch}")
+    if rotation["public_key"] is None:
+        return keys
+    first = _epoch(rotation["first_epoch"], "the ledger key rotation's first_epoch")
+    held = {k.key_id: k for k in keys}
+    retire = held.get(rotation["retire"])
+    if retire is None:
+        raise ValueError(f"the ledger key rotation retires {rotation['retire']!r}, which is "
+                         "not pinned")
+    if rotation["key_id"] in held:
+        raise ValueError(f"the ledger key rotation's new key id {rotation['key_id']!r} is "
+                         "already pinned")
+    new = _key(rotation["key_id"], rotation["public_key"], first, None)
+    last = first + 1 if retire.last_epoch is None else min(retire.last_epoch, first + 1)
+    if last < retire.first_epoch:
+        raise ValueError("the ledger key rotation closes the retired key before it opens")
+    held[retire.key_id] = LedgerKey(retire.key_id, retire.public_key, retire.first_epoch, last)
+    held[new.key_id] = new
+    return tuple(held[k] for k in sorted(held))
+
+
 def environment_keys(text: str) -> tuple[LedgerKey, ...]:
     """`key_id=<64 hex>[:<first>[:<last>]][,...]` (another chain's rehearsal
     keys). Raises ValueError on anything else: a key that is not exactly a
@@ -159,6 +191,8 @@ class Shipped:
     forced_off: bool = False
     refused: tuple[str, ...] = ()     # a value that is not one: the epoch burns
     ignored: tuple[str, ...] = ()     # local values finney does not read
+    receipts_on_block: int | None = None
+    base_urls: tuple[str, ...] = ()   # every store, in the order tried (base_url last)
 
 
 def is_finney(genesis_hash: str | None, finney_genesis: str) -> bool:
@@ -202,6 +236,12 @@ def shipped(genesis_hash: str | None, cfg=None) -> Shipped:
     except ValueError as e:
         refused.append(f"INFERENCE_LEDGER_KEYS: {e}")
         keys = []
+    try:
+        keys = list(rotated_keys(tuple(keys), getattr(cfg, "INFERENCE_LEDGER_KEY_ROTATION", None)))
+    except ValueError as e:
+        refused.append(f"INFERENCE_LEDGER_KEYS: {e}")
+    receipts_env = str(getattr(cfg, "INFERENCE_RECEIPTS_ON_BLOCK_ENV", "") or "").strip()
+    primary_url = str(getattr(cfg, "FINNEY_INFERENCE_LEDGER_URL_PRIMARY", "") or "").strip()
     url_env = str(getattr(cfg, "INFERENCE_LEDGER_URL", "") or "").strip()
     keys_env = str(getattr(cfg, "INFERENCE_LEDGER_KEYS_ENV", "") or "").strip()
     on_env = str(getattr(cfg, "INFERENCE_LEDGER_ON_BLOCK_ENV", "") or "").strip()
@@ -213,6 +253,11 @@ def shipped(genesis_hash: str | None, cfg=None) -> Shipped:
         off = _block_value(cfg.FINNEY_INFERENCE_LEDGER_OFF_BLOCK,
                            "FINNEY_INFERENCE_LEDGER_OFF_BLOCK", refused)
         url = compiled_url
+        receipts_on = _block_value(getattr(cfg, "FINNEY_INFERENCE_RECEIPTS_ON_BLOCK", None),
+                                   "FINNEY_INFERENCE_RECEIPTS_ON_BLOCK", refused)
+        urls = tuple(dict.fromkeys(u for u in (primary_url, url) if u))
+        if receipts_env:
+            ignored.append("FUGAL_INFERENCE_RECEIPTS_ON_BLOCK")
         if scorer == LEDGER:
             ignored.append("FUGAL_INFERENCE_SCORER=ledger")
         for name, value in (("FUGAL_INFERENCE_LEDGER_URL", url_env if url_env != url else ""),
@@ -227,6 +272,8 @@ def shipped(genesis_hash: str | None, cfg=None) -> Shipped:
         if on is None and scorer == LEDGER and not on_env:
             on = 0
         url = url_env or compiled_url
+        receipts_on = _block_text(receipts_env, "FUGAL_INFERENCE_RECEIPTS_ON_BLOCK", refused)
+        urls = (url,) if url_env else tuple(dict.fromkeys(u for u in (primary_url, url) if u))
         try:
             held = {k.key_id for k in keys}
             keys += [k for k in environment_keys(keys_env) if k.key_id not in held]
@@ -234,7 +281,8 @@ def shipped(genesis_hash: str | None, cfg=None) -> Shipped:
             refused.append(f"FUGAL_INFERENCE_LEDGER_KEYS: {e}")
     return Shipped(finney=finney, on_block=on, off_block=off, base_url=url,
                    keys=tuple(sorted(keys, key=lambda k: k.key_id)),
-                   forced_off=scorer == BURN, refused=tuple(refused), ignored=tuple(ignored))
+                   forced_off=scorer == BURN, refused=tuple(refused), ignored=tuple(ignored),
+                   receipts_on_block=receipts_on, base_urls=urls)
 
 
 # ── the epoch's scorer ──────────────────────────────────────────────────────
@@ -251,6 +299,8 @@ class Selection:
     off_block: int | None = None
     base_url: str = ""
     keys: tuple[LedgerKey, ...] = ()
+    receipts: bool = False            # pay only receipt-backed dollars (and the outage window)
+    base_urls: tuple[str, ...] = ()
 
     @property
     def ledger(self) -> bool:
@@ -308,7 +358,8 @@ def select(*, epoch_index: int, boundary_block: int, blocks_per_epoch: int, data
     on, off, refusal = _blocks(data, view, epoch_index)
     if refusal is not None:
         return refusal
-    for name, block in (("activation", on), ("deactivation", off)):
+    for name, block in (("activation", on), ("deactivation", off),
+                        ("receipts", data.receipts_on_block)):
         if block is not None and block % bpe:
             return _burn(NOT_BOUNDARY, f"the {name} block {block} is not an epoch boundary "
                                        f"({bpe} blocks an epoch)", on, off)
@@ -319,6 +370,9 @@ def select(*, epoch_index: int, boundary_block: int, blocks_per_epoch: int, data
         return _burn(BEFORE_ACTIVATION, f"the ledger scorer is on from block {on}", on, off)
     if off is not None and boundary >= off:
         return _burn(DEACTIVATED, f"the ledger scorer is off from block {off}", on, off)
+    receipts = data.receipts_on_block is not None and boundary >= data.receipts_on_block
     return Selection(LEDGER, ACTIVE, f"the ledger scorer is on from block {on}"
-                     + (f" until block {off}" if off is not None else ""),
-                     on_block=on, off_block=off, base_url=data.base_url, keys=data.keys)
+                     + (f" until block {off}" if off is not None else "")
+                     + ("; receipts checked" if receipts else ""),
+                     on_block=on, off_block=off, base_url=data.base_url, keys=data.keys,
+                     receipts=receipts, base_urls=data.base_urls or (data.base_url,))

@@ -235,15 +235,33 @@ tags. A relay entry never goes into `FUGAL_TEE_MEASUREMENTS`, and a router
 miner entry never goes into the relay list. If one list held both, a relay
 image would verify as a router miner and a router miner image as a relay.
 
-**Who reads the relay list: the gateway, not validators.** A validator never
-checks a relay's attestation. The owner-run gateway does, and it reads the
-approved relay entries from a file, `FUGAL_GATEWAY_RELAY_APPROVED` (one
-`<base_measurement>:<compose_hash>` per line; blank lines and `#` comments
-are skipped), set in the gateway's environment. Validators need nothing for
-the relay list.
-The variable name `FUGAL_INFERENCE_TEE_MEASUREMENTS` belongs to this
-repository's own list module (`fugal_subnet/inference/approved.py`) and to the
-line the two scripts print; no validator or neuron code reads it.
+**Who reads the relay list: the gateway, and (from v0.17.0's receipts block)
+validators.** The owner-run gateway checks every relay's attestation before
+it sends traffic, reading the approved relay entries from a file,
+`FUGAL_GATEWAY_RELAY_APPROVED` (one `<base_measurement>:<compose_hash>` per
+line; blank lines and `#` comments are skipped), re-read live. From the
+receipts block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`), validators check the
+attestation of every relay key that signed a receipt in the epoch's ledger
+(`fugal_subnet/inference/attested.py`), against:
+
+- every pinned GCP base (`validator_setup.PINNED_BASE_MEASUREMENTS`: both
+  `f4be9383…aa427` and `19420d69…f10e`, the two firmware generations seen so
+  far) paired with every committed `deploy/relay/app-compose.frozen-*-<network>.json`;
+- plus their own `FUGAL_INFERENCE_TEE_MEASUREMENTS` (the `--list inference`
+  line of a signed `inference-image-v*` tag), so a new relay image is
+  approved without a validator release;
+- and the **firmware grace**: when Google rolls its TD firmware again, a
+  relay on the new base is accepted if its RTMR1 and RTMR2 (the dstack kernel
+  and image) are the pinned image's, its compose is approved, and its Google
+  vTPM quote verified and is bound to the TDX quote. Only MRTD and RTMR0 (the
+  cloud's firmware) may differ. The validator logs each grace acceptance; pin
+  the new base in the next release (`PINNED_BASE_MEASUREMENTS`) and add its
+  gateway line (`<new base>:<compose_hash>`) next to the old one.
+
+For the gateway, approve both bases: one line per base in
+`FUGAL_GATEWAY_RELAY_APPROVED` (run the publisher once per `--base`, or write
+the second line by hand from the same compose hash, and measure on a live TD
+the day of any release).
 
 The base is the same for both images (they boot the same dstack release); the
 compose hash is what tells them apart. Everything else is kept separate:
@@ -252,7 +270,7 @@ compose hash is what tells them apart. Everything else is kept separate:
 |---|---|---|
 | Signed tag | `image-v<date>` | `inference-image-v<date>` |
 | Line in the signed tag message | `approved-entry <network>: <entry>` | `approved-inference-entry <network>: <entry>` |
-| Where the entries go | Each validator's `FUGAL_TEE_MEASUREMENTS` | The gateway's `FUGAL_GATEWAY_RELAY_APPROVED` file (the scripts print the line as `FUGAL_INFERENCE_TEE_MEASUREMENTS=...`; no validator reads it) |
+| Where the entries go | Each validator's `FUGAL_TEE_MEASUREMENTS` | The gateway's `FUGAL_GATEWAY_RELAY_APPROVED` file and, from the receipts block, each validator's `FUGAL_INFERENCE_TEE_MEASUREMENTS` (on top of the pinned bases x committed relay composes) |
 | Frozen composes | `deploy/dstack/` | `deploy/relay/` |
 | Script selector | none (the default) | `--list inference` |
 

@@ -442,7 +442,9 @@ def _ledger_vector(subtensor, epoch: InferenceEpoch, current: int, deadline_bloc
         decision = ledger_scorer.decide(subtensor, epoch, current_block=current,
                                         deadline_block=deadline_block,
                                         base_url=selection.base_url, keys=selection.key_bytes(),
-                                        key_accepts=selection.accepts)
+                                        key_accepts=selection.accepts,
+                                        base_urls=getattr(selection, "base_urls", None) or None,
+                                        receipts=bool(getattr(selection, "receipts", False)))
         if decision.wait:
             wait = PENDING if decision.status == ledger_scorer.PENDING else DEFERRED
             return wait, [], [], decision.detail

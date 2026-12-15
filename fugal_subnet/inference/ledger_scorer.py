@@ -201,9 +201,7 @@ def uid_table(hotkeys_pinned, hotkeys_now) -> dict[str, int]:
     return {hotkey: uid for hotkey, uid in then.items() if now.get(hotkey) == uid}
 
 
-def score(ledger, reads: Reads, burn_uid: int) -> tuple[list[int], list[int], dict]:
-    """(uids, weights, report) for a verified ledger and this validator's own
-    chain reads. Pure. Raises BlockRefused, pool.PoolMismatch or Deferred."""
+def _check_reads(ledger, reads: Reads) -> None:
     from fugal_subnet.inference import pool
 
     check_blocks(ledger, reads.current_block, reads.blocks_per_epoch)
@@ -212,7 +210,19 @@ def score(ledger, reads: Reads, burn_uid: int) -> tuple[list[int], list[int], di
                            "ledger's hash")
     pool.check(ledger.summary, reads.pool)
 
-    by_hotkey = {h: e for h, e in ledger.earnings().items() if e > 0}
+
+def score(ledger, reads: Reads, burn_uid: int, earnings: Mapping[str, int] | None = None
+          ) -> tuple[list[int], list[int], dict]:
+    """(uids, weights, report) for a verified ledger and this validator's own
+    chain reads. Pure. Raises BlockRefused, pool.PoolMismatch or Deferred.
+
+    `earnings` (nanodollars by hotkey), when given, replaces the rows' own:
+    the receipt-backed dollars (receipts.backed), never more than the rows'.
+    The denominator is the ledger's either way, so what is not backed burns."""
+    _check_reads(ledger, reads)
+
+    source = ledger.earnings() if earnings is None else earnings
+    by_hotkey = {h: e for h, e in source.items() if e > 0}
     total = ledger.summary.total_earnings_ndollars
     denominator = max(ledger.summary.pool_ndollars, total)
     uid_of = uid_table(reads.hotkeys_pinned, reads.hotkeys_now)
@@ -228,6 +238,48 @@ def score(ledger, reads: Reads, burn_uid: int) -> tuple[list[int], list[int], di
         "denominator_ndollars": denominator, "hotkeys_earning": len(by_hotkey),
         "uids_paid": len(by_uid), "unregistered_ndollars": total - paid,
     }
+    if earnings is not None:
+        report["backed_ndollars"] = sum(by_hotkey.values())
+        report["unregistered_ndollars"] = sum(by_hotkey.values()) - paid
+    return uids, vector, report
+
+
+def score_combined(parts, burn_uid: int, primary_pool: int) -> tuple[list[int], list[int], dict]:
+    """(uids, weights, report) for more than one ledger in one epoch: the
+    outage window, where a ledger published too late for its own epoch is
+    paid in the next. `parts` is [(ledger, reads, backed earnings by hotkey)].
+    Each ledger is capped by its own pool,
+
+        c_k(hotkey) = backed_k(hotkey) * pool_k // max(pool_k, total_k)
+
+    and the vector is sum_k c_k by UID over max(primary_pool, sum of every c),
+    `primary_pool` being the pool of the newest ledger scored. Pure. Raises
+    what `score` raises."""
+    by_uid: dict[int, int] = {}
+    claimed = 0
+    report = {"ledgers": []}
+    for ledger, reads, backed_by_hotkey in parts:
+        _check_reads(ledger, reads)
+        pool_k = ledger.summary.pool_ndollars
+        cap = max(pool_k, ledger.summary.total_earnings_ndollars)
+        uid_of = uid_table(reads.hotkeys_pinned, reads.hotkeys_now)
+        for hotkey, amount in backed_by_hotkey.items():
+            if amount <= 0:
+                continue
+            c = amount * pool_k // cap if cap else 0
+            claimed += c
+            if hotkey in uid_of and c > 0:
+                by_uid[uid_of[hotkey]] = by_uid.get(uid_of[hotkey], 0) + c
+        report["ledgers"].append({"ledger_epoch": ledger.epoch_id,
+                                  "manifest_sha256": ledger.manifest_sha256,
+                                  "pool_ndollars": pool_k,
+                                  "total_earnings_ndollars": ledger.summary.total_earnings_ndollars})
+    if claimed and not by_uid:
+        raise Deferred("hotkeys earned and none holds a UID")
+    denominator = max(int(primary_pool), claimed)
+    uids, vector = weights(by_uid, denominator, burn_uid)
+    report.update({"denominator_ndollars": denominator, "claimed_ndollars": claimed,
+                   "uids_paid": len(by_uid)})
     return uids, vector, report
 
 
@@ -304,7 +356,8 @@ def read_chain(subtensor, ledger, *, netuid: int, current_block: int,
 
 
 def decide(subtensor, epoch, *, current_block: int, deadline_block: int, base_url=None,
-           keys=None, fetch=None, key_accepts=None) -> Decision:
+           keys=None, fetch=None, key_accepts=None, base_urls=None, receipts: bool = False,
+           fetch_bundle=None, relay_verdict=None) -> Decision:
     """Mechanism 1's vector for the validator's `epoch`, from the ledger of
     the epoch before it. Never raises: anything unforeseen is all-burn.
 
@@ -313,10 +366,19 @@ def decide(subtensor, epoch, *, current_block: int, deadline_block: int, base_ur
     ledger_epoch)`, when given, says whether the key that signed may sign for
     the ledger's epoch (`activation.Selection.accepts`); a ledger signed
     outside its key's window is refused (all-burn, `key_outside_window`).
+
+    `base_urls`, when given, are the stores tried in order (the first that
+    serves a ledger that verifies is used); `base_url` alone is one store.
+    With `receipts` (activation.Selection.receipts) only receipt-backed dollars
+    are paid and a late ledger is paid in the next epoch (`_receipts_step`);
+    `fetch_bundle` and `relay_verdict(doc, intermediates, hotkey, td_pubkey)`
+    default to `receipts.fetch` and `attested.verify`.
     """
     try:
-        return _decide(subtensor, epoch, int(current_block), int(deadline_block), base_url, keys,
-                       fetch, key_accepts)
+        if base_urls is None and base_url is not None:
+            base_urls = (base_url,)
+        return _decide(subtensor, epoch, int(current_block), int(deadline_block), base_urls, keys,
+                       fetch, key_accepts, receipts, fetch_bundle, relay_verdict)
     except Exception as e:  # noqa: BLE001 - a scorer that fails pays nobody
         try:
             return _burn(epoch, "scorer_error", f"{type(e).__name__}: {e}")
@@ -324,11 +386,51 @@ def decide(subtensor, epoch, *, current_block: int, deadline_block: int, base_ur
             raise RuntimeError("the ledger scorer could not form a vector") from None
 
 
-def _decide(subtensor, epoch, current_block, deadline_block, base_url, keys, fetch,
-            key_accepts=None) -> Decision:
+class _NoLedger(Exception):
+    """No store served a ledger that verifies: `status` is PENDING (try again)
+    or a refusal reason (burn)."""
+
+    def __init__(self, status: str, reason: str, detail: str):
+        super().__init__(detail)
+        self.status, self.reason, self.detail = status, reason, detail
+
+
+def _fetch_verified(stores, epoch_id: str, index: int, *, keys, netuid: int, fetch):
+    """(ledger, store) from the first store that serves a ledger of `index`
+    that verifies. Raises _NoLedger: a refusal when any store refused (the
+    first refusal), else "unavailable" when any store could not be read, else
+    "not published"."""
+    from fugal_subnet.benchmarks import slicer
+    from fugal_subnet.inference import artifact
+
+    refusal = unavailable = None
+    for store in stores:
+        try:
+            files = (fetch or artifact.fetch)(store, epoch_id)
+            ledger = artifact.verify(files, keys=keys, netuid=netuid, epoch_index=index,
+                                     epoch_id_of=slicer.epoch_id_for_block)
+        except artifact.NotPublished:
+            continue
+        except artifact.Unavailable as e:
+            unavailable = unavailable or str(e)
+            continue
+        except artifact.Refused as e:
+            refusal = refusal or e
+            continue
+        return ledger, store
+    if refusal is not None:
+        raise _NoLedger(WEIGHTS, refusal.reason, refusal.detail)
+    if unavailable is not None:
+        raise _NoLedger(PENDING, "store_unavailable",
+                        f"the ledger store could not be read ({unavailable})")
+    raise _NoLedger(PENDING, "not_published", f"the ledger of {epoch_id} is not published")
+
+
+def _decide(subtensor, epoch, current_block, deadline_block, base_urls, keys, fetch,
+            key_accepts=None, receipts=False, fetch_bundle=None, relay_verdict=None) -> Decision:
     from fugal_subnet import config
     from fugal_subnet.benchmarks import slicer
-    from fugal_subnet.inference import artifact, pool
+    from fugal_subnet.inference import pool
 
     netuid = int(epoch.netuid)
     blocks_per_epoch = slicer.blocks_per_epoch(config.EPOCH_INTERVAL)
@@ -341,18 +443,20 @@ def _decide(subtensor, epoch, current_block, deadline_block, base_url, keys, fet
     epoch_id = slicer.epoch_id_for_block(index)
     here = {"ledger_epoch": epoch_id}
 
-    if base_url is None or keys is None:
-        from fugal_subnet.inference import activation
+    if not base_urls or keys is None:
+        from fugal_subnet.inference import activation, artifact
 
         genesis = _genesis_hash(subtensor)
-        if base_url is None:
-            base_url = activation.shipped(genesis).base_url
+        if not base_urls:
+            data = activation.shipped(genesis)
+            base_urls = data.base_urls or (data.base_url,)
         if keys is None:
             keys = artifact.pinned_keys(genesis)
-    if not base_url or not keys:
+    base_urls = tuple(u for u in base_urls if u)
+    if not base_urls or not keys:
         return _burn(epoch, "not_configured", "the ledger scorer needs a store URL and a pinned "
                                               "signing key; this validator has "
-                                              f"{'a' if base_url else 'no'} URL and "
+                                              f"{'a' if base_urls else 'no'} URL and "
                                               f"{len(keys)} key(s)", here)
 
     past_cutoff = current_block >= deadline_block - CUTOFF_BLOCKS
@@ -363,19 +467,20 @@ def _decide(subtensor, epoch, current_block, deadline_block, base_url, keys, fet
                                         f"{deadline_block - CUTOFF_BLOCKS}) has passed", here)
         return Decision(status, f"{reason}: {detail}", report=dict(here))
 
-    try:
-        files = (fetch or artifact.fetch)(base_url, epoch_id)
-    except artifact.NotPublished:
-        return not_yet(PENDING, "not_published", f"the ledger of {epoch_id} is not published")
-    except artifact.Unavailable as e:
-        return not_yet(PENDING, "store_unavailable", f"the ledger store could not be read ({e})")
-    except artifact.Refused as e:
-        return _burn(epoch, e.reason, e.detail, here)
+    if receipts:
+        return _receipts_step(subtensor, epoch, current_block=current_block,
+                              deadline_block=deadline_block, past_cutoff=past_cutoff,
+                              base_urls=base_urls, keys=keys, fetch=fetch,
+                              key_accepts=key_accepts, fetch_bundle=fetch_bundle,
+                              relay_verdict=relay_verdict, not_yet=not_yet, here=here,
+                              blocks_per_epoch=blocks_per_epoch)
 
     try:
-        ledger = artifact.verify(files, keys=keys, netuid=netuid, epoch_index=index,
-                                 epoch_id_of=slicer.epoch_id_for_block)
-    except artifact.Refused as e:
+        ledger, _store = _fetch_verified(base_urls, epoch_id, index, keys=keys, netuid=netuid,
+                                         fetch=fetch)
+    except _NoLedger as e:
+        if e.status == PENDING:
+            return not_yet(PENDING, e.reason, e.detail)
         return _burn(epoch, e.reason, e.detail, here)
     if key_accepts is not None and not key_accepts(ledger.key_id, ledger.epoch_index):
         return _burn(epoch, "key_outside_window", f"key {ledger.key_id!r} does not sign for "
@@ -407,6 +512,231 @@ def _decide(subtensor, epoch, current_block, deadline_block, base_url, keys, fet
     return Decision(WEIGHTS, f"ledger {epoch_id}: {report['uids_paid']} UID(s) paid, "
                              f"{burn_weight} of {WEIGHT_TOTAL} to the burn UID",
                     tuple(uids), tuple(vector), report=report)
+
+
+# ── receipts and the outage window ──────────────────────────────────────────
+
+def late_cutoff(validator_epoch: int, blocks_per_epoch: int) -> int:
+    """The last block a ledger of `validator_epoch - 1` may be published at
+    and still count as on time: that epoch's cutoff (its weights deadline,
+    five blocks before the next boundary, less CUTOFF_BLOCKS). A ledger
+    published after it is paid in the next epoch instead."""
+    return (int(validator_epoch) + 1) * int(blocks_per_epoch) - 5 - CUTOFF_BLOCKS
+
+
+class _Wait(Exception):
+    def __init__(self, reason: str, detail: str):
+        super().__init__(detail)
+        self.reason, self.detail = reason, detail
+
+
+def _backed(subtensor, ledger, store, *, keys, past_cutoff: bool, fetch_bundle, relay_verdict
+            ) -> tuple[dict[str, int], dict]:
+    """The receipt-backed dollars of a verified ledger, by hotkey, and a
+    report. Raises _Wait while the bundle or a relay's collateral cannot be
+    read and the cutoff has not passed."""
+    from fugal_subnet.inference import artifact, receipts
+
+    report: dict = {}
+    try:
+        files = (fetch_bundle or receipts.fetch)(store, ledger.epoch_id)
+    except artifact.Unavailable as e:
+        if not past_cutoff:
+            raise _Wait("bundle_unavailable", f"the receipt bundle could not be read ({e})") \
+                from None
+        files, report["bundle"] = None, "unavailable at the cutoff"
+    except artifact.Refused as e:
+        files, report["bundle"] = None, f"refused ({e.reason})"
+    bundle = receipts.EMPTY
+    if files is None:
+        report.setdefault("bundle", "absent")
+    else:
+        try:
+            bundle = receipts.verify(files, ledger=ledger, keys=keys)
+            report["bundle"] = "verified"
+        except artifact.Refused as e:
+            report["bundle"] = f"refused ({e.reason}): {e.detail}"
+    if report["bundle"] != "verified":
+        logger.warning("Mechanism 1 ledger %s: receipt bundle %s; no dollar is receipt-backed",
+                       ledger.epoch_id, report["bundle"])
+
+    verdicts: dict[tuple[str, str], bool] = {}
+    waiting, grace = [], []
+    if relay_verdict is None:
+        relay_verdict = _default_relay_verdict(subtensor)
+    for hotkey, td in sorted(bundle.keys_used()):
+        doc = bundle.relays.get((hotkey, td))
+        if doc is None:
+            verdicts[(hotkey, td)] = False
+            continue
+        verdict = relay_verdict(doc.attestation_info, doc.tpm_intermediates, hotkey, td)
+        if getattr(verdict, "unverifiable", False):
+            waiting.append(f"{hotkey[:8]}/{td[:8]}: {verdict.reason}")
+        if getattr(verdict, "grace_base", ""):
+            grace.append(verdict.grace_base)
+            logger.warning("Mechanism 1: relay %s of %s accepted on unpinned cloud firmware "
+                           "(base %s); pin it in the next release", td[:16], hotkey,
+                           verdict.grace_base)
+        verdicts[(hotkey, td)] = bool(verdict.ok)
+    if waiting and not past_cutoff:
+        raise _Wait("relay_unverifiable", "; ".join(waiting))
+    by_hotkey, leaf_report = receipts.backed(ledger, bundle,
+                                             lambda h, t: verdicts.get((h, t), False))
+    report.update(leaf_report)
+    report["relay_keys"] = len(verdicts)
+    report["relay_keys_attested"] = sum(verdicts.values())
+    if grace:
+        report["firmware_grace_bases"] = sorted(set(grace))
+    return by_hotkey, report
+
+
+def _default_relay_verdict(subtensor):
+    from fugal_subnet import config
+    from fugal_subnet.inference import attested
+
+    finney = _genesis_hash(subtensor) in (None, str(config.FINNEY_GENESIS_HASH).lower())
+    approved = attested.approved_entries("finney" if finney else "test")
+
+    def verdict(doc, intermediates, hotkey, td):
+        return attested.verify(doc, intermediates, hotkey=hotkey, td_pubkey=td,
+                                   approved=approved, allow_mock=not finney)
+    return verdict
+
+
+def _receipts_step(subtensor, epoch, *, current_block, deadline_block, past_cutoff, base_urls,
+                   keys, fetch, key_accepts, fetch_bundle, relay_verdict, not_yet, here,
+                   blocks_per_epoch) -> Decision:
+    """The epoch's vector with receipts checked: the ledger of the epoch
+    before, plus the one before that if it was published too late for its own
+    epoch (late_cutoff), each paying only its receipt-backed dollars."""
+    from fugal_subnet.benchmarks import slicer
+    from fugal_subnet.inference import pool
+
+    netuid = int(epoch.netuid)
+    index = ledger_epoch(epoch.epoch_index)
+    epoch_id = slicer.epoch_id_for_block(index)
+
+    def accepted(ledger) -> bool:
+        return key_accepts is None or key_accepts(ledger.key_id, ledger.epoch_index)
+
+    primary = store = None
+    try:
+        primary, store = _fetch_verified(base_urls, epoch_id, index, keys=keys, netuid=netuid,
+                                         fetch=fetch)
+    except _NoLedger as e:
+        if e.status != PENDING:
+            return _burn(epoch, e.reason, e.detail, here)
+        if not past_cutoff:
+            return not_yet(PENDING, e.reason, e.detail)
+        missing = e
+    if primary is not None and not accepted(primary):
+        return _burn(epoch, "key_outside_window", f"key {primary.key_id!r} does not sign for "
+                                                  f"ledger epoch {primary.epoch_index}", here)
+    if primary is not None and primary.published_at_block > late_cutoff(epoch.epoch_index,
+                                                                         blocks_per_epoch):
+        # Published after this epoch's cutoff: the next epoch pays it, once.
+        missing = _NoLedger(PENDING, "published_late", f"ledger {epoch_id} was published at "
+                                                       f"block {primary.published_at_block}, "
+                                                       "after this epoch's cutoff; the next "
+                                                       "epoch pays it")
+        primary = None
+
+    parts = []
+    if primary is not None:
+        try:
+            check_blocks(primary, current_block, blocks_per_epoch)
+            reads = read_chain(subtensor, primary, netuid=netuid, current_block=current_block,
+                               blocks_per_epoch=blocks_per_epoch)
+        except BlockRefused as e:
+            return _burn(epoch, "wrong_block", str(e), here)
+        except pool.PoolUnavailable as e:
+            return _burn(epoch, "no_pool", str(e), here)
+        except Exception as e:  # noqa: BLE001 - a chain read that failed is "not just now"
+            return not_yet(PENDING, "chain_unavailable",
+                           f"a chain read failed ({type(e).__name__})")
+        try:
+            backed_primary, receipt_report = _backed(
+                subtensor, primary, store, keys=keys, past_cutoff=past_cutoff,
+                fetch_bundle=fetch_bundle, relay_verdict=relay_verdict)
+        except _Wait as e:
+            return not_yet(PENDING, e.reason, e.detail)
+        parts.append((primary, reads, backed_primary, receipt_report))
+
+    late = _late_part(subtensor, epoch, index - 1, current_block=current_block,
+                      base_urls=base_urls, keys=keys, fetch=fetch, accepted=accepted,
+                      fetch_bundle=fetch_bundle, relay_verdict=relay_verdict,
+                      blocks_per_epoch=blocks_per_epoch)
+    if late is not None:
+        parts.append(late)
+    if not parts:
+        return _burn(epoch, missing.reason, f"{missing.detail}; the cutoff (block "
+                                            f"{deadline_block - CUTOFF_BLOCKS}) has passed", here)
+
+    try:
+        if len(parts) == 1 and parts[0][0] is primary:
+            uids, vector, report = score(primary, parts[0][1], int(epoch.burn_uid),
+                                         earnings=parts[0][2])
+        else:
+            uids, vector, report = score_combined([(p[0], p[1], p[2]) for p in parts],
+                                                  int(epoch.burn_uid),
+                                                  parts[0][0].summary.pool_ndollars)
+            report["ledger_epoch"] = parts[0][0].epoch_id
+    except BlockRefused as e:
+        return _burn(epoch, "wrong_block", str(e), here)
+    except pool.PoolMismatch as e:
+        return _burn(epoch, "pool_mismatch", str(e), here)
+    except Deferred as e:
+        return not_yet(DEFERRED, "no_registered_earner", str(e))
+    report["receipts"] = {p[0].epoch_id: p[3] for p in parts}
+    if late is not None:
+        report["late_ledger"] = late[0].epoch_id
+    burn_weight = dict(zip(uids, vector)).get(int(epoch.burn_uid), 0)
+    logger.info("Mechanism 1 ledger %s scored with receipts: %s", report.get("ledger_epoch"),
+                report)
+    return Decision(WEIGHTS, f"ledger {report.get('ledger_epoch')} (receipts checked"
+                             + (f", late ledger {late[0].epoch_id} included" if late else "")
+                             + f"): {report['uids_paid']} UID(s) paid, {burn_weight} of "
+                             f"{WEIGHT_TOTAL} to the burn UID",
+                    tuple(uids), tuple(vector), report=report)
+
+
+def _late_part(subtensor, epoch, index: int, *, current_block, base_urls, keys, fetch, accepted,
+               fetch_bundle, relay_verdict, blocks_per_epoch):
+    """(ledger, reads, backed, report) of the ledger `index` (two epochs
+    back) when it was published after its own epoch's cutoff, so the epoch
+    before paid nothing for it; else None. Anything that fails leaves it out."""
+    from fugal_subnet.benchmarks import slicer
+
+    if index < 0:
+        return None
+    netuid = int(epoch.netuid)
+    try:
+        late, store = _fetch_verified(base_urls, slicer.epoch_id_for_block(index), index,
+                                      keys=keys, netuid=netuid, fetch=fetch)
+    except _NoLedger:
+        return None
+    except Exception as e:  # noqa: BLE001 - the late ledger is optional
+        logger.info("Mechanism 1: the ledger two epochs back was not read (%s)",
+                    type(e).__name__)
+        return None
+    if late.published_at_block <= late_cutoff(int(epoch.epoch_index) - 1, blocks_per_epoch):
+        return None                      # on time: the epoch before scored it
+    if not accepted(late):
+        return None
+    try:
+        check_blocks(late, current_block, blocks_per_epoch)
+        reads = read_chain(subtensor, late, netuid=netuid, current_block=current_block,
+                           blocks_per_epoch=blocks_per_epoch)
+        backed_late, receipt_report = _backed(subtensor, late, store, keys=keys,
+                                              past_cutoff=True, fetch_bundle=fetch_bundle,
+                                              relay_verdict=relay_verdict)
+    except Exception as e:  # noqa: BLE001 - the late ledger is optional
+        logger.warning("Mechanism 1: late ledger %s left out (%s: %s)", late.epoch_id,
+                       type(e).__name__, e)
+        return None
+    logger.info("Mechanism 1: ledger %s was published late (block %s); paid this epoch",
+                late.epoch_id, late.published_at_block)
+    return late, reads, backed_late, receipt_report
 
 
 def _genesis_hash(subtensor) -> str | None:

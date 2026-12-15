@@ -710,7 +710,11 @@ _MECH1_NAMES: dict[str, tuple[str, ...]] = {
         # another chain's blocks (inference/activation.py; INVARIANTS.md, M5)
         "FINNEY_INFERENCE_LEDGER_ON_BLOCK", "FINNEY_INFERENCE_LEDGER_OFF_BLOCK",
         "FINNEY_INFERENCE_LEDGER_URL", "INFERENCE_LEDGER_ON_BLOCK_ENV",
-        "INFERENCE_LEDGER_OFF_BLOCK_ENV"),
+        "INFERENCE_LEDGER_OFF_BLOCK_ENV",
+        # v0.17.0: the store read first, the receipts block (finney's and
+        # another chain's), the pinned ledger key rotation
+        "FINNEY_INFERENCE_LEDGER_URL_PRIMARY", "FINNEY_INFERENCE_RECEIPTS_ON_BLOCK",
+        "INFERENCE_RECEIPTS_ON_BLOCK_ENV", "INFERENCE_LEDGER_KEY_ROTATION"),
     "fugal_subnet.inference.mech1": (
         "INFERENCE_MECHID", "STORAGE_INDEX_STRIDE", "BLOCK_TIME_S",
         "SET", "ALREADY_SET", "SINGLE_MECHANISM", "DISABLED", "RATE_LIMITED", "PAST_DEADLINE",
@@ -754,6 +758,20 @@ _MECH1_NAMES: dict[str, tuple[str, ...]] = {
         "WEIGHT_TOTAL", "LEDGER_EPOCH_LAG", "CUTOFF_BLOCKS", "WEIGHTS", "PENDING", "DEFERRED",
         # the selective metagraph's hotkey field (the UID table)
         "HOTKEYS_FIELD"),
+    # v0.17.0: the receipt bundle (file names, schema ids, caps, field sets,
+    # the receipt's signing domain) and the relay attestation check (its
+    # domain, the pinned dstack image registers, the verdict cache).
+    "fugal_subnet.inference.receipts": (
+        "RECEIPTS", "RELAYS", "RECEIPTS_MANIFEST", "RECEIPTS_SIGNATURE", "SCHEMA_RECEIPT",
+        "SCHEMA_LEAF", "SCHEMA_RELAY", "SCHEMA_RECEIPTS_MANIFEST", "SCHEMA_ATTESTATION",
+        "RECEIPT_DOMAIN", "RELAY_MAJOR", "MAX_RECEIPTS_BYTES", "MAX_LEAVES", "MAX_LEAF_BYTES",
+        "MAX_RELAYS_BYTES", "MAX_RELAYS", "MAX_RELAY_LINE_BYTES", "MAX_RECEIPTS_MANIFEST_BYTES",
+        "MAX_RECEIPTS_SIGNATURE_BYTES", "MAX_TOKENS", "LEAF_FIELDS", "RELAY_FIELDS",
+        "MANIFEST_FIELDS", "MINER_FIELDS", "RECEIPT_TOKENS", "RECEIPT_FIELDS", "EMPTY",
+        "_HEX64", "_REQUEST_ID", "_VERSION"),
+    "fugal_subnet.inference.attested": (
+        "DOMAIN", "SCHEMA_ATTESTATION", "RELAY_MAJOR", "PINNED_IMAGE_RTMRS", "_HEX64", "_FROZEN",
+        "_VERSION", "CACHE_TTL_S", "_CACHE"),
 }
 for _module, _names in _MECH1_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _MECH1_ONLY))
@@ -906,7 +924,8 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # v5.1.1 block, registered by consensus_v5)
     # and (v0.13.0) POOL_V5_URL (where the stored v5 pool is downloaded from:
     # operational, verified against the pinned manifests; v5 only)
-    "fugal_subnet.config": ("5d5d015b8e3b2091", "2b9b61905b4c5c4f"),  # v0.16.0: FINNEY_V5_5_BLOCK, ANSWER_BUDGET_V5_5, EXAM_CALLS_PER_HOTKEY_V5_5, ROUTING_BACKBONE_V2_AT_V5_5 (v5 only), BACKBONE_MODEL_V2 (operational)
+    # v0.16.0: FINNEY_V5_5_BLOCK, ANSWER_BUDGET_V5_5, EXAM_CALLS_PER_HOTKEY_V5_5, ROUTING_BACKBONE_V2_AT_V5_5 (v5 only), BACKBONE_MODEL_V2 (operational)
+    "fugal_subnet.config": ("dbf0ae8790c80bec", "2b9b61905b4c5c4f"),  # v0.17.0: FINNEY_INFERENCE_LEDGER_URL_PRIMARY, FINNEY_INFERENCE_RECEIPTS_ON_BLOCK, INFERENCE_RECEIPTS_ON_BLOCK_ENV, INFERENCE_LEDGER_KEY_ROTATION (mechanism 1 only)
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
@@ -946,6 +965,9 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and _REPORTED (the ignored local values already logged; telemetry)
     "fugal_subnet.inference.mech1": ("ad0e53b382bb67e1", "4f53cda18c2baa0c"),
     "fugal_subnet.inference.pool": ("4b7642089b77372a", "4f53cda18c2baa0c"),
+    # v0.17.0: the receipt bundle and the relay attestation check (mechanism 1 only)
+    "fugal_subnet.inference.receipts": ("367a9a3c2afc8114", "4f53cda18c2baa0c"),
+    "fugal_subnet.inference.attested": ("7ced7c2a7dc3b7eb", "4f53cda18c2baa0c"),
     "fugal_subnet.join_step": ("2c5665a618be04e3", "4f53cda18c2baa0c"),
     "fugal_subnet.labels_v4": ("732ff1197514ee96", "4f53cda18c2baa0c"),
     "fugal_subnet.logging_setup": ("5589929081090786", "4f53cda18c2baa0c"),

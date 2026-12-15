@@ -1579,6 +1579,21 @@ FINNEY_INFERENCE_LEDGER_OFF_BLOCK: int | None = None
 # Release 0.10.0: a directory on the gateway's host served by the site's
 # reverse proxy (validators read https://fugalai.com/ledger/inference/v1/<epoch id>/).
 FINNEY_INFERENCE_LEDGER_URL: str | None = "https://fugalai.com/ledger"
+# Release 0.17.0: the store read first, the gateway's own API host (the same
+# bytes; FINNEY_INFERENCE_LEDGER_URL above stays the fallback, and the store a
+# validator on an earlier release reads). Stores are tried in this order and
+# the first that serves a ledger that verifies is used; a ledger is believed
+# for its signature, never for its URL. None: only the URL above.
+FINNEY_INFERENCE_LEDGER_URL_PRIMARY: str | None = "https://api.fugalai.com/ledger"
+# Release 0.17.0: from this block (an epoch boundary; None: not scheduled) a
+# miner is paid only for the ledger dollars that receipts signed inside its
+# attested relay back (relay 2.0; inference/receipts.py), and a ledger
+# published too late for its epoch is paid in the next one, under its own pool
+# (the outage window; inference/ledger_scorer.py). Before it nothing changes.
+# When every receipt is valid the vector is the one a validator on an earlier
+# release computes. Another chain sets it with FUGAL_INFERENCE_RECEIPTS_ON_BLOCK.
+FINNEY_INFERENCE_RECEIPTS_ON_BLOCK: int | None = None
+INFERENCE_RECEIPTS_ON_BLOCK_ENV = os.getenv("FUGAL_INFERENCE_RECEIPTS_ON_BLOCK", "").strip()
 # Another chain's store, and its blocks (digits; refused by name otherwise).
 # Ignored on finney, and when the chain's genesis hash cannot be read.
 INFERENCE_LEDGER_URL = os.getenv("FUGAL_INFERENCE_LEDGER_URL", "").strip()
@@ -1601,6 +1616,21 @@ INFERENCE_LEDGER_KEYS: dict[str, dict] = {
         "public_key": "35820dc6c639db27b0e0825fc99ce7e0d20940f040cbfd2d73ef0a7cfa847cb5",
         "first_epoch": 26744,
     },
+}
+# The next ledger signing key, pinned with the ledger epoch it takes over at.
+# The new key signs ledger epochs from first_epoch (for a switch at block B,
+# B // 360 - 1: the first ledger scored from B); the retired key keeps
+# signing through first_epoch + 1, one epoch of overlap after the switch, and
+# is then closed (activation.rotated_keys). Until the key is made offline and its
+# public half written here, public_key is None and nothing rotates: the
+# entry is a placeholder and the retired key stays the only key. Rotate only
+# once most validator stake runs a release that pins the new key: an earlier
+# release never trusts it.
+INFERENCE_LEDGER_KEY_ROTATION: dict | None = {
+    "retire": "a45aa4d1e8aeb43d",
+    "key_id": "next-ledger-key",
+    "public_key": None,          # PLACEHOLDER: the key is made offline later
+    "first_epoch": None,
 }
 # Off finney only (a local chain's rehearsal signs its own ledger):
 # "key_id=<64 hex>[:<first epoch>[:<last epoch>]][,...]". On finney, and when
@@ -1875,6 +1905,9 @@ CONSENSUS_ENV_INPUTS_MECH1 = (
     # and _OFF_BLOCK, and ignores these; inference/activation.py).
     "FUGAL_INFERENCE_LEDGER_ON_BLOCK",
     "FUGAL_INFERENCE_LEDGER_OFF_BLOCK",
+    # Off finney only: another chain's receipts activation block (finney
+    # compiles FINNEY_INFERENCE_RECEIPTS_ON_BLOCK and ignores this).
+    "FUGAL_INFERENCE_RECEIPTS_ON_BLOCK",
 )
 
 # Mechanism 1's operational variables, in a list of their own for the same

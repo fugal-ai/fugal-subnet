@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.17.0] - TBD (validator-v0.17.0, mechanism 1 receipts)
+
+Mechanism 1 only: nothing of mechanism 0 changes, and no mechanism-0 digest moves.
+`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK` ships as None (off); the release that sets it names the
+block. Before the block every epoch is scored exactly as in 0.16.0.
+
+- **Receipt-backed pay.** From the block a miner is paid only for the ledger dollars that
+  per-request receipts, signed inside its attested relay (relay 2.0), back. The receipts
+  come in a bundle published beside the ledger, signed by the ledger's key, with one Merkle
+  root per miner so a miner can check its own requests. The validator verifies each relay
+  key's attestation (`inference/attested.py`) and each receipt (`inference/receipts.py`).
+  When every receipt is valid the vector is exactly the 0.16.0 vector; receipt-less or
+  bad-receipt dollars burn.
+- **Outage window.** From the block a ledger published after its epoch's cutoff is paid
+  once, in the next epoch, under its own pool, instead of burning.
+- **Relay approved list for validators.** Both known GCP bases (`f4be9383…`, `19420d69…`)
+  paired with the committed relay composes, plus `FUGAL_INFERENCE_TEE_MEASUREMENTS`, plus a
+  grace for a future GCP firmware roll that keeps the dstack image registers.
+- **Ledger store.** `https://api.fugalai.com/ledger` is read first, `https://fugalai.com/ledger`
+  as the fallback (the store earlier releases read).
+- **Ledger key rotation, pinned by constant.** `INFERENCE_LEDGER_KEY_ROTATION` names the next
+  key and the ledger epoch it takes over at; the retired key keeps one epoch of overlap. Its
+  public key is a placeholder (None) in this release, so nothing rotates yet.
+
 ## [0.16.0] - TBD (validator-v0.16.0, protocol v5.5)
 
 Protocol v5.5 activates on finney at block 9,720,360 (epoch e00027001). Validators must

@@ -705,7 +705,7 @@ def _h(provider: str, model: str, key: str, **extra) -> dict:
     return {"x-fugal-node-key": NODE_SECRET, "x-fugal-provider": provider,
             "x-fugal-slot": contract.slot_id(bytes.fromhex(NODE_SECRET), key),
             "x-fugal-upstream-model": model, "x-fugal-request-id": "01JTESTREQUESTID0000000000",
-            "content-type": "application/json", **extra}
+            "x-fugal-epoch": "27050", "content-type": "application/json", **extra}
 
 
 def _err(body: bytes) -> str:

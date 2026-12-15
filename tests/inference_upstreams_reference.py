@@ -31,8 +31,15 @@ R1_PROVIDERS = ("anthropic", "openai", "google", "openrouter")
 # SayGM and Cheaper Inference, each of which passed a real request through a
 # real attested relay running image 2 (2026-11-30 UTC). Order is the reference
 # list's, which is the shipped file's.
-RELEASE_PROVIDERS = ("anthropic", "openai", "google", "engy", "chutes", "openrouter",
-                     "cheaperinference", "saygm")
+R2_PROVIDERS = ("anthropic", "openai", "google", "engy", "chutes", "openrouter",
+                "cheaperinference", "saygm")
+
+# Relay 2.0 (image 3, owner decision 2026-12-14): exactly OpenRouter, SayGM
+# and Venice. Every other provider is dropped from the shipped list; its row
+# stays in the reference list, and its code path stays tested. Venice's row
+# is new in the reference list; it still needs its own real request through a
+# real attested relay before image 3 is released.
+RELEASE_PROVIDERS = ("openrouter", "saygm", "venice")
 
 
 def load_reference() -> dict[str, upstreams.Upstream]:

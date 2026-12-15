@@ -7,6 +7,16 @@ the status of each entry: where its API facts come from, what has and has not
 been checked, and what was left out. It is not part of the image, so it can be
 corrected without a new image; the list itself cannot.
 
+> **Relay 2.0 (image 3, in this checkout, not yet built or measured) ships
+> three entries: `openrouter`, `saygm` and `venice`** (owner decision
+> 2026-12-14). Every other provider is dropped from the shipped list; its row
+> stays in the reference list. `venice` is new: Venice's OpenAI-compatible API
+> at `api.venice.ai/api/v1/chat/completions`, class `aggregator`, with
+> `venice_parameters: {"include_venice_system_prompt": false}` forced whole
+> on every request (the same rule the gateway applies to its own Venice
+> calls). It needs its own real request through a real attested relay before
+> image 3 is released.
+>
 > **Relay image 2 (`inference-image-v2026.12.01`) ships eight entries:**
 > image 1's four (`anthropic`, `openai`, `google`, `openrouter`) and
 > `engy`, `chutes`, `saygm` (marketplace) and `cheaperinference` (reseller).
@@ -111,6 +121,7 @@ and path?
 | `openrouter` | marketplace | `openrouter.ai` | `/api/v1/chat/completions` | bearer | openai | untested. **Class changed from `aggregator`**: behind a miner it is the miner's own keys and account configuration (its own provider keys, presets, routing settings) behind one API. Replies served with the account's own provider key are refused (below); `preset`, `models`, `route` and `@preset/` model ids refused; `provider.data_collection: "deny"` forced | https://openrouter.ai/docs/api/reference/overview, https://openrouter.ai/docs/guides/overview/auth/byok |
 | `cheaperinference` | reseller | `api.cheaperinference.com` | `/v1/chat/completions` | bearer | openai | untested; ZDR forced | https://www.cheaperinference.com/docs |
 | `saygm` | marketplace | `api.saygm.com` | `/v1/chat/completions` | bearer | openai | untested; miners' own provider keys behind one routing gateway | https://docs.saygm.com/api/overview/, https://docs.saygm.com/mining/overview/ |
+| `venice` | aggregator | `api.venice.ai` | `/api/v1/chat/completions` | bearer | openai | relay 2.0; untested through a relay; `venice_parameters.include_venice_system_prompt: false` forced (the object forced whole); no reasoning settings forwarded | the gateway's own Venice supplier entry (base URL `https://api.venice.ai/api/v1`, OpenAI wire) |
 
 ## Vertex AI: a host that names a region
 
@@ -391,8 +402,19 @@ checks to it at the gateway.
 
 ## Receipts and cached input
 
-`input_tokens` in a receipt is the whole billable input and two counts are
-reported beside it (`receipt.py`; test
+Relay 2.0 receipts (schema `fugal.inference.receipt/2`, `receipt.py`) are
+signed over the domain `fugal-inference-receipt/2\n` and the payload, and
+carry the hotkey, the TD key, the gateway's epoch (`x-fugal-epoch`), the
+requested and echoed model, whether the reply was streamed, and the sha256
+and length of the body bytes sent. A streamed reply's receipt is the last SSE
+event (`fugal_relay_receipt`); an upstream event of that name is dropped.
+The relay adds `stream_options.include_usage: true` to a streamed
+OpenAI-wire chat request (a request that sets it to anything else is
+refused), so the stream ends with a usage chunk to sign.
+
+`input_tokens` in a receipt is the whole billable input, cache reads and
+writes included, and two counts are reported beside it: the part read from
+the cache and the part written to it (test
 `test_usage_is_read_per_wire_shape_or_not_at_all`):
 
 - Anthropic wire (`anthropic`, `bedrock`, `vertex_anthropic`):
@@ -411,8 +433,12 @@ reported beside it (`receipt.py`; test
   not charged as input tokens", so the receipt over-counts such a request;
   the gateway should not enable search grounding on miner routes. Output is
   `candidatesTokenCount` + `thoughtsTokenCount`.
-- OpenAI-shaped: cached tokens are inside `prompt_tokens`; the two cache
-  counts are 0.
+- OpenAI-shaped: cached tokens are inside `prompt_tokens`; the cache read
+  count is `prompt_tokens_details.cached_tokens` (or
+  `input_tokens_details.cached_tokens`) and the cache write count
+  `prompt_tokens_details.cache_write_tokens`, each 0 when absent.
+- Gemini: the cache read count is `cachedContentTokenCount`, inside
+  `promptTokenCount`.
 
 ## Customers' own models on shared hosts
 

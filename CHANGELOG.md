@@ -21,13 +21,39 @@ block. Before the block every epoch is scored exactly as in 0.16.0.
   `19420d69…`) paired with the committed relay composes the release states are relay major 2
   (`attested.RELAY_COMPOSE_VERSIONS`), plus a grace for a future GCP firmware roll that keeps
   the dstack image registers. On finney no variable adds to it. The release check refuses a
-  receipts block without a major-2 finney relay compose (none is committed yet: image 3 is
-  frozen in the release that sets the block).
+  receipts block without a major-2 finney relay compose; image 3's
+  (`app-compose.frozen-2026-12-15-finney.json`, relay 2.0.0) is the one this release lists.
 - **Ledger store.** `https://api.fugalai.com/ledger` is read first, `https://fugalai.com/ledger`
   as the fallback (the store earlier releases read).
 - **Ledger key rotation, pinned by constant.** `INFERENCE_LEDGER_KEY_ROTATION` names the next
   key and the ledger epoch it takes over at; the retired key keeps one epoch of overlap. Its
   public key is a placeholder (None) in this release, so nothing rotates yet.
+
+## Relay 2.0.0 - unreleased (relay image 3, not yet built or measured)
+
+Mechanism 1's relay (`fugal_subnet/inference/relay/`). Validators and router miners are not
+affected; the released relay image (image 2, `inference-image-v2026.12.01`) is unchanged
+until image 3 is built, measured on a live TD and published under its own signed tag.
+
+- **Receipts on streams.** A streamed reply now ends with one signed receipt event,
+  `fugal_relay_receipt`, written after the upstream's last byte; a whole JSON reply keeps its
+  two receipt headers. Addressed in relay 2.0: a streamed reply previously had no receipt.
+- **Receipt v2** (`fugal.inference.receipt/2`): the hotkey, the TD key, the gateway's billing
+  epoch (new request header `x-fugal-epoch`), the requested and echoed model, the cache read
+  and cache write parts of the input on every wire, and the sha256 and length of the body
+  bytes sent. Signed over a receipt domain prefix. No receipt without the request id and the
+  epoch header, without readable usage, or for a reply that does not end properly.
+- **Usage on streams.** A streamed OpenAI-wire chat request is sent with
+  `stream_options.include_usage: true`; a request that sets it otherwise is refused.
+- **Upstreams.** The shipped list is exactly `openrouter`, `saygm` and `venice` (new,
+  aggregator, with `venice_parameters.include_venice_system_prompt: false` forced). The other
+  rows stay in the reference list the request-path tests use.
+- `RELAY_VERSION` is `2.0.0`.
+- **Image 3 built and measured (2026-12-15).** Image
+  `ghcr.io/fugal-ai/fugal-inference-relay@sha256:08e3d9fd1726eacd7bad3d50e7f4303ef607053cd080de70aecb8900390ddd8f`,
+  built from `339d1e0`; frozen compose `deploy/relay/app-compose.frozen-2026-12-15-finney.json`
+  (compose hash `a4264d9051e413ffa6aca8d2c31f527cfc4fae0985465223b575812b551dd018`), measured on a
+  live GCP TD on pinned base `f4be9383…a427`. Not yet published under a signed tag.
 
 ## [0.16.0] - TBD (validator-v0.16.0, protocol v5.5)
 

@@ -30,6 +30,28 @@ VECTOR = {
     },
 }
 
+# The relay 2.0 receipt vector (fugal.inference.receipt/2), shared with the
+# gateway and the validator's receipt check: an ed25519 TD key from a fixed
+# seed, the canonical payload, and the signature over the receipt domain and
+# the payload. Ed25519 is deterministic, so every side reproduces it.
+RECEIPT_VECTOR = {
+    "td_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "td_pubkey": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "stream_body": b'data: {"model":"m-echo","usage":{"prompt_tokens":120,'
+                   b'"completion_tokens":9}}\n\n',
+    "payload": (
+        '{"body_bytes":78,"body_sha256":"7b47305cf3dbd9ed0d56d4126ab6be214c0f34cc1a9ed99e0db2e'
+        'bd4a471fa0e","cache_creation_input_tokens":0,"cache_read_input_tokens":100,'
+        '"epoch_index":27050,"hotkey":"5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",'
+        '"input_tokens":120,"model_echo":"m-echo","model_requested":"m-test",'
+        '"output_tokens":9,"provider":"venice","relay_version":"2.0.0",'
+        '"request_id":"01JTESTREQUESTID0000000000","schema":"fugal.inference.receipt/2",'
+        '"status":200,"streamed":true,"td_pubkey":"03a107bff3ce10be1d70dd18e74bc09967e4d630'
+        '9ba50d5f1ddc8664125531b8","ts":1765756800,"upstream_host":"api.venice.ai"}'),
+    "signature_b64": "Nrxsfyft0koDvpJtFC+VFkuzJ+lJowp4x3aG6zPrbw4D5YfzE9H4nVXoSGSJ2cmMRuPBOFejx"
+                     "CIZp8Nsok30AQ==",
+}
+
 # The schema files are copies of the gateway's. Changing one is a change
 # to the contract: it is made there first, copied here, and re-pinned.
 SCHEMA_SHA256 = {
@@ -90,9 +112,46 @@ def test_header_names_and_paths_are_the_contracts():
     assert (contract.DOMAIN, contract.ATTESTATION_PATH, contract.HEALTH_PATH) == (
         b"fugal-inference/1", "/attestation/info", "/healthz")
     assert [contract.H_NODE_KEY, contract.H_PROVIDER, contract.H_SLOT, contract.H_REQUEST_ID,
-            contract.H_UPSTREAM_MODEL, contract.H_RECEIPT] == [
+            contract.H_UPSTREAM_MODEL, contract.H_RECEIPT, contract.H_RECEIPT_PAYLOAD,
+            contract.H_EPOCH] == [
         "x-fugal-node-key", "x-fugal-provider", "x-fugal-slot", "x-fugal-request-id",
-        "x-fugal-upstream-model", "x-fugal-receipt"]
+        "x-fugal-upstream-model", "x-fugal-receipt", "x-fugal-receipt-payload",
+        "x-fugal-epoch"]
+    assert contract.RECEIPT_EVENT_NAME == b"fugal_relay_receipt"
+    assert contract.SCHEMA_RECEIPT == "fugal.inference.receipt/2"
+
+
+def test_the_v2_receipt_reproduces_the_shared_vector():
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+        Ed25519PublicKey,
+    )
+
+    from fugal_subnet.inference.relay import receipt
+
+    v = RECEIPT_VECTOR
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(v["td_seed"]))
+    assert key.public_key().public_bytes_raw().hex() == v["td_pubkey"]
+    payload = receipt.build(
+        hotkey=ALICE, td_pubkey=v["td_pubkey"], epoch_index=27050,
+        request_id="01JTESTREQUESTID0000000000", provider="venice",
+        upstream_host="api.venice.ai", model_requested="m-test", model_echo="m-echo",
+        streamed=True, input_tokens=120, output_tokens=9, cache_read_input_tokens=100,
+        cache_creation_input_tokens=0, body_sha256=hashlib.sha256(v["stream_body"]).hexdigest(),
+        body_bytes=len(v["stream_body"]), relay_version="2.0.0", ts=1765756800)
+    assert payload == v["payload"].encode()
+    signature = key.sign(b"fugal-inference-receipt/2\n" + payload)
+    assert base64.b64encode(signature).decode() == v["signature_b64"]
+    Ed25519PublicKey.from_public_bytes(bytes.fromhex(v["td_pubkey"])).verify(
+        signature, receipt.message(payload))
+    # the stream event that carries it, after a stream that ended an event
+    event = receipt.stream_event(payload, signature, b"\n\n")
+    assert event == (b"event: fugal_relay_receipt\ndata: "
+                     + contract.canonical_json({"payload": base64.b64encode(payload).decode(),
+                                                "signature": v["signature_b64"]}) + b"\n\n")
+    assert receipt.stream_event(payload, signature, b"]}") == b"\n" + event
 
 
 def test_canonical_json_is_sorted_compact_and_not_ascii_escaped():

@@ -25,14 +25,20 @@ H_PROVIDER = "x-fugal-provider"              # which measured upstream to call
 H_SLOT = "x-fugal-slot"                      # which of the miner's keys for it
 H_REQUEST_ID = "x-fugal-request-id"          # the gateway's id, echoed in the receipt
 H_UPSTREAM_MODEL = "x-fugal-upstream-model"  # the model the upstream must be asked for
+H_EPOCH = "x-fugal-epoch"                    # the gateway's billing epoch, echoed in the receipt
 
-# Response header: base64 ed25519 signature by the TD key over the canonical
-# JSON of the receipt (receipt.py).
+# Response header: base64 ed25519 signature by the TD key over the receipt
+# domain and the canonical JSON of the receipt (receipt.py).
 H_RECEIPT = "x-fugal-receipt"
 # The exact bytes that signature covers, base64. Not in the gateway's header
 # list: without them a verifier cannot rebuild the receipt, since `ts` is the
 # relay's own clock.
 H_RECEIPT_PAYLOAD = "x-fugal-receipt-payload"
+
+# The SSE event that carries a stream's receipt, written by the relay after
+# the upstream's last byte. Reserved like the cut event: an upstream's own
+# event of this name never reaches the gateway.
+RECEIPT_EVENT_NAME = b"fugal_relay_receipt"
 
 ATTESTATION_PATH = "/attestation/info"       # GET ?nonce=<hex>; no node key
 HEALTH_PATH = "/healthz"
@@ -42,6 +48,7 @@ SCHEMA_UPSTREAMS = "fugal.inference.upstreams/1"
 SCHEMA_WORKER = "fugal.inference.worker/1"
 SCHEMA_OFFER = "fugal.inference.offer/1"
 SCHEMA_OFFER_WITHDRAWAL = "fugal.inference.offer_withdrawal/1"
+SCHEMA_RECEIPT = "fugal.inference.receipt/2"
 
 # The two shapes of an attestation document's `attestation` member.
 KIND_TDX = "tdx"

@@ -5,14 +5,25 @@ confidential VM that holds the miner's own model-provider API keys, takes
 requests only from the gateway, and forwards each to one host of a fixed list
 that ships inside the image. Code: `fugal_subnet/inference/relay/`.
 
-> **STATUS: RELAY IMAGE 2, MEASURED ON REAL TDX (2026-11-30).**
-> Image `ghcr.io/fugal-ai/fugal-inference-relay@sha256:51b413534edc5bdd58f5826a06a6af75f93d35a3a3b47c27ea360bde8377c47e`
+> **STATUS: RELAY IMAGE 3 (relay 2.0.0), MEASURED ON REAL TDX (2026-12-15).**
+> Image `ghcr.io/fugal-ai/fugal-inference-relay@sha256:08e3d9fd1726eacd7bad3d50e7f4303ef607053cd080de70aecb8900390ddd8f`
+> (linux/amd64), built with Cloud Build from a clean `git archive` of `339d1e0`.
+> Frozen compose: `app-compose.frozen-2026-12-15-finney.json`, compose hash
+> `a4264d9051e413ffa6aca8d2c31f527cfc4fae0985465223b575812b551dd018`. Measured on one live
+> GCP TD in `us-central1`: base `f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427` (a pinned base), so the entry is
+> `f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:a4264d9051e413ffa6aca8d2c31f527cfc4fae0985465223b575812b551dd018`; RTMR1 and RTMR2 are the
+> pinned image's, so the same compose on the other pinned base (`19420d69…f10e`)
+> is the same image. Providers in the image: `openrouter`, `saygm`, `venice`.
+> Not yet published under a signed tag.
+>
+> Image 2 (`inference-image-v2026.12.01`, measured 2026-11-30): image
+> `...@sha256:51b413534edc5bdd58f5826a06a6af75f93d35a3a3b47c27ea360bde8377c47e`
 > (linux/amd64; the build is not bit-reproducible, so the digest names those
 > exact blobs). Frozen compose: `app-compose.frozen-2026-12-01-finney.json`,
 > compose hash `95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1`.
 > Approved entry, measured on one live GCP TD in `us-central1`:
 > `f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427:95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1`,
-> to be published in the signed tag `inference-image-v2026.12.01`. Providers
+> published in the signed tag `inference-image-v2026.12.01`. Providers
 > in the image: `openai`, `anthropic`, `google` (Gemini API), `openrouter`,
 > `saygm`, `engy`, `cheaperinference`, `chutes`.
 >
@@ -25,8 +36,9 @@ that ships inside the image. Code: `fugal_subnet/inference/relay/`.
 >
 > The comment block at the top of `docker-compose.yaml` still says "NOT
 > RELEASED" and calls the digest a placeholder. Those bytes are inside the
-> measured compose hash, so they stay as they are until the next image:
-> editing them would change the hash and the approved entry.
+> measured compose hash, so they stay as they are (image 3 kept them too, so
+> its compose differs from image 2's only in the digest): editing them would
+> change the hash and the approved entry.
 
 This directory is `deploy/relay/`, never `deploy/dstack/`: every frozen compose
 under `deploy/dstack/` is a router miner's identity, and a relay is not one.
@@ -39,7 +51,8 @@ under `deploy/dstack/` is a router miner's identity, and a relay is not one.
 | `requirements.txt` | The image's two libraries and their dependencies, hash-pinned. Written from `uv.lock` by `lock_requirements.py`; never edited by hand. |
 | `docker-compose.yaml` | The dstack application. Frozen into `app-compose.frozen-<tag>-<network>.json` at a release. |
 | `app-compose.frozen-2026-11-29-finney.json` | Image 1's frozen compose (raw bytes from `dstack-cloud prepare`; its sha256 is the compose hash in the approved entry). |
-| `app-compose.frozen-2026-12-01-finney.json` | Image 2's frozen compose, made the same way. It embeds this directory's `docker-compose.yaml` byte for byte. |
+| `app-compose.frozen-2026-12-01-finney.json` | Image 2's frozen compose, made the same way. |
+| `app-compose.frozen-2026-12-15-finney.json` | Image 3's frozen compose (relay 2.0.0), made the same way. It embeds this directory's `docker-compose.yaml` byte for byte. |
 
 ## What is measured
 

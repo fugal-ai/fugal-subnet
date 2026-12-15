@@ -84,6 +84,8 @@ _VERSION = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 RELAY_COMPOSE_VERSIONS: dict[str, str] = {
     "app-compose.frozen-2026-11-29-finney.json": "1.0.0",
     "app-compose.frozen-2026-12-01-finney.json": "1.0.0",
+    # Relay image 3 (relay 2.0.0), measured on a live GCP TD on 2026-12-15.
+    "app-compose.frozen-2026-12-15-finney.json": "2.0.0",
 }
 # Relay composes never approved from the code: compose hash -> why.
 SUPERSEDED_RELAY_COMPOSES: dict[str, str] = {}

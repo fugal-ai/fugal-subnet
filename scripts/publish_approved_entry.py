@@ -255,9 +255,11 @@ def relay_release_note(tag: str, entries: dict[str, str], files: dict[str, str],
             "`FUGAL_GATEWAY_RELAY_APPROVED` file (never in `FUGAL_TEE_MEASUREMENTS`), alongside "
             "the current entry; the gateway re-reads the file, so no restart is needed. Retire "
             "the old one no sooner than 48 hours later, per docs/APPROVED_ENTRY_ROTATION.md. "
-            "From the receipts block (v0.17.0), validators also check relay attestations: "
-            f"they set the same line as `{RELAY_ENV}` on top of the pinned bases and the "
-            "committed relay composes."]
+            "From the receipts block (v0.17.0), validators also check relay attestations, "
+            "against the relay composes committed in their release (pinned bases x major-2 "
+            "relay composes): commit the frozen compose and its version in "
+            "attested.RELAY_COMPOSE_VERSIONS in the validator release. Validators set no "
+            "variable for it."]
     return "\n".join(out) + "\n"
 
 

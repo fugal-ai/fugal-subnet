@@ -301,6 +301,7 @@ class Selection:
     keys: tuple[LedgerKey, ...] = ()
     receipts: bool = False            # pay only receipt-backed dollars (and the outage window)
     base_urls: tuple[str, ...] = ()
+    receipts_on_block: int | None = None
 
     @property
     def ledger(self) -> bool:
@@ -375,4 +376,5 @@ def select(*, epoch_index: int, boundary_block: int, blocks_per_epoch: int, data
                      + (f" until block {off}" if off is not None else "")
                      + ("; receipts checked" if receipts else ""),
                      on_block=on, off_block=off, base_url=data.base_url, keys=data.keys,
-                     receipts=receipts, base_urls=data.base_urls or (data.base_url,))
+                     receipts=receipts, base_urls=data.base_urls or (data.base_url,),
+                     receipts_on_block=data.receipts_on_block)

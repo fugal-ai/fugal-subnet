@@ -696,11 +696,11 @@ block the validator also reads the epoch's receipt bundle (published beside
 the ledger) and pays a miner only for the dollars that receipts signed inside
 its attested relay back. It checks each relay key's attestation itself
 (Intel DCAP and the GCP TPM quote, as for router proofs), so install the
-`tee` extra as you already do for `--live`. Relay images are approved from the
-code (both GCP bases with the committed relay composes); a newer relay image
-is approved by setting `FUGAL_INFERENCE_TEE_MEASUREMENTS` to the line
-`python scripts/fetch_approved_entries.py --list inference --tag <inference-image tag> --network finney`
-prints, exactly as `FUGAL_TEE_MEASUREMENTS` works for router miners. When
+`tee` extra as you already do for `--live` (the validator logs an error every
+epoch if it cannot, once a receipts block is compiled). Relay images are
+approved by the release itself (both GCP bases with the committed relay
+composes); there is no variable to set, and on finney
+`FUGAL_INFERENCE_TEE_MEASUREMENTS` is ignored. When
 every receipt is valid your vector is the same as a validator's on an
 earlier release. A ledger published after its epoch's cutoff is now paid in
 the next epoch instead of being lost. The validator reads

@@ -2736,6 +2736,19 @@ def check_mechanism_1_activation(errors: list[str], cfg=None, signers: bytes | N
     elif receipts_on is not None and (on is None or receipts_on < on):
         errors.append(f"{where}: FINNEY_INFERENCE_RECEIPTS_ON_BLOCK ({receipts_on}) is before "
                       "the ledger scorer's activation block: it would decide nothing")
+    from fugal_subnet.inference import attested
+
+    composes = {net: attested.relay_compose_hashes(net) for net in ("finney", "test")}
+    for _hash, name in composes["finney"] + composes["test"]:
+        if name not in attested.RELAY_COMPOSE_VERSIONS:
+            errors.append(f"deploy/relay/{name}: not in attested.RELAY_COMPOSE_VERSIONS; the "
+                          "release states each committed relay compose's relay version")
+    if receipts_on is not None and not any(attested.compose_major(name) == attested.RELAY_MAJOR
+                                           for _hash, name in composes["finney"]):
+        errors.append(f"{where}: FINNEY_INFERENCE_RECEIPTS_ON_BLOCK is set and no committed "
+                      f"finney relay compose is relay major {attested.RELAY_MAJOR}: every "
+                      "receipt would come from an unapproved relay and every miner's pay "
+                      "would burn")
     try:
         activation.rotated_keys(tuple(keys), getattr(cfg, "INFERENCE_LEDGER_KEY_ROTATION", None))
     except ValueError as e:

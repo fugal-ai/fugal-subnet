@@ -457,6 +457,57 @@ def test_this_epochs_ledger_published_after_its_cutoff_waits_for_the_next(world)
         assert _weights(nxt, after)[uid] > _weights(alone, after)[uid]
 
 
+def _late_setup(world):
+    before = _late_world(world)
+    late_block = ledger_scorer.late_cutoff(before.epoch_index, world.bpe) + 1
+    late = suite.publish(before, [suite.row(before, suite.hotkey(4), 2 * NANO)],
+                         edit_manifest=_published_at(late_block))
+    late_bundle = bundle(before, late, [leaf(before, suite.hotkey(4), "r-4a", 2 * NANO,
+                                             relay=4)],
+                         [relay_line(suite.hotkey(4), 4)])
+    return late, late_bundle
+
+
+def test_a_late_ledger_store_error_waits_until_the_cutoff(world, honest):
+    files, bundle_files = honest
+    early = decide_receipts(world, {eid(world): files, eid(world, 1): artifact.Unavailable},
+                            {eid(world): bundle_files})
+    assert early.wait and "late_ledger_unavailable" in early.detail
+    past = decide_receipts(world, {eid(world): files, eid(world, 1): artifact.Unavailable},
+                           {eid(world): bundle_files}, current_block=world.cutoff + 1)
+    assert not past.wait and "late_ledger" not in past.report
+
+
+def test_a_late_ledger_from_before_the_receipts_block_is_not_paid(world, honest):
+    """Validators on an earlier release never pay it late, so neither does this one."""
+    files, bundle_files = honest
+    late, late_bundle = _late_setup(world)
+    ledgers = {eid(world): files, eid(world, 1): late}
+    bundles = {eid(world): bundle_files, eid(world, 1): late_bundle}
+
+    def run(on_block):
+        return ledger_scorer.decide(
+            suite.Chain(world), world.epoch(), current_block=world.current_block,
+            deadline_block=world.deadline, base_urls=("https://ledger.invalid",),
+            keys=world.keys(), fetch=lambda u, e: ledgers.get(e) or (_ for _ in ()).throw(
+                artifact.NotPublished(e)),
+            receipts=True, fetch_bundle=lambda u, e: bundles.get(e),
+            relay_verdict=binding_free_verdict, receipts_on_block=on_block)
+
+    assert "late_ledger" not in run(world.boundary).report      # E+1 was before the block
+    assert run((world.epoch_index - 1) * world.bpe).report["late_ledger"] == eid(world, 1)
+
+
+def test_a_late_ledger_the_newer_ledger_carries_is_not_paid_twice(world):
+    late, late_bundle = _late_setup(world)
+    files = suite.publish(world, suite.honest_rows(world),
+                          edit_summary=lambda b: b.update(carried_from=[eid(world, 1)]))
+    b = bundle(world, files, honest_leaves(world), honest_relays())
+    got = decide_receipts(world, {eid(world): files, eid(world, 1): late},
+                          {eid(world): b, eid(world, 1): late_bundle})
+    assert "late_ledger" not in got.report and 4 not in _weights(got, world)
+
+
 # ── the store list ──────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("primary", ["missing", "unavailable", "refused"])
@@ -707,16 +758,102 @@ def test_the_pinned_image_registers_are_the_fixtures():
     assert (quote.rtmr1, quote.rtmr2) in attested.PINNED_IMAGE_RTMRS
 
 
-def test_the_relay_list_pairs_both_gcp_bases_with_every_committed_relay_compose():
+def _relay_root(tmp_path, name="app-compose.frozen-2026-12-15-finney.json"):
+    (tmp_path / "deploy" / "relay").mkdir(parents=True)
+    (tmp_path / "deploy" / "relay" / name).write_bytes(b'{"relay": "image 3"}')
+    return str(tmp_path), hashlib.sha256(b'{"relay": "image 3"}').hexdigest()
+
+
+def test_the_relay_list_pairs_both_gcp_bases_with_every_major_2_relay_compose(tmp_path,
+                                                                              monkeypatch):
     from fugal_subnet.validator_setup import PINNED_BASE_MEASUREMENTS
 
-    got = attested.approved_entries("finney", env_value="")
-    composes = {c for c, _ in attested.relay_compose_hashes("finney")}
-    assert composes and set(got.entries) == set(PINNED_BASE_MEASUREMENTS["finney"])
+    root, compose = _relay_root(tmp_path)
+    monkeypatch.setattr(attested, "RELAY_COMPOSE_VERSIONS",
+                        {"app-compose.frozen-2026-12-15-finney.json": "2.0.0"})
+    got = attested.approved_entries("finney", env_value="", root=root)
+    assert set(got.entries) == set(PINNED_BASE_MEASUREMENTS["finney"])
     assert "19420d69ab3736d24d2c1009d12b6855bc591e24fc48f1be985389fcac05f10e" in got.entries
     assert "f4be9383e31c6cc87707b2b01ace9114ed958435b524425677e63d65065aa427" in got.entries
     for apps in got.entries.values():
-        assert set(apps) == composes
+        assert set(apps) == {compose}
+    monkeypatch.setattr(attested, "SUPERSEDED_RELAY_COMPOSES", {compose: "test"})
+    assert attested.approved_entries("finney", env_value="", root=root).entries == {}
+
+
+def test_relay_1x_composes_approve_nothing_for_receipts():
+    """The committed composes are relay 1.x: no receipt/2 can come from them."""
+    got = attested.approved_entries("finney", env_value="")
+    assert got.entries == {}
+    for _hash, name in attested.relay_compose_hashes("finney"):
+        assert attested.compose_major(name) == 1
+
+
+def test_on_finney_the_local_relay_list_adds_nothing(tmp_path):
+    root, _ = _relay_root(tmp_path, name="unrelated.json")
+    entry = "aa" * 32 + ":" + "bb" * 32
+    assert attested.approved_entries("finney", env_value=entry, root=root,
+                                     finney=True).entries == {}
+    off = attested.approved_entries("test", env_value=entry, root=root, finney=False)
+    assert off.approves("aa" * 32, "bb" * 32)
+
+
+def test_the_release_check_refuses_a_receipts_block_without_a_relay_2_compose(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    from fugal_subnet import config
+
+    spec = importlib.util.spec_from_file_location(
+        "check_safety_invariants",
+        Path(__file__).resolve().parents[1] / "scripts" / "check_safety_invariants.py")
+    safety = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(safety)
+    bpe = suite.blocks_per_epoch()
+    block = (config.FINNEY_INFERENCE_LEDGER_ON_BLOCK // bpe + 100) * bpe
+    monkeypatch.setattr(config, "FINNEY_INFERENCE_RECEIPTS_ON_BLOCK", block)
+    errors: list[str] = []
+    safety.check_mechanism_1_activation(errors)
+    assert any("no committed finney relay compose is relay major 2" in e for e in errors)
+    monkeypatch.setattr(attested, "RELAY_COMPOSE_VERSIONS", {
+        **attested.RELAY_COMPOSE_VERSIONS, "app-compose.frozen-2026-12-01-finney.json": "2.0.0"})
+    errors = []
+    safety.check_mechanism_1_activation(errors)
+    assert not any("relay major" in e for e in errors)
+    monkeypatch.setattr(attested, "RELAY_COMPOSE_VERSIONS", {})
+    errors = []
+    safety.check_mechanism_1_activation(errors)
+    assert any("not in attested.RELAY_COMPOSE_VERSIONS" in e for e in errors)
+
+
+def test_verdicts_are_cached_for_one_ledger_epoch_only(monkeypatch):
+    calls = []
+    monkeypatch.setattr(attested, "_verify_quote",
+                        lambda *a, **k: calls.append(1) or attested.Verdict(True, "ok"))
+    attested._CACHE.clear()
+    hk, td = suite.hotkey(3), td_hex(3)
+    doc = _doc(hk, td, attestation={"kind": "tdx", "quote": "ab" * 64})
+    for epoch in (10, 10, 11, 11, 10):
+        assert attested.verify(doc, [], hotkey=hk, td_pubkey=td, approved=NO_LIST, epoch=epoch).ok
+    assert len(calls) == 3 and all(k[0] == 10 for k in attested._CACHE)
+
+
+def test_readiness_names_a_missing_dcap_library_or_pccs(monkeypatch):
+    import builtins
+
+    from fugal_subnet import config
+
+    real = builtins.__import__
+
+    def no_dcap(name, *a, **k):
+        if name == "dcap_qvl":
+            raise ImportError(name)
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", no_dcap)
+    monkeypatch.setattr(config, "TEE_PCCS_URL", "")
+    problems = attested.readiness()
+    assert any("dcap-qvl" in p for p in problems) and any("PCCS" in p for p in problems)
 
 
 def test_the_validator_reads_the_relays_shared_receipt_vector():

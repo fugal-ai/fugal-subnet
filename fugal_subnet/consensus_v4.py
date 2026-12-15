@@ -771,7 +771,7 @@ _MECH1_NAMES: dict[str, tuple[str, ...]] = {
         "_HEX64", "_REQUEST_ID", "_VERSION"),
     "fugal_subnet.inference.attested": (
         "DOMAIN", "SCHEMA_ATTESTATION", "RELAY_MAJOR", "PINNED_IMAGE_RTMRS", "_HEX64", "_FROZEN",
-        "_VERSION", "CACHE_TTL_S", "_CACHE"),
+        "_VERSION", "RELAY_COMPOSE_VERSIONS", "SUPERSEDED_RELAY_COMPOSES", "_CACHE"),
 }
 for _module, _names in _MECH1_NAMES.items():
     NOT_V4.setdefault(_module, {}).update(dict.fromkeys(_names, _MECH1_ONLY))
@@ -967,7 +967,7 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.inference.pool": ("4b7642089b77372a", "4f53cda18c2baa0c"),
     # v0.17.0: the receipt bundle and the relay attestation check (mechanism 1 only)
     "fugal_subnet.inference.receipts": ("367a9a3c2afc8114", "4f53cda18c2baa0c"),
-    "fugal_subnet.inference.attested": ("7ced7c2a7dc3b7eb", "4f53cda18c2baa0c"),
+    "fugal_subnet.inference.attested": ("3f8813cca2167644", "4f53cda18c2baa0c"),
     "fugal_subnet.join_step": ("2c5665a618be04e3", "4f53cda18c2baa0c"),
     "fugal_subnet.labels_v4": ("732ff1197514ee96", "4f53cda18c2baa0c"),
     "fugal_subnet.logging_setup": ("5589929081090786", "4f53cda18c2baa0c"),

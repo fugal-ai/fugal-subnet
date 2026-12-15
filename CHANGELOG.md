@@ -17,9 +17,12 @@ block. Before the block every epoch is scored exactly as in 0.16.0.
   bad-receipt dollars burn.
 - **Outage window.** From the block a ledger published after its epoch's cutoff is paid
   once, in the next epoch, under its own pool, instead of burning.
-- **Relay approved list for validators.** Both known GCP bases (`f4be9383…`, `19420d69…`)
-  paired with the committed relay composes, plus `FUGAL_INFERENCE_TEE_MEASUREMENTS`, plus a
-  grace for a future GCP firmware roll that keeps the dstack image registers.
+- **Relay approved list for validators, compiled.** Both known GCP bases (`f4be9383…`,
+  `19420d69…`) paired with the committed relay composes the release states are relay major 2
+  (`attested.RELAY_COMPOSE_VERSIONS`), plus a grace for a future GCP firmware roll that keeps
+  the dstack image registers. On finney no variable adds to it. The release check refuses a
+  receipts block without a major-2 finney relay compose (none is committed yet: image 3 is
+  frozen in the release that sets the block).
 - **Ledger store.** `https://api.fugalai.com/ledger` is read first, `https://fugalai.com/ledger`
   as the fallback (the store earlier releases read).
 - **Ledger key rotation, pinned by constant.** `INFERENCE_LEDGER_KEY_ROTATION` names the next

@@ -247,9 +247,11 @@ attestation of every relay key that signed a receipt in the epoch's ledger
 - every pinned GCP base (`validator_setup.PINNED_BASE_MEASUREMENTS`: both
   `f4be9383…aa427` and `19420d69…f10e`, the two firmware generations seen so
   far) paired with every committed `deploy/relay/app-compose.frozen-*-<network>.json`;
-- plus their own `FUGAL_INFERENCE_TEE_MEASUREMENTS` (the `--list inference`
-  line of a signed `inference-image-v*` tag), so a new relay image is
-  approved without a validator release;
+- only composes the release states are relay major 2
+  (`attested.RELAY_COMPOSE_VERSIONS`). On finney the list is compiled and
+  `FUGAL_INFERENCE_TEE_MEASUREMENTS` is ignored, so a new relay image needs a
+  validator release that commits its frozen compose (the release check refuses
+  a receipts block without one);
 - and the **firmware grace**: when Google rolls its TD firmware again, a
   relay on the new base is accepted if its RTMR1 and RTMR2 (the dstack kernel
   and image) are the pinned image's, its compose is approved, and its Google
@@ -270,7 +272,7 @@ compose hash is what tells them apart. Everything else is kept separate:
 |---|---|---|
 | Signed tag | `image-v<date>` | `inference-image-v<date>` |
 | Line in the signed tag message | `approved-entry <network>: <entry>` | `approved-inference-entry <network>: <entry>` |
-| Where the entries go | Each validator's `FUGAL_TEE_MEASUREMENTS` | The gateway's `FUGAL_GATEWAY_RELAY_APPROVED` file and, from the receipts block, each validator's `FUGAL_INFERENCE_TEE_MEASUREMENTS` (on top of the pinned bases x committed relay composes) |
+| Where the entries go | Each validator's `FUGAL_TEE_MEASUREMENTS` | The gateway's `FUGAL_GATEWAY_RELAY_APPROVED` file and, from the receipts block, each validator's compiled list (pinned bases x committed major-2 relay composes) |
 | Frozen composes | `deploy/dstack/` | `deploy/relay/` |
 | Script selector | none (the default) | `--list inference` |
 

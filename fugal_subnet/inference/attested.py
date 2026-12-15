@@ -23,9 +23,11 @@ was made.
 
 **Relay approved list.** Every pinned GCP base (`validator_setup.PINNED_BASE_MEASUREMENTS`,
 both firmware generations) paired with every committed relay compose
-(`deploy/relay/app-compose.frozen-*-<network>.json`), plus the validator's
-`FUGAL_INFERENCE_TEE_MEASUREMENTS` (signed `inference-image-v*` tags, `approved.py`), and
-never the router miner's list.
+(`deploy/relay/app-compose.frozen-*-<network>.json`) that `RELAY_COMPOSE_VERSIONS` lists
+with relay major 2, never the router miner's list. On finney that is the whole list: it is
+compiled into the release, and no local variable adds to it or takes from it, so every
+validator on a release holds the same list. Another chain may add
+`FUGAL_INFERENCE_TEE_MEASUREMENTS` (a rehearsal's own relay image).
 
 **Firmware grace.** A base that is not pinned is still accepted when the quote's RTMR1 and
 RTMR2 (the dstack kernel and image) are a pinned image's, the compose hash is approved, and
@@ -34,7 +36,14 @@ the cloud's TD firmware registers (MRTD, RTMR0) moved. The verdict says so, and 
 logs it, so the next release pins the new base.
 
 A collateral fetch that fails is not the relay's fault: the verdict is "unverifiable", which
-the scorer treats as "ask again" until its cutoff and then as backing nothing.
+the scorer treats as "ask again" until its cutoff and then as backing nothing. A validator
+that has no DCAP library or no PCCS URL can verify nothing; `readiness` names that, and the
+validator logs it loudly whenever a receipts block is compiled.
+
+**Verdicts are cached per ledger epoch** (one DCAP call per relay key per epoch). A quote is
+judged against the collateral current when it is checked; Intel TCB recovery can turn a
+verdict between two checks, and two validators that check either side of such a change can
+disagree for that epoch (docs/INVARIANTS.md, L9).
 """
 from __future__ import annotations
 
@@ -43,7 +52,6 @@ import hashlib
 import logging
 import os
 import re
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -68,11 +76,20 @@ PINNED_IMAGE_RTMRS: frozenset[tuple[str, str]] = frozenset({(
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _FROZEN = re.compile(r"app-compose\.frozen-(?P<tag>.+)-(?P<net>finney|test)\.json$")
 _VERSION = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
-# How long a positive verdict is reused in this process (collateral validity
-# is far longer). A verdict is a function of the document's bytes and the
-# approved list; the cache only saves the DCAP call.
-CACHE_TTL_S = 6 * 3600
-_CACHE: dict[str, tuple[float, Verdict]] = {}
+# The relay version of every committed relay compose, by file name: the
+# release states it (a compose carries the image by digest, not its version).
+# Only major-2 composes are approved for receipts; the release check refuses a
+# committed relay compose missing here, and a receipts block with no major-2
+# finney compose.
+RELAY_COMPOSE_VERSIONS: dict[str, str] = {
+    "app-compose.frozen-2026-11-29-finney.json": "1.0.0",
+    "app-compose.frozen-2026-12-01-finney.json": "1.0.0",
+}
+# Relay composes never approved from the code: compose hash -> why.
+SUPERSEDED_RELAY_COMPOSES: dict[str, str] = {}
+# Verdicts of the current ledger epoch: {(epoch, key): verdict}. Only the one
+# epoch is kept; the cache only saves the DCAP call within it.
+_CACHE: dict[tuple[int, str], Verdict] = {}
 
 
 @dataclass(frozen=True)
@@ -113,26 +130,54 @@ def relay_compose_hashes(network: str, root: str | None = None) -> list[tuple[st
     return out
 
 
+def compose_major(name: str) -> int | None:
+    """The relay major version the release states for a committed compose."""
+    version = _VERSION.fullmatch(RELAY_COMPOSE_VERSIONS.get(name, ""))
+    return int(version.group(1)) if version else None
+
+
 def approved_entries(network: str | None, env_value: str | None = None,
-                     root: str | None = None) -> Approved:
+                     root: str | None = None, *, finney: bool | None = None) -> Approved:
     """The relay approved list a validator on `network` holds (see the module
-    docstring). `env_value` defaults to FUGAL_INFERENCE_TEE_MEASUREMENTS."""
+    docstring). On finney (`finney`, default: `network == "finney"`) only the
+    release's compiled list; elsewhere `env_value` (default
+    FUGAL_INFERENCE_TEE_MEASUREMENTS) is added."""
     from fugal_subnet.inference import approved
     from fugal_subnet.validator_setup import PINNED_BASE_MEASUREMENTS
 
+    if finney is None:
+        finney = network == "finney"
     entries: dict[str, set[str]] = {}
     if network in ("finney", "test"):
-        for compose, _name in relay_compose_hashes(network, root):
+        for compose, name in relay_compose_hashes(network, root):
+            if compose in SUPERSEDED_RELAY_COMPOSES or compose_major(name) != RELAY_MAJOR:
+                continue
             for base in PINNED_BASE_MEASUREMENTS.get(network, ()):
                 entries.setdefault(base, set()).add(compose)
-    try:
-        for base, apps in approved.load_relay_entries(env_value, root=root).items():
-            entries.setdefault(base, set()).update(apps)
-    except ValueError as e:
-        logger.error("FUGAL_INFERENCE_TEE_MEASUREMENTS refused (%s); the relay list is the "
-                     "release's alone", e)
+    if not finney:
+        try:
+            for base, apps in approved.load_relay_entries(env_value, root=root).items():
+                entries.setdefault(base, set()).update(apps)
+        except ValueError as e:
+            logger.error("FUGAL_INFERENCE_TEE_MEASUREMENTS refused (%s); the relay list is "
+                         "the release's alone", e)
     frozen = {b: frozenset(a) for b, a in entries.items()}
     return Approved(entries=frozen, composes=frozenset(c for a in frozen.values() for c in a))
+
+
+def readiness() -> list[str]:
+    """What stops this validator verifying any relay attestation: no DCAP
+    library, no PCCS URL. [] when it can."""
+    from fugal_subnet import config
+
+    out = []
+    try:
+        import dcap_qvl  # noqa: F401
+    except ImportError:
+        out.append("dcap-qvl is not installed (install the tee extra)")
+    if not str(getattr(config, "TEE_PCCS_URL", "") or "").strip():
+        out.append("no PCCS URL (FUGAL_PCCS_URL is empty)")
+    return out
 
 
 def report_data(hotkey_pubkey: bytes, td_pubkey: bytes, tls_spki_sha256: bytes,
@@ -177,10 +222,11 @@ def _binding(doc: Mapping, hotkey: str, td_pubkey: str) -> bytes:
 
 def verify(doc: Mapping, tpm_intermediates, *, hotkey: str, td_pubkey: str,
            approved: Approved, allow_mock: bool = False, collateral_budget=None,
-           check_dcap=None) -> Verdict:
+           check_dcap=None, epoch: int | None = None) -> Verdict:
     """The verdict on one relay key (module docstring). Never raises.
     `check_dcap(quote_bytes) -> bool` defaults to `tee.attestation.verify_dcap`
-    with `collateral_budget`; tests hand in their own."""
+    with `collateral_budget`; tests hand in their own. With `epoch` (the
+    ledger epoch) a verdict is reused within that epoch only."""
     try:
         expected = _binding(doc, hotkey, td_pubkey)
     except ValueError as e:
@@ -200,13 +246,17 @@ def verify(doc: Mapping, tpm_intermediates, *, hotkey: str, td_pubkey: str,
     cache_key = hashlib.sha256(b"%s|%s|%s|" % (hotkey.encode(), td_pubkey.encode(), blob)
                                + repr(sorted((b, sorted(a)) for b, a in
                                              approved.entries.items())).encode()).hexdigest()
-    cached = _CACHE.get(cache_key)
-    if cached is not None and time.monotonic() - cached[0] < CACHE_TTL_S and check_dcap is None:
-        return cached[1]
+    use_cache = epoch is not None and check_dcap is None
+    if use_cache:
+        for stale in [k for k in _CACHE if k[0] != epoch]:
+            del _CACHE[stale]
+        cached = _CACHE.get((epoch, cache_key))
+        if cached is not None:
+            return cached
     verdict = _verify_quote(blob, list(tpm_intermediates or ()), expected, approved,
                             collateral_budget, check_dcap)
-    if verdict.ok and check_dcap is None:
-        _CACHE[cache_key] = (time.monotonic(), verdict)
+    if use_cache and not verdict.unverifiable:
+        _CACHE[(epoch, cache_key)] = verdict
     return verdict
 
 

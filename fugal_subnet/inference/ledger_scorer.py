@@ -357,7 +357,8 @@ def read_chain(subtensor, ledger, *, netuid: int, current_block: int,
 
 def decide(subtensor, epoch, *, current_block: int, deadline_block: int, base_url=None,
            keys=None, fetch=None, key_accepts=None, base_urls=None, receipts: bool = False,
-           fetch_bundle=None, relay_verdict=None) -> Decision:
+           fetch_bundle=None, relay_verdict=None, receipts_on_block: int | None = None
+           ) -> Decision:
     """Mechanism 1's vector for the validator's `epoch`, from the ledger of
     the epoch before it. Never raises: anything unforeseen is all-burn.
 
@@ -372,13 +373,16 @@ def decide(subtensor, epoch, *, current_block: int, deadline_block: int, base_ur
     With `receipts` (activation.Selection.receipts) only receipt-backed dollars
     are paid and a late ledger is paid in the next epoch (`_receipts_step`);
     `fetch_bundle` and `relay_verdict(doc, intermediates, hotkey, td_pubkey)`
-    default to `receipts.fetch` and `attested.verify`.
+    default to `receipts.fetch` and `attested.verify`. `receipts_on_block` is
+    the receipts activation block: a late ledger is paid only when its own
+    on-time epoch was already under receipts (None: no such guard).
     """
     try:
         if base_urls is None and base_url is not None:
             base_urls = (base_url,)
         return _decide(subtensor, epoch, int(current_block), int(deadline_block), base_urls, keys,
-                       fetch, key_accepts, receipts, fetch_bundle, relay_verdict)
+                       fetch, key_accepts, receipts, fetch_bundle, relay_verdict,
+                       receipts_on_block)
     except Exception as e:  # noqa: BLE001 - a scorer that fails pays nobody
         try:
             return _burn(epoch, "scorer_error", f"{type(e).__name__}: {e}")
@@ -427,7 +431,8 @@ def _fetch_verified(stores, epoch_id: str, index: int, *, keys, netuid: int, fet
 
 
 def _decide(subtensor, epoch, current_block, deadline_block, base_urls, keys, fetch,
-            key_accepts=None, receipts=False, fetch_bundle=None, relay_verdict=None) -> Decision:
+            key_accepts=None, receipts=False, fetch_bundle=None, relay_verdict=None,
+            receipts_on_block=None) -> Decision:
     from fugal_subnet import config
     from fugal_subnet.benchmarks import slicer
     from fugal_subnet.inference import pool
@@ -473,7 +478,8 @@ def _decide(subtensor, epoch, current_block, deadline_block, base_urls, keys, fe
                               base_urls=base_urls, keys=keys, fetch=fetch,
                               key_accepts=key_accepts, fetch_bundle=fetch_bundle,
                               relay_verdict=relay_verdict, not_yet=not_yet, here=here,
-                              blocks_per_epoch=blocks_per_epoch)
+                              blocks_per_epoch=blocks_per_epoch,
+                              receipts_on_block=receipts_on_block)
 
     try:
         ledger, _store = _fetch_verified(base_urls, epoch_id, index, keys=keys, netuid=netuid,
@@ -563,7 +569,7 @@ def _backed(subtensor, ledger, store, *, keys, past_cutoff: bool, fetch_bundle, 
     verdicts: dict[tuple[str, str], bool] = {}
     waiting, grace = [], []
     if relay_verdict is None:
-        relay_verdict = _default_relay_verdict(subtensor)
+        relay_verdict = _default_relay_verdict(subtensor, ledger.epoch_index)
     for hotkey, td in sorted(bundle.keys_used()):
         doc = bundle.relays.get((hotkey, td))
         if doc is None:
@@ -590,22 +596,26 @@ def _backed(subtensor, ledger, store, *, keys, past_cutoff: bool, fetch_bundle, 
     return by_hotkey, report
 
 
-def _default_relay_verdict(subtensor):
+def _default_relay_verdict(subtensor, ledger_epoch_index: int):
     from fugal_subnet import config
-    from fugal_subnet.inference import attested
+    from fugal_subnet.inference import activation, attested
 
-    finney = _genesis_hash(subtensor) in (None, str(config.FINNEY_GENESIS_HASH).lower())
-    approved = attested.approved_entries("finney" if finney else "test")
+    finney = activation.is_finney(_genesis_hash(subtensor), config.FINNEY_GENESIS_HASH)
+    approved = attested.approved_entries("finney" if finney else "test", finney=finney)
+    for problem in attested.readiness():
+        logger.error("Mechanism 1: this validator cannot verify relay attestations: %s; every "
+                     "receipt-backed dollar burns on this validator", problem)
 
     def verdict(doc, intermediates, hotkey, td):
         return attested.verify(doc, intermediates, hotkey=hotkey, td_pubkey=td,
-                                   approved=approved, allow_mock=not finney)
+                               approved=approved, allow_mock=not finney,
+                               epoch=int(ledger_epoch_index))
     return verdict
 
 
 def _receipts_step(subtensor, epoch, *, current_block, deadline_block, past_cutoff, base_urls,
                    keys, fetch, key_accepts, fetch_bundle, relay_verdict, not_yet, here,
-                   blocks_per_epoch) -> Decision:
+                   blocks_per_epoch, receipts_on_block=None) -> Decision:
     """The epoch's vector with receipts checked: the ledger of the epoch
     before, plus the one before that if it was published too late for its own
     epoch (late_cutoff), each paying only its receipt-backed dollars."""
@@ -662,10 +672,14 @@ def _receipts_step(subtensor, epoch, *, current_block, deadline_block, past_cuto
             return not_yet(PENDING, e.reason, e.detail)
         parts.append((primary, reads, backed_primary, receipt_report))
 
-    late = _late_part(subtensor, epoch, index - 1, current_block=current_block,
-                      base_urls=base_urls, keys=keys, fetch=fetch, accepted=accepted,
-                      fetch_bundle=fetch_bundle, relay_verdict=relay_verdict,
-                      blocks_per_epoch=blocks_per_epoch)
+    try:
+        late = _late_part(subtensor, epoch, index - 1, current_block=current_block,
+                          base_urls=base_urls, keys=keys, fetch=fetch, accepted=accepted,
+                          fetch_bundle=fetch_bundle, relay_verdict=relay_verdict,
+                          blocks_per_epoch=blocks_per_epoch, past_cutoff=past_cutoff,
+                          receipts_on_block=receipts_on_block, primary=primary)
+    except _Wait as e:
+        return not_yet(PENDING, e.reason, e.detail)
     if late is not None:
         parts.append(late)
     if not parts:
@@ -701,25 +715,40 @@ def _receipts_step(subtensor, epoch, *, current_block, deadline_block, past_cuto
 
 
 def _late_part(subtensor, epoch, index: int, *, current_block, base_urls, keys, fetch, accepted,
-               fetch_bundle, relay_verdict, blocks_per_epoch):
+               fetch_bundle, relay_verdict, blocks_per_epoch, past_cutoff=True,
+               receipts_on_block=None, primary=None):
     """(ledger, reads, backed, report) of the ledger `index` (two epochs
     back) when it was published after its own epoch's cutoff, so the epoch
-    before paid nothing for it; else None. Anything that fails leaves it out."""
+    before paid nothing for it; else None.
+
+    A store that cannot be read is "ask again" (_Wait) until the cutoff, as
+    for the epoch's own ledger, so validators do not split on a transient
+    error. Left out: a ledger whose on-time epoch was before the receipts
+    block (validators on an earlier release never pay it late, so neither
+    does this one), and one the newer ledger already carries."""
     from fugal_subnet.benchmarks import slicer
 
     if index < 0:
         return None
+    on_time_epoch = int(epoch.epoch_index) - 1
+    if receipts_on_block is not None and on_time_epoch * blocks_per_epoch < receipts_on_block:
+        return None
+    late_id = slicer.epoch_id_for_block(index)
+    if primary is not None and late_id in primary.summary.carried_from:
+        return None
     netuid = int(epoch.netuid)
     try:
-        late, store = _fetch_verified(base_urls, slicer.epoch_id_for_block(index), index,
-                                      keys=keys, netuid=netuid, fetch=fetch)
-    except _NoLedger:
+        late, store = _fetch_verified(base_urls, late_id, index, keys=keys, netuid=netuid,
+                                      fetch=fetch)
+    except _NoLedger as e:
+        if e.status == PENDING and e.reason == "store_unavailable" and not past_cutoff:
+            raise _Wait("late_ledger_unavailable", e.detail) from None
         return None
     except Exception as e:  # noqa: BLE001 - the late ledger is optional
         logger.info("Mechanism 1: the ledger two epochs back was not read (%s)",
                     type(e).__name__)
         return None
-    if late.published_at_block <= late_cutoff(int(epoch.epoch_index) - 1, blocks_per_epoch):
+    if late.published_at_block <= late_cutoff(on_time_epoch, blocks_per_epoch):
         return None                      # on time: the epoch before scored it
     if not accepted(late):
         return None

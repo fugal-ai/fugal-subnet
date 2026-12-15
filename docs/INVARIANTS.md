@@ -8677,15 +8677,32 @@ RFC 6962 Merkle root per miner. The v1 files and their rules are unchanged.
    this one agree whenever the gateway is honest and complete.
 4. **Not yet is not never.** A bundle that cannot be read, or a relay whose
    DCAP collateral cannot be fetched, is "pending" until the cutoff (L6);
-   past it, it backs nothing.
-5. **The relay approved list.** Every pinned GCP base
-   (`validator_setup.PINNED_BASE_MEASUREMENTS`, both firmware generations)
-   paired with every committed `deploy/relay/app-compose.frozen-*` compose,
-   plus `FUGAL_INFERENCE_TEE_MEASUREMENTS` (signed `inference-image-v*`
-   tags). The firmware grace: an unpinned base is accepted when RTMR1 and
+   past it, it backs nothing. A validator with no DCAP library or no PCCS
+   URL can verify no relay; it logs that as an error every epoch once a
+   receipts block is compiled (`attested.readiness`). Verdicts are cached for
+   one ledger epoch. A quote is judged against the collateral current when it
+   is checked, so an Intel TCB recovery between two validators' checks can
+   split them for that epoch; that residual is accepted, as for router proofs.
+5. **The relay approved list is compiled.** On finney it is every pinned GCP
+   base (`validator_setup.PINNED_BASE_MEASUREMENTS`, both firmware
+   generations) paired with every committed `deploy/relay/app-compose.frozen-*`
+   compose that `attested.RELAY_COMPOSE_VERSIONS` states is relay major 2, and
+   nothing else: `FUGAL_INFERENCE_TEE_MEASUREMENTS` is ignored there, so every
+   validator on a release holds the same list. (Another chain may add it.) The
+   release check refuses a committed relay compose the table does not list, and
+   a receipts block with no major-2 finney compose. The firmware grace: an unpinned base is accepted when RTMR1 and
    RTMR2 equal the pinned dstack image's (`attested.PINNED_IMAGE_RTMRS`),
    the compose is approved and a Google vTPM quote bound to the TDX quote
    verified; the validator logs it so the next release pins the base.
+6. **What a receipt does not prove.** A receipt proves that the miner's relay
+   served that request with those token counts. It does not bound the dollars
+   the leaf assigns to it: `earnings_ndollars` is the gateway's price for the
+   request, and the gateway signs the ledger. Receipts therefore stop a ledger
+   paying a miner for requests its relay never served (and cap each row at
+   what its receipted requests were billed), but not a gateway that overprices
+   a request that did happen. Bounding each leaf by its tokens times a pinned
+   price ceiling was considered and left out of v0.17.0: the ceiling would be
+   another consensus table to keep in step with every provider's prices.
 
 #### L10 — from the receipts block, a late ledger is paid once, in the next epoch
 
@@ -8696,7 +8713,13 @@ there) and is scored in E+2, beside ledger E+1. Each ledger is capped by its
 own pool, `c = backed * pool // max(pool, total)`, and the vector is
 `sum(c)` by UID over `max(pool of the newest ledger scored, sum of all c)`.
 A ledger is scored on time or late, never both and never later. With one
-ledger and no late one the formula is L4's exactly.
+ledger and no late one the formula is L4's exactly. A store that cannot be
+read for the late ledger is "pending" until the cutoff, like the epoch's own.
+A late ledger is left out when its on-time epoch (E+1) was before the
+receipts block (a validator on an earlier release never pays it late), and
+when the newer ledger's `carried_from` already names it. One residual: a
+validator on an earlier release that starts its step after the cutoff of
+E+1 and finds ledger E published scores it in E+1, as it always did.
 
 #### L11 — stores and the ledger key rotation (v0.17.0)
 

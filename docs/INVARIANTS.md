@@ -8552,6 +8552,9 @@ Checks: `tests/test_inference_scorer.py`
 
 #### L6 — a failure pays no miner, and a late ledger burns
 
+(From the receipts block, v0.17.0, a ledger published after its epoch's
+cutoff is paid in the next epoch instead: L10.)
+
 `ledger_scorer.decide` never raises and answers one of three things:
 
 | answer | when | what is submitted |
@@ -8639,6 +8642,101 @@ Checks: `tests/test_inference_scorer.py`
 `test_the_sdks_float_path_would_not_have_sent_these_integers`,
 `test_selected_the_ledgers_integers_are_what_is_submitted`,
 `test_the_sdk_still_has_what_the_integer_path_calls`).
+
+#### L9 — from the receipts block, only receipt-backed dollars are paid (v0.17.0)
+
+From `FINNEY_INFERENCE_RECEIPTS_ON_BLOCK` (an epoch boundary compiled in a
+release; None until one sets it; another chain:
+`FUGAL_INFERENCE_RECEIPTS_ON_BLOCK`), `activation.Selection.receipts` is set
+and the ledger step (`ledger_scorer._receipts_step`) also reads the epoch's
+receipt bundle (`inference/receipts.py`): four more files in the ledger's
+directory, signed by the ledger's own key, that list one leaf per request
+with the receipt the miner's relay signed for it (relay 2.0), the relay
+attestation documents that bind each relay key to its hotkey, and one
+RFC 6962 Merkle root per miner. The v1 files and their rules are unchanged.
+
+1. **A bundle is believed whole or not at all.** Its manifest is signed by
+   the key that signed the v1 manifest and names that manifest's sha256;
+   both files' sizes and hashes, the canonical form and order of every line,
+   every Merkle root and every per-miner count and sum must hold. A bundle
+   that fails any of them, or is absent, backs no dollar.
+2. **A leaf backs its dollars only if its receipt holds.** The receipt is
+   the relay's canonical JSON (`fugal.inference.receipt/2`, relay major 2),
+   signed under the domain `fugal-inference-receipt/2\n` by the TD key it
+   names; it is for the leaf's hotkey, request id, provider and the ledger's
+   epoch, for a 200 reply, with cache counts inside the input count; and the
+   (hotkey, TD key) pair's attestation verified (`inference/attested.py`:
+   report_data binds the hotkey and the key, Intel DCAP, the GCP TPM half,
+   not DEBUG, an approved relay image, M5's relay list below). One bad leaf
+   backs nothing; the others stand.
+3. **The formula is unchanged.** Per row, `backed = min(row earnings, the
+   row's valid leaves)`; per hotkey the sum. The weights are L4's formula
+   with `backed` in place of the rows' earnings and the v1 summary's
+   denominator, so unbacked dollars burn. **When every receipt is valid the
+   vector equals the v1 vector**, so validators on an earlier release and on
+   this one agree whenever the gateway is honest and complete.
+4. **Not yet is not never.** A bundle that cannot be read, or a relay whose
+   DCAP collateral cannot be fetched, is "pending" until the cutoff (L6);
+   past it, it backs nothing. A validator with no DCAP library or no PCCS
+   URL can verify no relay; it logs that as an error every epoch once a
+   receipts block is compiled (`attested.readiness`). Verdicts are cached for
+   one ledger epoch. A quote is judged against the collateral current when it
+   is checked, so an Intel TCB recovery between two validators' checks can
+   split them for that epoch; that residual is accepted, as for router proofs.
+5. **The relay approved list is compiled.** On finney it is every pinned GCP
+   base (`validator_setup.PINNED_BASE_MEASUREMENTS`, both firmware
+   generations) paired with every committed `deploy/relay/app-compose.frozen-*`
+   compose that `attested.RELAY_COMPOSE_VERSIONS` states is relay major 2, and
+   nothing else: `FUGAL_INFERENCE_TEE_MEASUREMENTS` is ignored there, so every
+   validator on a release holds the same list. (Another chain may add it.) The
+   release check refuses a committed relay compose the table does not list, and
+   a receipts block with no major-2 finney compose. The firmware grace: an unpinned base is accepted when RTMR1 and
+   RTMR2 equal the pinned dstack image's (`attested.PINNED_IMAGE_RTMRS`),
+   the compose is approved and a Google vTPM quote bound to the TDX quote
+   verified; the validator logs it so the next release pins the base.
+6. **What a receipt does not prove.** A receipt proves that the miner's relay
+   served that request with those token counts. It does not bound the dollars
+   the leaf assigns to it: `earnings_ndollars` is the gateway's price for the
+   request, and the gateway signs the ledger. Receipts therefore stop a ledger
+   paying a miner for requests its relay never served (and cap each row at
+   what its receipted requests were billed), but not a gateway that overprices
+   a request that did happen. Bounding each leaf by its tokens times a pinned
+   price ceiling was considered and left out of v0.17.0: the ceiling would be
+   another consensus table to keep in step with every provider's prices.
+
+#### L10 — from the receipts block, a late ledger is paid once, in the next epoch
+
+A ledger of epoch E whose manifest's `published_at_block` is after the
+cutoff of validator epoch E+1 (`ledger_scorer.late_cutoff`:
+`(E+2) * blocks_per_epoch - 35`) is not scored in E+1 (even if it is read
+there) and is scored in E+2, beside ledger E+1. Each ledger is capped by its
+own pool, `c = backed * pool // max(pool, total)`, and the vector is
+`sum(c)` by UID over `max(pool of the newest ledger scored, sum of all c)`.
+A ledger is scored on time or late, never both and never later. With one
+ledger and no late one the formula is L4's exactly. A store that cannot be
+read for the late ledger is "pending" until the cutoff, like the epoch's own.
+A late ledger is left out when its on-time epoch (E+1) was before the
+receipts block (a validator on an earlier release never pays it late), and
+when the newer ledger's `carried_from` already names it. One residual: a
+validator on an earlier release that starts its step after the cutoff of
+E+1 and finds ledger E published scores it in E+1, as it always did.
+
+#### L11 — stores and the ledger key rotation (v0.17.0)
+
+The release ships an ordered store list (`FINNEY_INFERENCE_LEDGER_URL_PRIMARY`,
+then `FINNEY_INFERENCE_LEDGER_URL`); the first store whose ledger verifies is
+used, a refusal everywhere burns, and a ledger is still believed only for its
+signature (L1). The next ledger key is pinned in
+`INFERENCE_LEDGER_KEY_ROTATION`; with a public key set it signs from its
+`first_epoch` and the retired key's window closes at `first_epoch + 1` (one
+epoch of overlap). A rotation whose public key is None is a placeholder and
+changes nothing.
+
+Checks: `tests/test_inference_receipts.py` (every receipt valid gives the v1
+vector; each bad-leaf, tampered-bundle, absent-bundle and unverifiable case;
+the outage window's on-time, late and late-alone cases; the store fallback;
+the receipts block, the rotation windows; the relay attestation binding, the
+approved list and the firmware grace).
 
 #### The mechanism-1 attack suite
 

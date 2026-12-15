@@ -1000,14 +1000,17 @@ def test_the_ledger_scorer_keeps_mechanism_1_outside_mechanism_0():
     safety.check_every_env_constant_classified(errors)
     assert errors == []
     # what the package may read of the repository beyond itself: the scorer's
-    # reads, and tee.verify for inference/approved.py alone (parse_approved)
+    # reads, tee.verify for inference/approved.py (parse_approved), and (v0.17.0)
+    # the relay attestation check's quote reader and the pinned GCP bases
     assert {m for m in safety.MECH1_MAY_IMPORT if not m.startswith("fugal_subnet.inference")} == {
         "fugal_subnet.config", "fugal_subnet.epoch_logger", "fugal_subnet.chain_reads",
-        "fugal_subnet.benchmarks", "fugal_subnet.benchmarks.slicer", "fugal_subnet.tee.verify"}
+        "fugal_subnet.benchmarks", "fugal_subnet.benchmarks.slicer", "fugal_subnet.tee.verify",
+        "fugal_subnet.tee.attestation", "fugal_subnet.validator_setup"}
     importers = sorted(
         path.name for path in (ROOT / "fugal_subnet" / "inference").glob("*.py")
-        if "fugal_subnet.tee" in path.read_text(encoding="utf-8"))
-    assert importers == ["approved.py"]
+        if "fugal_subnet.tee" in path.read_text(encoding="utf-8")
+        or "fugal_subnet.validator_setup" in path.read_text(encoding="utf-8"))
+    assert importers == ["approved.py", "attested.py"]
 
 
 def test_the_epoch_id_has_one_source():

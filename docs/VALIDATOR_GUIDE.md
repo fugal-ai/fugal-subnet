@@ -691,6 +691,23 @@ blocks before the epoch ends), it submits all-burn once and stops asking, so
 a ledger that never arrives does not leave the last epoch's weights paying.
 Nothing here needs a setting.
 
+**Receipts (v0.17.0, from `FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`).** From that
+block the validator also reads the epoch's receipt bundle (published beside
+the ledger) and pays a miner only for the dollars that receipts signed inside
+its attested relay back. It checks each relay key's attestation itself
+(Intel DCAP and the GCP TPM quote, as for router proofs), so install the
+`tee` extra as you already do for `--live` (the validator logs an error every
+epoch if it cannot, once a receipts block is compiled). Relay images are
+approved by the release itself (both GCP bases with the committed relay
+composes); there is no variable to set, and on finney
+`FUGAL_INFERENCE_TEE_MEASUREMENTS` is ignored. When
+every receipt is valid your vector is the same as a validator's on an
+earlier release. A ledger published after its epoch's cutoff is now paid in
+the next epoch instead of being lost. The validator reads
+`https://api.fugalai.com/ledger` first and `https://fugalai.com/ledger` if
+that store does not serve a ledger that verifies. Nothing here needs a
+setting.
+
 **Mixed releases.** A validator on a release without the activation block
 keeps burning mechanism 1 after it. Mechanism 1's weights then differ between
 validators on the old release (all to the burn UID) and on the new one (the

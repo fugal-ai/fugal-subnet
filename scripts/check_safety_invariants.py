@@ -2345,6 +2345,13 @@ MECH1_MAY_IMPORT = frozenset({
     "fugal_subnet.inference.ledger_scorer", "fugal_subnet.inference",
     "fugal_subnet.inference.activation",
     "fugal_subnet.chain_reads", "fugal_subnet.benchmarks", "fugal_subnet.benchmarks.slicer",
+    # v0.17.0, the receipt check: the bundle, and the relay attestation check,
+    # which reads the TDX quote parser and DCAP verifier (tee.attestation) and
+    # the pinned GCP bases (validator_setup.PINNED_BASE_MEASUREMENTS, one list
+    # for both images); it reads those modules and changes nothing in them.
+    "fugal_subnet.inference.receipts", "fugal_subnet.inference.attested",
+    "fugal_subnet.inference.approved", "fugal_subnet.tee.attestation",
+    "fugal_subnet.validator_setup",
 })
 # The relay (fugal_subnet/inference/relay) is a separate program: what a
 # mechanism-1 miner runs in its own TDX VM. It never runs inside a validator
@@ -2721,6 +2728,31 @@ def check_mechanism_1_activation(errors: list[str], cfg=None, signers: bytes | N
         if not any(k.accepts(first_paid) for k in keys):
             errors.append(f"{where}: no INFERENCE_LEDGER_KEYS window covers ledger epoch "
                           f"{first_paid}, the first one the activation block ({on}) pays")
+    receipts_on = getattr(cfg, "FINNEY_INFERENCE_RECEIPTS_ON_BLOCK", None)
+    if receipts_on is not None and (type(receipts_on) is not int or receipts_on < 0
+                                    or receipts_on % bpe):
+        errors.append(f"{where}: FINNEY_INFERENCE_RECEIPTS_ON_BLOCK={receipts_on!r} is not an "
+                      f"epoch boundary ({bpe} blocks an epoch)")
+    elif receipts_on is not None and (on is None or receipts_on < on):
+        errors.append(f"{where}: FINNEY_INFERENCE_RECEIPTS_ON_BLOCK ({receipts_on}) is before "
+                      "the ledger scorer's activation block: it would decide nothing")
+    from fugal_subnet.inference import attested
+
+    composes = {net: attested.relay_compose_hashes(net) for net in ("finney", "test")}
+    for _hash, name in composes["finney"] + composes["test"]:
+        if name not in attested.RELAY_COMPOSE_VERSIONS:
+            errors.append(f"deploy/relay/{name}: not in attested.RELAY_COMPOSE_VERSIONS; the "
+                          "release states each committed relay compose's relay version")
+    if receipts_on is not None and not any(attested.compose_major(name) == attested.RELAY_MAJOR
+                                           for _hash, name in composes["finney"]):
+        errors.append(f"{where}: FINNEY_INFERENCE_RECEIPTS_ON_BLOCK is set and no committed "
+                      f"finney relay compose is relay major {attested.RELAY_MAJOR}: every "
+                      "receipt would come from an unapproved relay and every miner's pay "
+                      "would burn")
+    try:
+        activation.rotated_keys(tuple(keys), getattr(cfg, "INFERENCE_LEDGER_KEY_ROTATION", None))
+    except ValueError as e:
+        errors.append(f"{where}: INFERENCE_LEDGER_KEY_ROTATION: {e}")
     newest = None
     for _digest, (payload, sig) in sorted(ps.shipped_documents(shipped_dir).items()):
         try:

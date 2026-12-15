@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.17.0] - TBD (validator-v0.17.0, mechanism 1 receipts)
+
+Mechanism 1 only: nothing of mechanism 0 changes, and no mechanism-0 digest moves.
+`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK` ships as None (off); the release that sets it names the
+block. Before the block every epoch is scored exactly as in 0.16.0.
+
+- **Receipt-backed pay.** From the block a miner is paid only for the ledger dollars that
+  per-request receipts, signed inside its attested relay (relay 2.0), back. The receipts
+  come in a bundle published beside the ledger, signed by the ledger's key, with one Merkle
+  root per miner so a miner can check its own requests. The validator verifies each relay
+  key's attestation (`inference/attested.py`) and each receipt (`inference/receipts.py`).
+  When every receipt is valid the vector is exactly the 0.16.0 vector; receipt-less or
+  bad-receipt dollars burn.
+- **Outage window.** From the block a ledger published after its epoch's cutoff is paid
+  once, in the next epoch, under its own pool, instead of burning.
+- **Relay approved list for validators, compiled.** Both known GCP bases (`f4be9383…`,
+  `19420d69…`) paired with the committed relay composes the release states are relay major 2
+  (`attested.RELAY_COMPOSE_VERSIONS`), plus a grace for a future GCP firmware roll that keeps
+  the dstack image registers. On finney no variable adds to it. The release check refuses a
+  receipts block without a major-2 finney relay compose; image 3's
+  (`app-compose.frozen-2026-12-15-finney.json`, relay 2.0.0) is the one this release lists.
+- **Ledger store.** `https://api.fugalai.com/ledger` is read first, `https://fugalai.com/ledger`
+  as the fallback (the store earlier releases read).
+- **Ledger key rotation, pinned by constant.** `INFERENCE_LEDGER_KEY_ROTATION` names the next
+  key and the ledger epoch it takes over at; the retired key keeps one epoch of overlap. Its
+  public key is a placeholder (None) in this release, so nothing rotates yet.
+
 ## Relay 2.0.0 - unreleased (relay image 3, not yet built or measured)
 
 Mechanism 1's relay (`fugal_subnet/inference/relay/`). Validators and router miners are not
@@ -22,6 +49,11 @@ until image 3 is built, measured on a live TD and published under its own signed
   aggregator, with `venice_parameters.include_venice_system_prompt: false` forced). The other
   rows stay in the reference list the request-path tests use.
 - `RELAY_VERSION` is `2.0.0`.
+- **Image 3 built and measured (2026-12-15).** Image
+  `ghcr.io/fugal-ai/fugal-inference-relay@sha256:08e3d9fd1726eacd7bad3d50e7f4303ef607053cd080de70aecb8900390ddd8f`,
+  built from `339d1e0`; frozen compose `deploy/relay/app-compose.frozen-2026-12-15-finney.json`
+  (compose hash `a4264d9051e413ffa6aca8d2c31f527cfc4fae0985465223b575812b551dd018`), measured on a
+  live GCP TD on pinned base `f4be9383…a427`. Not yet published under a signed tag.
 
 ## [0.16.0] - TBD (validator-v0.16.0, protocol v5.5)
 

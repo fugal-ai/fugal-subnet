@@ -574,6 +574,7 @@ def test_the_ledger_scorer_called_directly_reads_the_release_store(world, monkey
     files = suite.publish(world, suite.honest_rows(world))
     chain = suite._finney(world)
     monkeypatch.setattr(config, "FINNEY_INFERENCE_LEDGER_URL", None)   # a release with no store
+    monkeypatch.setattr(config, "FINNEY_INFERENCE_LEDGER_URL_PRIMARY", None)
     monkeypatch.setattr(config, "INFERENCE_LEDGER_URL", "https://mine.invalid")
     got = ledger_scorer.decide(chain, world.epoch(), current_block=world.current_block,
                                deadline_block=world.deadline, keys=world.keys(),

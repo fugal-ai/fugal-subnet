@@ -2,66 +2,6 @@
   "schema": "fugal.inference.upstreams/1",
   "upstreams": [
     {
-      "provider": "anthropic",
-      "class": "maker",
-      "host": "api.anthropic.com",
-      "paths": ["/v1/messages"],
-      "auth": "x-api-key",
-      "wire": "anthropic",
-      "reasoning": {
-        "thinking.type": ["enabled", "adaptive", "disabled"],
-        "thinking.budget_tokens": {"min": 1024, "max": 128000},
-        "output_config.effort": ["low", "medium", "high", "xhigh", "max"]
-      }
-    },
-    {
-      "provider": "openai",
-      "class": "maker",
-      "host": "api.openai.com",
-      "paths": ["/v1/chat/completions"],
-      "auth": "bearer",
-      "wire": "openai",
-      "force_body": {"store": false},
-      "refuse_model_prefixes": ["ft:"],
-      "reasoning": {
-        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
-      }
-    },
-    {
-      "provider": "google",
-      "class": "maker",
-      "host": "generativelanguage.googleapis.com",
-      "paths": ["/v1beta/models"],
-      "auth": "x-goog-api-key",
-      "wire": "gemini",
-      "reasoning": {
-        "generationConfig.thinkingConfig.thinkingLevel": ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"],
-        "generationConfig.thinkingConfig.thinkingBudget": {"min": -1, "max": 32768},
-        "generationConfig.thinkingConfig.includeThoughts": [true, false]
-      }
-    },
-    {
-      "provider": "engy",
-      "class": "marketplace",
-      "host": "api.engy.ai",
-      "paths": ["/v1/chat/completions"],
-      "auth": "bearer",
-      "wire": "openai",
-      "force_body": {"provider": {"zdr": true}},
-      "reasoning": {
-        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
-        "reasoning.effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
-      }
-    },
-    {
-      "provider": "chutes",
-      "class": "marketplace",
-      "host": "llm.chutes.ai",
-      "paths": ["/v1/chat/completions"],
-      "auth": "bearer",
-      "wire": "openai"
-    },
-    {
       "provider": "openrouter",
       "class": "marketplace",
       "host": "openrouter.ai",
@@ -86,26 +26,21 @@
       }
     },
     {
-      "provider": "cheaperinference",
-      "class": "reseller",
-      "host": "api.cheaperinference.com",
-      "paths": ["/v1/chat/completions"],
-      "auth": "bearer",
-      "wire": "openai",
-      "force_body": {"zdr": true},
-      "reasoning": {
-        "reasoning_effort": ["low", "medium", "high"],
-        "reasoning.effort": ["low", "medium", "high"],
-        "reasoning.max_tokens": {"min": 1024, "max": 128000}
-      }
-    },
-    {
       "provider": "saygm",
       "class": "marketplace",
       "host": "api.saygm.com",
       "paths": ["/v1/chat/completions"],
       "auth": "bearer",
       "wire": "openai"
+    },
+    {
+      "provider": "venice",
+      "class": "aggregator",
+      "host": "api.venice.ai",
+      "paths": ["/api/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "force_body": {"venice_parameters": {"include_venice_system_prompt": false}}
     }
   ]
 }

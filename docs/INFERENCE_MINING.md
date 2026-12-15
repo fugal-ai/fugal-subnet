@@ -14,6 +14,13 @@
 > ships the first four. Items marked **(to be confirmed)** are not final.
 > Push a real key only once you are invited, and only to a relay whose
 > attestation matches that entry.
+>
+> **Relay 2.0 (image 3) is in this checkout, not yet released.** It ships
+> exactly three providers, `openrouter`, `saygm` and `venice`, and signs a
+> receipt for streamed replies as well as whole ones (below, "Receipts").
+> Image 3 is built, measured on a live TD and given its own signed
+> `inference-image-v*` tag before anyone runs it; until then image 2 is the
+> one to run.
 
 Serve model requests from your own provider accounts and, once payment
 starts, earn alpha for it.
@@ -90,6 +97,16 @@ The relay can call only the providers built into its image
 it. The class is fixed by the image, per provider: you cannot choose or change
 it, and you must offer each model under the provider that actually serves it.
 
+Relay 2.0 (image 3) lists exactly `openrouter`, `saygm` and `venice`:
+
+| Provider id | Class | Supply label | Notes |
+|---|---|---|---|
+| `saygm` | marketplace | Best price | through other people's keys behind one routing gateway |
+| `venice` | aggregator | Best price | requests always carry `venice_parameters: {"include_venice_system_prompt": false}` (a request with any other `venice_parameters` is refused) |
+| `openrouter` | marketplace | Best price | requests always carry `provider.data_collection: "deny"`, and replies served with an account's own provider key are refused |
+
+Image 2 (the released image) lists these eight:
+
 | Provider id | Class | Supply label | Notes |
 |---|---|---|---|
 | `anthropic`, `openai`, `google` | maker | Direct only | the model's own maker; `openai` requests always carry `store: false`; `google` is the Gemini API (not Vertex AI) |
@@ -126,6 +143,21 @@ worker for it ([miner terms](INFERENCE_MINER_TERMS.md), sections 3 and 6).
 Vertex AI and the other providers the relay code knows are not in the current
 image; their setup is documented when an image ships them
 ([INFERENCE_UPSTREAMS.md](INFERENCE_UPSTREAMS.md)).
+
+### Receipts
+
+Every reply your relay relays whole with status 200 carries a receipt signed
+by the relay's own key, the key its attestation binds to your hotkey. It
+states the usage the provider reported (input, output, and the cached part of
+the input), the model, the epoch the gateway bills it in, and a hash of the
+bytes the relay sent. A whole JSON reply carries it in two response headers;
+from relay 2.0 a streamed reply carries it as one last SSE event,
+`fugal_relay_receipt`, which the gateway removes before the buyer sees the
+stream. A reply with no receipt (no usage reported, a stream cut short) is
+not billed. For an OpenAI-style streamed chat request the relay asks the
+provider for its usage chunk (`stream_options.include_usage: true`), so a
+stream has usage to sign. Receipts are what the ledger's per-request entries
+are checked against.
 
 **Content stays out of your provider account.** The relay protects your key
 and the usage it reports; it cannot see your provider account's settings. The

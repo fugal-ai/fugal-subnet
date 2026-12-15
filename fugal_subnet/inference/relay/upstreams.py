@@ -1101,3 +1101,33 @@ def apply_forced_body(upstream: Upstream, body: bytes, doc: dict) -> bytes:
     if sent != expected:
         raise Refused("bad_body", "the body is not a UTF-8 JSON object")
     return out
+
+
+# The one field the relay adds to a streamed OpenAI-wire chat request: the
+# stream then ends with a usage chunk, which the stream's receipt is read from
+# (receipt.StreamUsage). Without it an OpenAI-compatible upstream may send no
+# usage on a stream, and a stream with no usage has no receipt.
+STREAM_USAGE = ("stream_options", "include_usage", "true")
+_CHAT_PATH_SUFFIX = "/chat/completions"
+
+
+def ensure_stream_usage(upstream: Upstream, path: str, body: bytes, doc: dict) -> bytes:
+    """`body` (as `apply_forced_body` returned it) with
+    `stream_options.include_usage: true` added when it is a streamed chat
+    request on the OpenAI wire and does not say so already. Added the way a
+    forced field is: as the first member of its object, the rest of the bytes
+    untouched; a request that sets it to another value, or sets
+    `stream_options` to something that is not an object, is refused, never
+    rewritten."""
+    import dataclasses
+
+    if upstream.wire != "openai" or not path.endswith(_CHAT_PATH_SUFFIX) \
+            or not isinstance(doc, dict) or doc.get("stream") is not True:
+        return body
+    try:
+        current = json.loads(body.decode("utf-8"), object_pairs_hook=_no_repeated_keys)
+    except (Refused, ValueError, RecursionError):
+        raise Refused("bad_body", "the body is not a UTF-8 JSON object") from None
+    only = dataclasses.replace(upstream, force_body=(), force_nested=(STREAM_USAGE,),
+                               force_siblings=())
+    return apply_forced_body(only, body, current)

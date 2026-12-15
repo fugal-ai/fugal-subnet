@@ -60,6 +60,7 @@ from fugal_subnet.inference.relay import RELAY_VERSION, google_auth, logging_che
 from fugal_subnet.inference.relay import upstreams as upstream_list
 from fugal_subnet.inference.relay.contract import (
     ATTESTATION_PATH,
+    H_EPOCH,
     H_NODE_KEY,
     H_PROVIDER,
     H_RECEIPT,
@@ -68,6 +69,7 @@ from fugal_subnet.inference.relay.contract import (
     H_SLOT,
     H_UPSTREAM_MODEL,
     HEALTH_PATH,
+    RECEIPT_EVENT_NAME,
     parse_nonce,
 )
 from fugal_subnet.inference.relay.identity import Identity
@@ -105,8 +107,10 @@ RECHECK_LOGGING_ON = frozenset({400, 401, 403, 404, 412})
 CUT_EVENT = b'event: fugal_relay_cut\ndata: {"reason": "%s"}\n\n'
 # The event name is reserved: an upstream's own event of that name is dropped
 # on every route (ReservedEventFilter), and an SSE event held for that check
-# may be at most this long.
+# may be at most this long. The receipt event's name (RECEIPT_EVENT_NAME) is
+# reserved the same way.
 CUT_EVENT_NAME = b"fugal_relay_cut"
+RESERVED_EVENT_NAMES = frozenset({CUT_EVENT_NAME, RECEIPT_EVENT_NAME})
 MAX_SSE_EVENT_BYTES = 4 * 1024 * 1024
 MAX_PROVISION_BODY_BYTES = 256 * 1024
 BODY_READ_TIMEOUT_S = 60.0
@@ -223,6 +227,10 @@ class _Seen:
     received: int = 0
     sent: int = 0
     outcome: str = "ok"
+    # What a receipt echoes: the gateway's epoch (None: no receipt) and the
+    # model it named.
+    epoch: int | None = None
+    model: str = ""
     # The reply once its status line has gone out: from then on no other
     # response can be sent on this connection.
     started: web.StreamResponse | None = None
@@ -238,15 +246,16 @@ def _one(headers, name: str) -> str | None:
 
 class ReservedEventFilter:
     """Drops, from an upstream's SSE stream, any event whose `event` field is
-    the relay's reserved name (CUT_EVENT_NAME), with all that event's lines,
-    so the only such event a caller can see is one the relay wrote. Every
+    one of the relay's reserved names (RESERVED_EVENT_NAMES: the cut event and
+    the receipt event), with all that event's lines, so the only such event a
+    caller can see is one the relay wrote. Every
     other byte goes on unchanged and in order.
 
     Lines end with CR, LF or CRLF (the SSE rule); an event ends at an empty
     line. An event is held until its empty line, since its `event` field may
     follow its data lines. The field is matched after the SSE parsing: the
     name `event` exactly, an optional single space after the colon, the
-    value exactly the reserved name."""
+    value exactly a reserved name."""
 
     def __init__(self) -> None:
         self._pending = b""          # bytes not yet split into whole lines
@@ -290,7 +299,7 @@ class ReservedEventFilter:
         if colon and name == b"event":
             if value.startswith(b" "):
                 value = value[1:]
-            if value == CUT_EVENT_NAME:
+            if value in RESERVED_EVENT_NAMES:
                 self._reserved = True
         self._event.append(line)
         self._size += len(line)
@@ -599,6 +608,7 @@ class Relay:
         rid = _one(request.headers, H_REQUEST_ID)
         if rid is not None and _PLAIN_ID.fullmatch(rid):
             seen.rid = rid
+        seen.epoch = receipt.parse_epoch(_one(request.headers, H_EPOCH))
         if not self._bucket.take():
             raise _Stop(429, "rate_limited", {"retry-after": "1"})
         listed = self.upstreams.get(_one(request.headers, H_PROVIDER) or "")
@@ -624,6 +634,7 @@ class Relay:
                 raise _Stop(405, "method_not_allowed")
         else:
             model = upstream_list.clean_model(_one(request.headers, H_UPSTREAM_MODEL))
+            seen.model = model
             if not upstream.allows_path(path):
                 raise upstream_list.Refused("path_not_allowed", "outside this upstream's paths")
         query = upstream_list.clean_query(upstream, query)
@@ -642,6 +653,7 @@ class Relay:
         else:
             doc = upstream_list.check_model(upstream, path, body, model)
             body = upstream_list.apply_forced_body(upstream, body, doc)
+            body = upstream_list.ensure_stream_usage(upstream, path, body, doc)
         if upstream.logging_path and method == "POST":
             # The model is served only while its provider-side logging reads off.
             state = await self.logging.ensure(upstream.provider, model)
@@ -812,15 +824,12 @@ class Relay:
                 if state != "provider_key":
                     raise _Stop(502, "own_key_unverified")
             if whole:
-                usage = receipt.read_usage(upstream.wire, held)
-                if usage is not None and seen.rid != "-":
-                    payload = receipt.build(
-                        request_id=seen.rid, provider=upstream.provider,
-                        upstream_host=upstream.host, model_echo=usage[0],
-                        input_tokens=usage[1], output_tokens=usage[2],
-                        cache_creation_input_tokens=usage[3], cache_read_input_tokens=usage[4])
-                    headers[H_RECEIPT], headers[H_RECEIPT_PAYLOAD] = receipt.headers(
-                        payload, self.identity.sign(payload))
+                sent = receipt.BodyHash()
+                sent.update(held)
+                signed = self._receipt(upstream, seen, receipt.read_usage(upstream.wire, held),
+                                       sent, streamed=False)
+                if signed is not None:
+                    headers[H_RECEIPT], headers[H_RECEIPT_PAYLOAD] = receipt.headers(*signed)
                 seen.sent = len(held)
                 return web.Response(status=200, body=held, headers=headers)
 
@@ -832,6 +841,10 @@ class Relay:
         if own_key:
             return await self._relay_checked_stream(request, reply, upstream, seen, response)
         sse = ReservedEventFilter() if media == "text/event-stream" else None
+        # A stream's receipt: its usage read as it passes, and the bytes sent.
+        usage = receipt.StreamUsage(upstream.wire) \
+            if sse is not None and reply.status == 200 else None
+        sent = receipt.BodyHash()
         try:
             await response.prepare(request)
             if held:
@@ -865,9 +878,14 @@ class Relay:
                     seen.outcome = "caller_gone"
                     return response
                 seen.sent += len(chunk)
+                sent.update(chunk)
+                if usage is not None:
+                    usage.feed(chunk)
             if not raw:
                 break
         try:
+            if usage is not None:
+                await self._write_stream_receipt(response, upstream, seen, usage, sent)
             await response.write_eof()
         except (ConnectionError, OSError):
             seen.outcome = "caller_gone"
@@ -921,6 +939,8 @@ class Relay:
             return response
         pending, held, verdict = b"", [], None
         sse = ReservedEventFilter()
+        usage = receipt.StreamUsage(upstream.wire)
+        sent = receipt.BodyHash()
         while True:
             try:
                 raw = await reply.content.readany()
@@ -931,6 +951,7 @@ class Relay:
             except ValueError:
                 return await cut("own_key_unverified")
             last = not raw
+            usage.feed(chunk)
             pending += chunk
             lines = pending.split(b"\n")
             pending = b"" if last else lines.pop()
@@ -961,6 +982,7 @@ class Relay:
                         body = b"".join(out)
                         await response.write(body)
                         seen.sent += len(body)
+                        sent.update(body)
                         tail = (tail + body)[-2:]
                     return await cut("own_key_reply_refused")
                 if verdict is None and (held or ending or state == "provider_key"):
@@ -976,15 +998,46 @@ class Relay:
                     body = b"".join(out)
                     await response.write(body)
                     seen.sent += len(body)
+                    sent.update(body)
                     tail = (tail + body)[-2:]
                 if last:
                     if verdict != "provider_key":
                         return await cut("own_key_unverified")
+                    await self._write_stream_receipt(response, upstream, seen, usage, sent)
                     await response.write_eof()
                     return response
             except (ConnectionError, OSError):
                 seen.outcome = "caller_gone"
                 return response
+
+    # --- receipts (receipt.py) ------------------------------------------------
+
+    def _receipt(self, upstream, seen: _Seen, usage, sent: receipt.BodyHash, *,
+                 streamed: bool) -> tuple[bytes, bytes] | None:
+        """(payload, signature) of a reply relayed whole with status 200, or
+        None when it has no receipt: no usage the relay could read, or a
+        request without the gateway's request id or epoch."""
+        if usage is None or seen.rid == "-" or seen.epoch is None or not self.store.hotkey:
+            return None
+        payload = receipt.build(
+            hotkey=self.store.hotkey, td_pubkey=self.identity.td_pubkey.hex(),
+            epoch_index=seen.epoch, request_id=seen.rid, provider=upstream.provider,
+            upstream_host=upstream.host, model_requested=seen.model,
+            model_echo=usage.echo, streamed=streamed, input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens, cache_read_input_tokens=usage.cache_read,
+            cache_creation_input_tokens=usage.cache_created, body_sha256=sent.hexdigest(),
+            body_bytes=sent.size, relay_version=RELAY_VERSION)
+        return payload, self.identity.sign(receipt.message(payload))
+
+    async def _write_stream_receipt(self, response, upstream, seen: _Seen,
+                                    usage: receipt.StreamUsage, sent: receipt.BodyHash) -> None:
+        """At the end of a stream relayed whole: its receipt event, when it
+        has one. Raises what a write raises."""
+        signed = self._receipt(upstream, seen, usage.result(), sent, streamed=True)
+        if signed is not None:
+            event = receipt.stream_event(*signed, sent.tail)
+            await response.write(event)
+            seen.sent += len(event)
 
     @staticmethod
     async def _read_bounded(reply: aiohttp.ClientResponse, limit: int) -> tuple[bytes, bool]:

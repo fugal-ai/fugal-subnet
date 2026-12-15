@@ -19,10 +19,14 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 
 from fugal_subnet.inference.relay import rehearsal, server
-from fugal_subnet.inference.relay import upstreams as upstream_list
 from tests import test_inference_relay_support as support
+from tests.inference_upstreams_reference import load_reference, reference_upstreams
 
-LISTED = sorted(u.host for u in upstream_list.load().values() if u.host)
+# Relay 2.0 ships three providers; these tests exercise the code with the
+# reference list's providers (tests/inference_upstreams_reference.py).
+pytestmark = pytest.mark.usefixtures(reference_upstreams.__name__)
+
+LISTED = sorted(u.host for u in load_reference().values() if u.host)
 
 
 def _ca_pem(authority: support.Authority) -> str:

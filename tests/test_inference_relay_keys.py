@@ -14,13 +14,18 @@ from pathlib import Path
 
 import pytest
 
-from fugal_subnet.inference.relay import keys, upstreams
+from fugal_subnet.inference.relay import keys
 from fugal_subnet.inference.relay.contract import slot_id
 from fugal_subnet.tee.provision import ProvisionError, new_nonce
+from tests.inference_upstreams_reference import load_reference, reference_upstreams
+
+# Relay 2.0 ships three providers; these tests exercise the code with the
+# reference list's providers (tests/inference_upstreams_reference.py).
+pytestmark = pytest.mark.usefixtures(reference_upstreams.__name__)
 
 REPO = Path(__file__).resolve().parent.parent
 SOURCE = REPO / "fugal_subnet" / "inference" / "relay" / "keys.py"
-PROVIDERS = upstreams.load()
+PROVIDERS = load_reference()
 
 ALICE = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
 SECRET = "0a" * 32

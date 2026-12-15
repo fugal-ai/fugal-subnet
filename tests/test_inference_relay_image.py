@@ -286,7 +286,7 @@ def test_the_released_relay_images_are_the_measured_ones():
     """Each released image's frozen compose hash and the digest it pins, as
     measured on a live TD: image 1 (inference-image-v2026.11.29, 2026-11-29)
     and image 2 (inference-image-v2026.12.01, 2026-11-30). The checkout's
-    compose and upstream list are image 2's."""
+    compose is image 2's; its upstream list is relay 2.0's."""
     import hashlib
 
     def sha(path):
@@ -301,8 +301,11 @@ def test_the_released_relay_images_are_the_measured_ones():
     assert sha(image2) == "95f8572b85cfb01adb006b5244e3e79c603a36295576fc3b4327cb721eaf8aa1"
     assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
             "51b413534edc5bdd58f5826a06a6af75f93d35a3a3b47c27ea360bde8377c47e") in COMPOSE
+    # Image 2's upstream list had sha256 c4f2497b...d036. The checkout's list
+    # is relay 2.0's (image 3, not yet built or measured): pinned here so a
+    # change to it is a deliberate one.
     upstreams = ROOT / "fugal_subnet" / "inference" / "relay" / "upstreams.json"
-    assert sha(upstreams) == "c4f2497bbb63e1dcff253d69883c78348cfe36767e06219dd54271360134d036"
+    assert sha(upstreams) == "26a96cf218167088378837fc1f5968c831c7ff25720e65c9356cee7c3809f1b8"
 
 
 def test_the_readme_documents_only_flags_the_scripts_have():
@@ -365,11 +368,9 @@ def test_the_entrypoint_starts_answers_health_and_stops_on_sigterm():
         proc.stderr.close()
 
 
-def test_the_image_ships_exactly_the_providers_that_passed_a_real_test():
-    """The release image lists only the providers that passed a real request
-    through a real attested relay: image 1's four (OpenRouter, OpenAI,
-    Anthropic, Google) and the four added in image 2 (Engy, Chutes, SayGM,
-    Cheaper Inference). Each shipped row is its reference row unchanged, so
+def test_the_image_ships_exactly_the_relay_2_providers():
+    """Relay 2.0 (image 3) lists exactly OpenRouter, SayGM and Venice (owner
+    decision 2026-12-14). Each shipped row is its reference row unchanged, so
     every rule the request-path tests hold for that row holds for the image,
     and each row's class is the supply label it gives. Adding a provider is
     copying its reference row back after its own real test: a new image and a
@@ -377,6 +378,7 @@ def test_the_image_ships_exactly_the_providers_that_passed_a_real_test():
     from fugal_subnet.inference.relay import upstreams
     from tests.inference_upstreams_reference import (
         R1_PROVIDERS,
+        R2_PROVIDERS,
         REFERENCE_FILE,
         RELEASE_PROVIDERS,
         load_reference,
@@ -384,10 +386,8 @@ def test_the_image_ships_exactly_the_providers_that_passed_a_real_test():
 
     shipped_doc = json.loads(upstreams.UPSTREAMS_FILE.read_text(encoding="utf-8"))
     assert [row["provider"] for row in shipped_doc["upstreams"]] == list(RELEASE_PROVIDERS)
-    assert tuple(upstreams.load()) == RELEASE_PROVIDERS == (
-        "anthropic", "openai", "google", "engy", "chutes", "openrouter",
-        "cheaperinference", "saygm")
-    assert set(R1_PROVIDERS) < set(RELEASE_PROVIDERS), "image 2 keeps every image-1 provider"
+    assert tuple(upstreams.load()) == RELEASE_PROVIDERS == ("openrouter", "saygm", "venice")
+    assert set(R1_PROVIDERS) < set(R2_PROVIDERS)
     reference_doc = json.loads(REFERENCE_FILE.read_text(encoding="utf-8"))
     assert shipped_doc["schema"] == reference_doc["schema"]
     reference_rows = {row["provider"]: row for row in reference_doc["upstreams"]}
@@ -396,13 +396,10 @@ def test_the_image_ships_exactly_the_providers_that_passed_a_real_test():
     # the shipped order is the reference list's order
     reference_order = [row["provider"] for row in reference_doc["upstreams"]]
     assert sorted(RELEASE_PROVIDERS, key=reference_order.index) == list(RELEASE_PROVIDERS)
-    # the supply label each class gives: a maker is Direct only behind a
-    # miner; a reseller or marketplace is Best price
+    # the supply label each class gives: a marketplace is Best price, an
+    # aggregator Direct only behind a miner
     assert {p: u.cls for p, u in upstreams.load().items()} == {
-        "anthropic": "maker", "openai": "maker", "google": "maker",
-        "engy": "marketplace", "chutes": "marketplace", "openrouter": "marketplace",
-        "cheaperinference": "reseller", "saygm": "marketplace"}
-    # nothing templated, no cloud token host, no logging check: the Vertex
-    # and Bedrock rows are not in this image
+        "openrouter": "marketplace", "saygm": "marketplace", "venice": "aggregator"}
+    # nothing templated, no cloud token host, no logging check
     assert all(u.template is None and not u.token_host for u in upstreams.load().values())
     assert set(upstreams.load()) < set(load_reference())

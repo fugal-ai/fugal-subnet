@@ -455,6 +455,12 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
             logger.info("Protocol v5.2 (v0.13.0): from the first epoch whose boundary is at or "
                         "after block %d (epoch %d)", v52_block, v52_block // blocks_per_epoch)
 
+    # The published set's kept state is read only now, with the v5 pool's ids
+    # known (v5 reveals publish votes on them; without them the kept set is
+    # set aside at every restart).
+    if v4_session is not None and getattr(v4_session, "published", None) is not None:
+        v4_session.published.admit(_v5_published_ids(v5_session))
+
     # The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): the TD folds
     # the root's schedule pointer at every boundary, as validators do, and
     # verifies each document against the signers inside this image. None
@@ -1042,6 +1048,18 @@ def _parse_v4_challenge_usd(text):
 
 
 
+def _v5_published_ids(v5_session) -> frozenset:
+    """The question ids a v5 reveal's votes may name, for the published set
+    (memo_sync.ChainSet.admit): the v5 session's pool and the questions v5.4
+    adds; none without a v5 session. What a validator passes as
+    `other_pool_ids` (its _v5_pool_ids)."""
+    if v5_session is None:
+        return frozenset()
+    rows = list(getattr(v5_session, "pool", ()) or ()) + list(
+        getattr(v5_session, "added_v5_4", None) or ())
+    return frozenset(str(q["question_id"]) for q in rows)
+
+
 def _v4_state_dir(text):
     """The TD's v4 state directory (--v4-state-dir / FUGAL_V4_STATE_DIR):
     `results/v4` under the working directory by default, which in the image
@@ -1528,7 +1546,8 @@ def _v4_published(subtensor, *, netuid: int, pool, first_epoch: int, blocks_per_
 
     path = None if state_dir is None else os.path.join(os.fspath(state_dir), memo_sync.TD_FILE)
     return memo_sync.ChainSet(pool=pool, read_at=read_at, reveal_bytes=fetch_reveal,
-                              snapshot=snapshot, path=path, refuse=True)
+                              snapshot=snapshot, path=path, refuse=True, autosave=True,
+                              load=False)
 
 
 def _assert_chain_allows(network: str, mock: bool):

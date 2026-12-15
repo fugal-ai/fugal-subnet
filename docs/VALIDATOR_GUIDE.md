@@ -711,8 +711,10 @@ Nothing here needs a setting.
 
 ### Receipts (relay 2.0)
 
-From the receipts activation block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`;
-before it nothing changes) each ledger epoch carries, beside the ledger files
+Validator v0.17.0 carries receipt checking switched off:
+`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK` ships as None, so until a release sets it
+every epoch is scored exactly as before, and the release that sets it names
+the block. From that block each ledger epoch carries, beside the ledger files
 the scorer already reads, a **receipt bundle**: every relay receipt behind the
 epoch's earnings (`receipts.jsonl`), the attestation binding each relay's
 signing key to its hotkey (`relays.jsonl`), and a manifest signed by the same
@@ -734,10 +736,23 @@ ledger key with the two files' hashes and **one Merkle root per miner**
    ledger's own, so unbacked dollars burn. **When every receipt is valid the
    vector is identical to that of a validator without the release.**
 
+**The approved relay list.** Relay images are approved by the release itself:
+both GCP bases with the committed relay composes (relay image 3,
+`deploy/relay/app-compose.frozen-2026-12-15-finney.json`, relay 2.0.0). There
+is no variable to set, and on finney `FUGAL_INFERENCE_TEE_MEASUREMENTS` is
+ignored. The validator checks each relay key's attestation itself (Intel DCAP
+and the GCP TPM quote, as for router proofs), so install the `tee` extra as
+you already do for `--live`; once a receipts block is compiled, a validator
+that cannot logs an error every epoch.
+
 **A late ledger.** A ledger published too late for the next epoch is scored
 one epoch later, together with the following ledger, each capped by its own
 pool. A ledger is scored once at most: on time or one epoch late, never both
 and never later. A validator without the release burns such an epoch.
+
+**The ledger store.** The validator reads `https://api.fugalai.com/ledger`
+first and `https://fugalai.com/ledger` if that store does not serve a ledger
+that verifies.
 
 **The ledger key.** The release may pin a next ledger signing key with its own
 activation block, overlapping the current key by one epoch. A validator
@@ -746,8 +761,8 @@ after validators holding most of the stake have upgraded; the release notice
 says when.
 
 Log lines name the bundle's outcome per epoch, and `inference.jsonl` records
-it beside the ledger outcome. Nothing here needs a setting;
-`FUGAL_INFERENCE_SCORER=burn` stays the emergency switch.
+it beside the ledger outcome. Beyond the `tee` extra nothing here needs a
+setting; `FUGAL_INFERENCE_SCORER=burn` stays the emergency switch.
 
 **Mixed releases.** A validator on a release without the activation block
 keeps burning mechanism 1 after it. Mechanism 1's weights then differ between

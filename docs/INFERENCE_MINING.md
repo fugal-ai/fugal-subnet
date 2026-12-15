@@ -3,17 +3,22 @@
 > **Relay 2.0 (image 3).** Mechanism 1 pays from the signed ledger the gateway
 > publishes each epoch (`FINNEY_INFERENCE_LEDGER_ON_BLOCK` in
 > `fugal_subnet/config.py`). Relay 2.0 adds a **signed receipt** for every
-> request a relay serves, and validators from the receipts release pay only
-> receipt-backed earnings (see [How Payment Works](#how-payment-works)). The
-> current relay image is **image 3** (`RELAY_VERSION` 2.0.0): its digest is
-> pinned in `deploy/relay/docker-compose.yaml`, and its approved entry is in
-> the signed `inference-image-v<date>` tag the release notice names. It ships
-> three providers: `venice`, `saygm` and `openrouter`. The gateway refuses
-> relays older than 2.0.0, so images 1 and 2 no longer serve billed traffic.
-> Entry is by invitation. The registry is `https://api.fugalai.com/registry/v1`
-> and the ledger store is `https://api.fugalai.com/ledger`. Push a real key
-> only once you are invited, and only to a relay whose attestation matches the
-> approved entry.
+> request a relay serves. From the receipts block
+> (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`; validator v0.17.0 ships it as None,
+> so receipt checking is **not active yet** and the release that sets it names
+> the block) validators pay only receipt-backed earnings (see
+> [How Payment Works](#how-payment-works)). The current relay image is
+> **image 3** (`RELAY_VERSION` 2.0.0), measured on a live GCP TD on
+> 2026-12-15: its digest is pinned in `deploy/relay/docker-compose.yaml`, its
+> frozen compose is `deploy/relay/app-compose.frozen-2026-12-15-finney.json`,
+> it is on the relay list compiled into validator v0.17.0, and its approved
+> entry is in the signed `inference-image-v<date>` tag the release notice
+> names. It ships three providers: `venice`, `saygm` and `openrouter`. The
+> gateway refuses relays older than 2.0.0, so images 1 and 2 no longer serve
+> billed traffic. Entry is by invitation. The registry is
+> `https://api.fugalai.com/registry/v1` and the ledger store is
+> `https://api.fugalai.com/ledger`. Push a real key only once you are
+> invited, and only to a relay whose attestation matches the approved entry.
 
 Serve model requests from your own provider accounts and, once payment
 starts, earn alpha for it.
@@ -98,8 +103,8 @@ it, and you must offer each model under the provider that actually serves it.
 
 | Provider id | Class | Supply label | Notes |
 |---|---|---|---|
-| `venice` | aggregator | Best price | requests always carry `venice_parameters.include_venice_system_prompt: false` |
-| `saygm` | marketplace | Best price | the model is run by independent operators |
+| `venice` | aggregator | Best price | requests always carry `venice_parameters: {"include_venice_system_prompt": false}` (a request with any other `venice_parameters` is refused) |
+| `saygm` | marketplace | Best price | the model is run by independent operators, through their own keys behind one routing gateway |
 | `openrouter` | marketplace | Best price | requests always carry `provider.data_collection: "deny"`, and replies served with an account's own provider key are refused |
 
 "Direct only" supply can serve both kinds of buyer (below); "Best price"
@@ -387,7 +392,9 @@ Each epoch pays the previous epoch's signed record, read from the ledger store
 the same bytes) and believed for its signature, never for its URL. The rule
 switched on at a block compiled into the release (the same block on every
 validator; no local setting on mainnet changes it). Receipt checking switches
-on the same way, at the block the receipts release names (see
+on the same way, at the receipts block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`,
+None in validator v0.17.0, so not active yet; the release that sets it
+names the block; see
 [Receipts](#receipts)) ("Mechanism 1's scorer" in
 the [Validator Guide](VALIDATOR_GUIDE.md); [INVARIANTS.md](INVARIANTS.md),
 "Mechanism 1", M5 and "Mechanism 1: the ledger scorer").
@@ -458,7 +465,8 @@ they are worth is set by the alpha price when you sell. These numbers are not a 
 ## Receipts
 
 From relay 2.0 every request your relay serves to the end carries a signed
-receipt. The exact byte format ships with the receipts release; in short:
+receipt (schema `fugal.inference.receipt/2`, in
+`fugal_subnet/inference/relay/receipt.py`). In short:
 
 - **What it holds:** your hotkey, the relay's TD signing key, the epoch and the
   gateway's request id, the provider and host it called, the model it asked for
@@ -474,7 +482,9 @@ receipt. The exact byte format ships with the receipts release; in short:
   request.
 - **How it travels:** on a whole JSON reply in two response headers; on a
   stream as one final event, `fugal_relay_receipt`, which the gateway removes
-  before the buyer sees it.
+  before the buyer sees it. For an OpenAI-style streamed chat request the
+  relay asks the provider for its usage chunk
+  (`stream_options.include_usage: true`), so a stream has usage to sign.
 
 **The receipt-backed ledger.** Each epoch the gateway publishes, beside the
 signed ledger files validators already read, every receipt behind the
@@ -484,15 +494,15 @@ per miner** over that miner's receipts (RFC 6962). Anyone can recompute the
 roots. You can check that each of your requests is in your root, and that your
 earnings in the ledger match your receipts.
 
-**What validators pay.** A validator running the receipts release checks every
+**What validators pay.** From the receipts block a validator checks every
 receipt: the signature, the relay's attestation against the approved relay
 list, the hotkey, epoch, request id and provider. Per ledger row it pays the
 smaller of the row's earnings and the sum of its valid receipts; the rest
 burns. When every receipt is valid this gives exactly the weights a validator
-without the release sets, so honest ledgers pay the same either way.
+on an earlier release sets, so honest ledgers pay the same either way.
 
 **A late ledger.** If the gateway publishes an epoch's ledger too late for the
-next epoch, validators running the receipts release score it one epoch later
+next epoch, validators from the receipts block score it one epoch later
 instead of losing it. A ledger is scored once, never twice.
 
 ## What Makes a Worker Ineligible

@@ -18,11 +18,12 @@ which image it runs, which hotkey it serves and which TLS key it speaks with.
     google_auth.py  access tokens for Vertex AI, made in the relay from the
                   miner's service-account key
     identity.py   the keys the relay makes at boot and its attestation
-    receipt.py    the signed receipt of a buffered reply
+    receipt.py    the signed receipt of a reply (a whole JSON reply's headers,
+                  or a stream's last event)
     server.py     the two listeners and the request path
 
 Mechanism 0 imports nothing from here, and this package reads nothing a
 mechanism-0 score, proof or digest depends on.
 """
 
-RELAY_VERSION = "1.0.0"
+RELAY_VERSION = "2.0.0"

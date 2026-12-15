@@ -16,7 +16,12 @@ import pytest
 
 from fugal_subnet.inference.relay import contract
 from tests import test_inference_relay_support as support
+from tests.inference_upstreams_reference import reference_upstreams
 from tests.test_inference_relay_support import ALICE, NODE_SECRET, PROVIDER_KEYS, load_script
+
+# Relay 2.0 ships three providers; these tests exercise the code with the
+# reference list's providers (tests/inference_upstreams_reference.py).
+pytestmark = pytest.mark.usefixtures(reference_upstreams.__name__)
 
 prov = load_script("inference_provision")
 miner = load_script("inference_miner")

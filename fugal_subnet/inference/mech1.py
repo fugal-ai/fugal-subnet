@@ -421,6 +421,17 @@ def _selection(subtensor, epoch: InferenceEpoch, schedule_view):
                 _REPORTED.add(name)
                 _quietly(logger.warning, "Mechanism 1: %s is ignored on finney, where the "
                                          "release decides when the ledger scorer is on", name)
+        if data.receipts_on_block is not None:
+            from fugal_subnet.inference import attested
+
+            for problem in attested.readiness():
+                if problem not in _REPORTED:
+                    _REPORTED.add(problem)
+                    _quietly(logger.error, "Mechanism 1: this release checks relay receipts "
+                                           "from block %s and this validator cannot verify a "
+                                           "relay attestation: %s. Fix it before the block, "
+                                           "or every miner's pay burns on this validator.",
+                             data.receipts_on_block, problem)
         return activation.select(epoch_index=epoch.epoch_index,
                                  boundary_block=epoch.boundary_block,
                                  blocks_per_epoch=slicer.blocks_per_epoch(config.EPOCH_INTERVAL),
@@ -442,7 +453,11 @@ def _ledger_vector(subtensor, epoch: InferenceEpoch, current: int, deadline_bloc
         decision = ledger_scorer.decide(subtensor, epoch, current_block=current,
                                         deadline_block=deadline_block,
                                         base_url=selection.base_url, keys=selection.key_bytes(),
-                                        key_accepts=selection.accepts)
+                                        key_accepts=selection.accepts,
+                                        base_urls=getattr(selection, "base_urls", None) or None,
+                                        receipts=bool(getattr(selection, "receipts", False)),
+                                        receipts_on_block=getattr(selection,
+                                                                  "receipts_on_block", None))
         if decision.wait:
             wait = PENDING if decision.status == ledger_scorer.PENDING else DEFERRED
             return wait, [], [], decision.detail

@@ -8,14 +8,19 @@ been checked, and what was left out. It is not part of the image, so it can be
 corrected without a new image; the list itself cannot.
 
 > **Relay 2.0 (image 3) ships three entries: `venice` (aggregator), `saygm`
-> (marketplace) and `openrouter` (marketplace).** Every other entry is out of
-> the image, including image 2's `openai`, `anthropic`, `google`, `engy`,
-> `chutes` and `cheaperinference`. Each row is copied byte for byte from the
-> reference list, and each passes a real request through a real attested relay
-> running image 3 before the image is approved ("What must happen at release").
-> SayGM and OpenRouter each passed a real request through an attested relay on
-> earlier images (OpenRouter on 2026-11-28, SayGM on 2026-11-30 UTC); Venice is
-> new in image 3.
+> (marketplace) and `openrouter` (marketplace)** (owner decision 2026-12-14).
+> Every other entry is out of the image, including image 2's `openai`,
+> `anthropic`, `google`, `engy`, `chutes` and `cheaperinference`; their rows
+> stay in the reference list. Each shipped row is copied byte for byte from
+> the reference list, and each passes a real request through a real attested
+> relay running image 3 before the image is approved ("What must happen at
+> release"). SayGM and OpenRouter each passed a real request through an
+> attested relay on earlier images (OpenRouter on 2026-11-28, SayGM on
+> 2026-11-30 UTC); Venice is new in image 3: Venice's OpenAI-compatible API
+> at `api.venice.ai/api/v1/chat/completions`, with
+> `venice_parameters: {"include_venice_system_prompt": false}` forced whole
+> on every request (the same rule the gateway applies to its own Venice
+> calls).
 >
 > Images 1 and 2 (`inference-image-v2026.11.29`, `inference-image-v2026.12.01`)
 > are retired: the gateway refuses a relay older than 2.0.0 for billed traffic,
@@ -114,7 +119,7 @@ and path?
 | `openrouter` | marketplace | `openrouter.ai` | `/api/v1/chat/completions` | bearer | openai | **in image 3**; real request through an attested relay 2026-11-28. **Class changed from `aggregator`**: behind a miner it is the miner's own keys and account configuration (its own provider keys, presets, routing settings) behind one API. Replies served with the account's own provider key are refused (below); `preset`, `models`, `route` and `@preset/` model ids refused; `provider.data_collection: "deny"` forced | https://openrouter.ai/docs/api/reference/overview, https://openrouter.ai/docs/guides/overview/auth/byok |
 | `cheaperinference` | reseller | `api.cheaperinference.com` | `/v1/chat/completions` | bearer | openai | untested; ZDR forced | https://www.cheaperinference.com/docs |
 | `saygm` | marketplace | `api.saygm.com` | `/v1/chat/completions` | bearer | openai | **in image 3**; real request through an attested relay 2026-11-30; miners' own provider keys behind one routing gateway | https://docs.saygm.com/api/overview/, https://docs.saygm.com/mining/overview/ |
-| `venice` | aggregator | `api.venice.ai` | `/api/v1/chat/completions` | bearer | openai | **in image 3**; new; `venice_parameters.include_venice_system_prompt: false` forced. Venice runs some models itself and routes others on to other hosts, so it is labelled by the stricter class | Venice API reference; source recorded with the real test at release |
+| `venice` | aggregator | `api.venice.ai` | `/api/v1/chat/completions` | bearer | openai | **in image 3**; new; `venice_parameters.include_venice_system_prompt: false` forced (the object forced whole); no reasoning settings forwarded. Venice runs some models itself and routes others on to other hosts, so it is labelled by the stricter class | the gateway's own Venice supplier entry (base URL `https://api.venice.ai/api/v1`, OpenAI wire); source recorded with the real test at release |
 
 ## Vertex AI: a host that names a region
 
@@ -395,22 +400,29 @@ checks to it at the gateway.
 
 ## Receipts and cached input
 
-From relay 2.0 the relay signs a receipt (schema `fugal.inference.receipt/2`)
-on every reply it relays to completion: on a whole JSON reply in the
+From relay 2.0 the relay signs a receipt (schema `fugal.inference.receipt/2`,
+`receipt.py`, signed over the domain `fugal-inference-receipt/2\n` and the
+payload) on every reply it relays to completion: on a whole JSON reply in the
 `x-fugal-receipt` and `x-fugal-receipt-payload` headers, on a stream as one
 final `fugal_relay_receipt` event, a reserved name like `fugal_relay_cut` (an
 upstream event of that name is dropped, so the only one a gateway sees is the
-relay's). It carries the usage below, the provider and host, the requested and
-reported model, the gateway's request id and epoch, and the SHA-256 and length
-of the reply bytes relayed before it. It is signed with the relay's
-attested TD key. A reply that is cut, fails midway or reports no usage has no
-receipt. The gateway publishes every receipt with the epoch's ledger, with one
-Merkle root per miner, and validators running the receipts release pay only
+relay's). It carries the hotkey and the relay's TD key, the usage below, the
+provider and host, the requested and reported model, whether the reply was
+streamed, the gateway's request id and epoch (`x-fugal-epoch`), and the
+SHA-256 and length of the reply bytes relayed before it. It is signed with
+the relay's attested TD key. The relay adds `stream_options.include_usage:
+true` to a streamed OpenAI-wire chat request (a request that sets it to
+anything else is refused), so the stream ends with a usage chunk to sign. A
+reply that is cut, fails midway or reports no usage has no receipt. The
+gateway publishes every receipt with the epoch's ledger, with one Merkle root
+per miner, and from the receipts block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`,
+None in validator v0.17.0, so not active yet) validators pay only
 receipt-backed earnings ([INFERENCE_MINING.md](INFERENCE_MINING.md),
 "Receipts"; [VALIDATOR_GUIDE.md](VALIDATOR_GUIDE.md)).
 
-`input_tokens` in a receipt is the whole billable input and two counts are
-reported beside it (`receipt.py`; test
+`input_tokens` in a receipt is the whole billable input, cache reads and
+writes included, and two counts are reported beside it: the part read from
+the cache and the part written to it (`receipt.py`; test
 `test_usage_is_read_per_wire_shape_or_not_at_all`):
 
 - Anthropic wire (`anthropic`, `bedrock`, `vertex_anthropic`):
@@ -428,12 +440,15 @@ reported beside it (`receipt.py`; test
   Exception: for Google Search grounding Google says retrieved context "is
   not charged as input tokens", so the receipt over-counts such a request;
   the gateway should not enable search grounding on miner routes. Output is
-  `candidatesTokenCount` + `thoughtsTokenCount`.
+  `candidatesTokenCount` + `thoughtsTokenCount`. The cache read count is
+  `cachedContentTokenCount`, inside `promptTokenCount`.
 - OpenAI-shaped (all three image 3 providers): cached tokens are inside
-  `prompt_tokens` and also reported in `prompt_tokens_details.cached_tokens`
-  (cache reads) and `prompt_tokens_details.cache_write_tokens` (cache writes)
-  where the provider sends them, else 0. On a stream the relay asks for usage
-  (`stream_options.include_usage`) and reads the last chunk that carries it.
+  `prompt_tokens`; the cache read count is
+  `prompt_tokens_details.cached_tokens` (or
+  `input_tokens_details.cached_tokens`) and the cache write count
+  `prompt_tokens_details.cache_write_tokens`, each 0 when absent. On a stream
+  the relay asks for usage (`stream_options.include_usage`) and reads the
+  last chunk that carries it.
 
 ## Customers' own models on shared hosts
 

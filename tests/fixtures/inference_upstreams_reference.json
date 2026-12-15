@@ -304,6 +304,15 @@
       "paths": ["/v1/chat/completions"],
       "auth": "bearer",
       "wire": "openai"
+    },
+    {
+      "provider": "venice",
+      "class": "aggregator",
+      "host": "api.venice.ai",
+      "paths": ["/api/v1/chat/completions"],
+      "auth": "bearer",
+      "wire": "openai",
+      "force_body": {"venice_parameters": {"include_venice_system_prompt": false}}
     }
   ]
 }

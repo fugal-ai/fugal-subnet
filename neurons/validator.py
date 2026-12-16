@@ -211,6 +211,43 @@ def axon_gate_notice(stake: float, permit: bool, threshold: float) -> str | None
     )
 
 
+def _check_epoch_length(epoch_interval: int, from_env: bool, finney: bool) -> str:
+    """The startup line naming the epoch length in use, or a refusal.
+
+    `finney`: the network is finney (by `--network` name before the chain is
+    connected, by its genesis hash after). config.EPOCH_INTERVAL defaults to
+    finney's 4320 s only when FUGAL_NETWORK says finney, because config is
+    imported before the command line is parsed; a validator given finney on
+    the command line or as a URL, with FUGAL_EPOCH_INTERVAL unset, would run
+    300-block epochs against a 360-block tempo and burn every mechanism-1
+    ledger as wrong_block, so it is refused with the fix. An explicit
+    FUGAL_EPOCH_INTERVAL is honoured on every network; on finney a value other
+    than 4320 is logged as an error.
+    """
+    from fugal_subnet import config
+    from fugal_subnet.benchmarks.slicer import blocks_per_epoch
+
+    finney_s = config.finney_epoch_interval
+    if finney and epoch_interval != finney_s:
+        if not from_env:
+            raise click.ClickException(
+                f"The epoch length defaulted to {epoch_interval} s "
+                f"({blocks_per_epoch(epoch_interval)} blocks) but this is finney, whose "
+                f"epoch is {finney_s} s ({blocks_per_epoch(finney_s)} blocks, the subnet's "
+                "tempo): FUGAL_NETWORK is not 'finney' (the network came from the command "
+                f"line or a URL). Set FUGAL_NETWORK=finney or FUGAL_EPOCH_INTERVAL={finney_s}.")
+        logger.error(
+            "FUGAL_EPOCH_INTERVAL=%d on finney, whose epoch is %d s (%d blocks): this "
+            "validator's epochs do not match the chain's, and every mechanism-1 ledger "
+            "is refused. Unset it or set %d.", epoch_interval, finney_s,
+            blocks_per_epoch(finney_s), finney_s)
+    source = ("FUGAL_EPOCH_INTERVAL" if from_env
+              else "finney default" if epoch_interval == finney_s
+              else "default, FUGAL_EPOCH_INTERVAL unset")
+    return (f"Epoch length: {epoch_interval} s = {blocks_per_epoch(epoch_interval)} blocks "
+            f"({source})")
+
+
 def _check_live_configuration(live: bool, approved, activation_block, epoch_interval: int,
                               category_map) -> None:
     """Refuse, before any chain connection, a configuration that would make this
@@ -812,6 +849,11 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     )
     from fugal_subnet import config as _cfg
     from fugal_subnet.config import V2_ACTIVATION_BLOCK
+    # Before the v2 block check below, which would refuse a misaligned epoch
+    # length with a message about the block rather than the epoch.
+    logger.info(_check_epoch_length(
+        EPOCH_INTERVAL, _cfg.epoch_interval_from_env,
+        validator_setup.network_name(network) == "finney"))
     # A `--network` URL (a validator on its own node) gets its release entries
     # once the chain's genesis is known (below), so an empty list is only
     # refused here when the network is already known.
@@ -930,6 +972,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     confirm_block = _check_chain_configuration(
         genesis, live, TEE_APPROVED_MEASUREMENTS, V2_ACTIVATION_BLOCK, VALIDATOR_IP)
     on_finney = genesis is not None and str(genesis).lower() == _cfg.FINNEY_GENESIS_HASH.lower()
+    # Again from the genesis hash: a `--network` URL to a finney node.
+    _check_epoch_length(EPOCH_INTERVAL, _cfg.epoch_interval_from_env, on_finney)
     collateral_ok = _check_collateral_endpoint(live, on_finney)
     try:
         v3_block = _cfg.v3_activation_block(genesis)

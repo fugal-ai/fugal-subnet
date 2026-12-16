@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased (next validator release)
+## [0.16.1] - 2026-12-16 (validator-v0.16.1)
+
+Validators only. No scoring or consensus change: every epoch is scored exactly as in 0.16.0
+and no digest moves. Upgrading is optional for a validator that already sets
+`FUGAL_EPOCH_INTERVAL=4320`.
 
 - **Finney's epoch length is the default on finney.** With `FUGAL_EPOCH_INTERVAL` unset and
   `FUGAL_NETWORK=finney`, config fills it in with 4320 s (360 blocks, netuid 70's tempo) before
@@ -12,6 +16,9 @@ All notable changes to this project will be documented here. Releases follow [Se
   startup with the fix instead of a message about an activation block; an explicit non-4320
   value on finney is kept and logged as an error. The validator logs `Epoch length: <s> s =
   <n> blocks (<source>)` at startup.
+- **Test-only:** the corrupt-pool test parameter ids no longer depend on the clock (gzip
+  mtime 0), so a parallel test run collects the same ids on every worker.
+
 
 ## [0.17.0] - TBD (validator-v0.17.0, mechanism 1 receipts)
 

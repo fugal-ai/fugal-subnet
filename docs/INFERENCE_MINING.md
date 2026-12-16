@@ -15,10 +15,11 @@
 > entry is in the signed `inference-image-v<date>` tag the release notice
 > names. It ships three providers: `venice`, `saygm` and `openrouter`. The
 > gateway refuses relays older than 2.0.0, so images 1 and 2 no longer serve
-> billed traffic. Entry is by invitation. The registry is
+> billed traffic. Entry is open: register on SN70 and you're let in
+> automatically within about 10 minutes. The registry is
 > `https://api.fugalai.com/registry/v1` and the ledger store is
-> `https://api.fugalai.com/ledger`. Push a real key only once you are
-> invited, and only to a relay whose attestation matches the approved entry.
+> `https://api.fugalai.com/ledger`. Push a real key only to a relay whose
+> attestation matches the approved entry.
 
 Serve model requests from your own provider accounts and, once payment
 starts, earn alpha for it.
@@ -70,8 +71,9 @@ weights.
   The registry refuses a hotkey that has no UID on the subnet. One
   registration serves both mechanisms: the same UID and hotkey. Once the
   second mechanism is added the subnet has 128 UIDs, not 256.
-- **An invitation.** Entry is by invitation at first: the hotkey must be on an
-  allowlist. Ask the operator, and give them the hotkey's SS58 address.
+- **Nothing to ask for.** Entry is open to every hotkey registered on SN70
+  (since 2026-12-16). Register on SN70; you're let in automatically within
+  about 10 minutes. There is no one to message and no list to join.
 - **The registry address and the catalog's model ids.** The registry is
   `https://api.fugalai.com/registry/v1`: in the commands below,
   `<gateway>` is `api.fugalai.com`. An offer names a model by the catalog's id (for
@@ -509,8 +511,8 @@ instead of losing it. A ledger is scored once, never twice.
 
 An ineligible worker is not sent requests and earns nothing. Reasons include:
 
-- **Your hotkey is not on the allowlist,** or is no longer registered on the
-  subnet.
+- **Your hotkey is not registered on the subnet,** was registered less than
+  about 10 minutes ago, or has been suspended by the operator.
 - **You have not accepted the current terms version.**
 - **The attestation does not check out:** the quote is missing, stale, or does
   not match an entry on the gateway's approved relay list, or the relay's TLS
@@ -549,4 +551,3 @@ be confirmed.*
 - **Azure OpenAI and Microsoft Foundry.** Not offered: a deployment can serve
   a customer's own weights under any name, and the relay cannot bind a
   deployment to a catalog model yet ([INFERENCE_UPSTREAMS.md](INFERENCE_UPSTREAMS.md)).
-- **Open entry.** Entry is by invitation, through a hotkey allowlist.

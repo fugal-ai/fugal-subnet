@@ -333,8 +333,9 @@ From block 9,653,400 (v0.13.0, protocol v5.2):
 From block 9,628,200 (v0.10.0), a second mechanism pays miners who serve
 model traffic for the product through attested relays. The product's gateway
 publishes a signed ledger of the dollars each miner served in an epoch;
-validators verify it and set mechanism-1 weights from it. Entry is by
-invitation at first. Details: `docs/INFERENCE_MINING.md`.
+validators verify it and set mechanism-1 weights from it. Entry is open to
+every miner registered on SN70 (since 2026-12-16): a registered hotkey is let
+in automatically within about 10 minutes. Details: `docs/INFERENCE_MINING.md`.
 
 ## 9. Trust and audit
 

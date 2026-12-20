@@ -10,6 +10,29 @@ _log = logging.getLogger(__name__)
 # needs them, so they are not constants here.
 
 # --- Epoch ---
+# Seconds per epoch; an epoch is EPOCH_INTERVAL // 12 blocks and must equal the
+# subnet's tempo on the chain. A consensus input (CONSENSUS_ENV_INPUTS): set per
+# deployment, identical on every neuron, in the consensus digest.
+#
+# Finney: netuid 70 runs a 360-block tempo, so 4320 s (every compiled finney
+# activation block below is a multiple of 360, and the finney composes set the
+# same value). With FUGAL_EPOCH_INTERVAL unset and FUGAL_NETWORK=finney, the
+# variable is filled in with finney's value before EPOCH_INTERVAL reads it, so
+# such a neuron runs, and fingerprints, exactly as one that sets it by hand.
+# Before this the unset default was 3600 s (300 blocks) on every network, and a
+# finney validator that relied on it disagreed with the chain about every epoch
+# boundary (for mechanism 1: every ledger refused as wrong_block, its whole
+# share burned). An explicit FUGAL_EPOCH_INTERVAL always wins, on any network;
+# everywhere else (testnet by name, a local chain, a URL, the tests) the unset
+# default stays 3600. This module is imported before a neuron parses its
+# command line, so `--network finney` given only as a flag, or a URL to a
+# finney node, is caught at validator startup instead (neurons/validator.py,
+# _check_epoch_length). Lower-case names: they decide nothing beyond the
+# variable, whose value EPOCH_INTERVAL (unchanged since v3) carries.
+finney_epoch_interval = 4320
+epoch_interval_from_env = bool(os.getenv("FUGAL_EPOCH_INTERVAL", "").strip())
+if not epoch_interval_from_env and os.getenv("FUGAL_NETWORK", "").strip().lower() == "finney":
+    os.environ["FUGAL_EPOCH_INTERVAL"] = str(finney_epoch_interval)
 EPOCH_INTERVAL = int(os.getenv("FUGAL_EPOCH_INTERVAL", "3600"))
 SLICE_SIZE = int(os.getenv("FUGAL_SLICE_SIZE", "300"))
 # A benchmark's share of the slice may not exceed this factor times its share

@@ -25,6 +25,10 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parent
 
 REGISTERED: dict[str, tuple[str, ...]] = {
+    # 2026-12-20: the TDX quote v5 layout (proof verification reads a v5 quote at the v4
+    # offsets plus 6; attestation.py's docstring has the layout)
+    "fugal_subnet.tee.attestation": ("_TDX_QUOTE_V5", "_V5_BODY_DESCRIPTOR", "_V5_BODY_SIZES",
+                                     "_V5_SHIFT", "_V5_MRSERVICETD"),
     "fugal_subnet.config": (
         # the score (v5/DESIGN.md 1)
         "ARENA_A_REF_V5", "Y_SCALE_V5",

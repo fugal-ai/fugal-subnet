@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- **TDX quote v5.** `parse_quote` and `extract_report_data` read quote format v5 (body type 2,
+  TD report 1.0, or type 3, TD report 1.5) at its own offsets, the v4 offsets plus 6. GCP TDX
+  hosts began returning v5 in December 2026, and every v5 quote was refused as unparseable.
+  Any other version, body type or size, a quote shorter than its declared body, and a type-3
+  body with a non-zero MRSERVICETD are refused. v4 quotes read exactly as before.
+  Consensus-affecting (a validator with it accepts a genuine v5 quote that one without it
+  refuses): it ships to all validators together. The five v5 layout constants are registered
+  in the v5 section of the digest; the v4 section does not move. docs/INVARIANTS.md, "I8 —
+  TDX quote v5 is read at its own offsets".
+
+
 ## [0.16.1] - 2026-12-16 (validator-v0.16.1)
 
 Validators only. No scoring or consensus change: every epoch is scored exactly as in 0.16.0

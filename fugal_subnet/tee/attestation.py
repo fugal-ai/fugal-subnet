@@ -1,7 +1,7 @@
 """TDX quote parsing and DCAP verification.
 
 Forked from ThirtySpokes/Chutes (MIT licensed) attestation patterns.
-Parses Intel TDX v4 quotes and verifies the DCAP certificate chain.
+Parses Intel TDX v4 and v5 quotes and verifies the DCAP certificate chain.
 
 TDX quote v4 binary layout:
   Header (48 bytes):
@@ -18,6 +18,21 @@ TDX quote v4 binary layout:
     [472:520] rtmr2            (48 bytes) — runtime measurement register 2
     [520:568] rtmr3            (48 bytes) — runtime measurement register 3
     [568:632] report_data      (64 bytes) — user-supplied nonce/data
+
+TDX quote v5 (Intel's DCAP "Quote Format v5"; GCP TDX hosts began returning it in
+December 2026, seen first on 2026-12-18): the same 48-byte header, then a body
+descriptor, then the body:
+    [48:50]  body type         (u16) — 2: TDX 1.0 TD report, 3: TDX 1.5 TD report
+    [50:54]  body size         (u32) — 584 for type 2, 648 for type 3
+    [54:...] body
+  A type-2 body is the v4 body; a type-3 body is the v4 body followed by
+  tee_tcb_svn2 (16 bytes, body [584:600]) and mrservicetd (48 bytes, body
+  [600:648]). So every field this module reads sits at its v4 offset plus 6
+  (`_V5_SHIFT`): report_data at [574:638]. Type 1 (an SGX enclave report) is not
+  a TD and is refused, as is any other type, or a size that is not its type's.
+  MRSERVICETD measures the service TDs bound to this TD (TDX 1.5 migration and
+  similar). The approved images bind none, and `measurement_id` does not cover
+  it, so a type-3 quote is refused unless it is all zero.
 """
 from __future__ import annotations
 
@@ -50,6 +65,13 @@ _FIELDS = [
 _MIN_QUOTE_LEN = 632
 _TDX_QUOTE_VERSION = 4
 _TEE_TYPE_TDX = 0x00000081
+# Quote v5 (layout in the module docstring). `_FIELDS`, `_MIN_QUOTE_LEN` and
+# `_TDX_QUOTE_VERSION` keep their v4 values; a v5 quote is read through these.
+_TDX_QUOTE_V5 = 5
+_V5_BODY_DESCRIPTOR = 48           # offset of the body's (u16 type, u32 size)
+_V5_BODY_SIZES = {2: 584, 3: 648}  # TD report 1.0 and 1.5; nothing else is a TD
+_V5_SHIFT = 6                      # the descriptor's 6 bytes move every field by 6
+_V5_MRSERVICETD = (600, 48)        # in a type-3 body: (offset, size); must be all zero
 
 
 @dataclass
@@ -74,27 +96,59 @@ class TDXQuote:
     raw: bytes
 
 
-def parse_quote(data: bytes) -> TDXQuote:
-    """Parse a raw TDX v4 quote binary into structured fields."""
+def _layout(data: bytes) -> tuple[int, int]:
+    """(version, shift) of a raw TDX quote: shift is what to add to a `_FIELDS`
+    offset. Raises ValueError, before any field is read, unless every byte the
+    fields span is present and the version and body are ones whose layout is
+    known."""
     if len(data) < _MIN_QUOTE_LEN:
         raise ValueError(
             f"Quote is {len(data)} bytes — expected at least {_MIN_QUOTE_LEN}"
         )
     version = struct.unpack_from("<H", data, 0)[0]
     tee_type = struct.unpack_from("<I", data, 4)[0]
-    if version != _TDX_QUOTE_VERSION:
+    if version == _TDX_QUOTE_VERSION:
+        shift = 0
+    elif version == _TDX_QUOTE_V5:
+        body_type, body_size = struct.unpack_from("<HI", data, _V5_BODY_DESCRIPTOR)
+        if _V5_BODY_SIZES.get(body_type) != body_size:
+            raise ValueError(
+                f"Quote v5 body is type {body_type} of {body_size} bytes; a TD report "
+                f"is one of {sorted(_V5_BODY_SIZES.items())} (type, size)"
+            )
+        body = _V5_BODY_DESCRIPTOR + _V5_SHIFT
+        if len(data) < body + body_size:
+            raise ValueError(
+                f"Quote is {len(data)} bytes — expected at least {body + body_size} "
+                f"for a v5 quote with a {body_size}-byte body"
+            )
+        if body_type == 3:
+            off, size = _V5_MRSERVICETD
+            if any(data[body + off: body + off + size]):
+                raise ValueError(
+                    "Quote v5 TD report binds a service TD (MRSERVICETD is not zero); "
+                    "no approved image does"
+                )
+        shift = _V5_SHIFT
+    else:
         raise ValueError(
-            f"Unsupported quote version {version} (expected {_TDX_QUOTE_VERSION}); "
-            "the field offsets below are v4-specific"
+            f"Unsupported quote version {version} (expected {_TDX_QUOTE_VERSION} or "
+            f"{_TDX_QUOTE_V5}); the field offsets are known only for those"
         )
     if tee_type != _TEE_TYPE_TDX:
         raise ValueError(
             f"Quote tee_type is 0x{tee_type:x}, not TDX (0x{_TEE_TYPE_TDX:x})"
         )
-    fields = {name: data[off: off + size].hex() for name, off, size in _FIELDS}
+    return version, shift
+
+
+def parse_quote(data: bytes) -> TDXQuote:
+    """Parse a raw TDX v4 or v5 quote binary into structured fields."""
+    version, shift = _layout(data)
+    fields = {name: data[shift + off: shift + off + size].hex() for name, off, size in _FIELDS}
     return TDXQuote(
         version=version,
-        tee_type=tee_type,
+        tee_type=_TEE_TYPE_TDX,
         raw=data,
         **fields,
     )
@@ -983,7 +1037,9 @@ def _run_coro(make_coro, timeout: float | None = None):
 
 
 def extract_report_data(quote_bytes: bytes) -> bytes:
-    """Extract the 64-byte report_data from a raw TDX quote."""
+    """Extract the 64-byte report_data from a raw TDX v4 or v5 quote (v4
+    [568:632], v5 [574:638]), with the same checks as `parse_quote`."""
     if len(quote_bytes) < _MIN_QUOTE_LEN:
         raise ValueError(f"Quote too short: {len(quote_bytes)} bytes")
-    return quote_bytes[568:632]
+    _, shift = _layout(quote_bytes)
+    return quote_bytes[shift + 568: shift + 632]

@@ -139,7 +139,8 @@ def test_the_v5_session_never_hands_a_challenge_to_the_harness():
     pool = _pool()
 
     class V4:
-        def inputs_for(self, epoch):
+        def inputs_for(self, epoch, *, with_plan=True):
+            assert with_plan is False                  # a v5 epoch builds no v4 plan
             return _inputs(pool, challenge=td_v4.ChallengeSpec(12, None))
 
         def ran(self, inputs, proof):
@@ -418,3 +419,39 @@ def test_the_miner_builds_a_v5_session_on_its_v4_session(monkeypatch):
                                 read_spec=lambda e: (e - 2, _spec(e)), pool=_arena_pool(8))
     assert session.is_v5(104) and not session.is_v5(103)
     assert v4.challenge(105) is None
+
+
+# --- a cold TD: the v5 epoch reads no published set ------------------------------------------
+
+
+def test_a_cold_td_gets_its_v5_inputs_without_the_published_set():
+    """A v5 proof never reads the v4 plan (its cells come from the root's
+    exam spec), so a v5 epoch builds none and never advances the published
+    set: a TD with no kept set, further behind the pinned seed than one go
+    replays (issue #261), still gets its inputs. A v4 epoch still builds the
+    plan and refuses as before; the v4 harness refuses inputs with no plan."""
+    from fugal_subnet import memo_sync
+    from fugal_subnet.attacks import run_tee_attacks as suite
+
+    w = suite._v4_world()
+    reads = []
+
+    class Cold:
+        def view_for(self, epoch):
+            reads.append(epoch)
+            raise memo_sync.PublishedUnavailable("517 boundaries to replay, more than 512")
+
+    v4 = td_v4.V4Session(first_epoch=90, pool=w["pool"], fetch_listing=lambda m: b"",
+                         read_commitment=lambda e: None, menu_bytes=lambda h: None,
+                         list_bytes=lambda s, h: None, published=Cold(), anchor=w["state"])
+    session = td_v5.V5Session(v4_session=v4, exam=lambda e: None, first_epoch=90)
+    got = session.inputs_for(90)
+    assert got.v4.plan is None and reads == []
+    assert got.v4.menu().entries == w["state"].entries      # the menu still reads
+    with pytest.raises(memo_sync.PublishedUnavailable):
+        v4.inputs_for(90)
+    assert reads == [90]
+    with pytest.raises(ValueError, match="needs its plan"):
+        harness._run_benchmark_v4(nonce="00" * 32, head_bytes=b"", benchmark_pool=w["pool"],
+                                  proxy=None, hidden_states=None, slice_size=1,
+                                  epoch_id="e00000090", source_hash="", hotkey="hk", v4=got.v4)

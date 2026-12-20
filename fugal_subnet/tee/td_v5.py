@@ -355,11 +355,13 @@ class V5Session:
     def inputs_for(self, epoch: int) -> V5EpochInputs:
         """Epoch E's inputs: the v4 session's (MenuUnavailable or
         MenuRejected propagate: no proof), with no challenge, and the exam
-        policy's task. Raises before the first v5 epoch."""
+        policy's task. Raises before the first v5 epoch. The v4 inputs carry
+        no plan (`with_plan=False`): a v5 proof never reads it, so the TD
+        does not replay the published set's boundaries."""
         epoch = int(epoch)
         if not self.is_v5(epoch):
             raise ValueError(f"epoch {epoch} is before the first v5 epoch {self.first_epoch}")
-        v4_inputs = self.v4.inputs_for(epoch)
+        v4_inputs = self.v4.inputs_for(epoch, with_plan=False)
         if getattr(v4_inputs, "challenge", None) is not None:
             v4_inputs = dataclasses.replace(v4_inputs, challenge=None)
         from fugal_subnet import task_profile

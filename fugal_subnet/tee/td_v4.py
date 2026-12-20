@@ -937,12 +937,18 @@ class V4Session:
         view = self.published.view_for(int(epoch))
         return epoch_plan.plan_v4(self.pool, published=view, epoch=int(epoch))
 
-    def inputs_for(self, epoch: int) -> V4EpochInputs:
+    def inputs_for(self, epoch: int, *, with_plan: bool = True) -> V4EpochInputs:
         """The harness's inputs for `epoch`, from MenuState(epoch - 1) as
         `menu_before` reaches it. Raises MenuUnavailable or MenuRejected
         when it cannot: no proof. The epoch's own menu, when it can be read
         here, is kept as the newest accepted whatever becomes of the proof,
-        so the next epoch needs only its own boundary read."""
+        so the next epoch needs only its own boundary read.
+
+        `with_plan=False` (a v5 epoch, td_v5.V5Session): no plan, so the
+        published set is not advanced. A v5 proof never reads the v4 plan
+        (its cells come from the root's exam spec), and a TD with no kept
+        set would otherwise replay every boundary since the pinned seed
+        before its first proof."""
         epoch = int(epoch)
         if epoch < self.first_epoch:
             raise ValueError(f"epoch {epoch} is before the first v4 epoch {self.first_epoch}")
@@ -951,7 +957,7 @@ class V4Session:
             self._join(epoch)
         prev = self.menu_before(epoch)
         challenge = None if self.challenge is None else self.challenge(epoch)
-        inputs = V4EpochInputs(epoch=epoch, plan=self.plan_for(epoch),
+        inputs = V4EpochInputs(epoch=epoch, plan=self.plan_for(epoch) if with_plan else None,
                                fetch_listing=self.fetch_listing,
                                challenge=challenge, **self._menu_inputs(epoch, prev))
         try:
@@ -978,7 +984,8 @@ class V4EpochInputs:
     committed_hash: str | None
     published: bytes | None
     allowlist: menu_rules.MenuAllowlist | None
-    plan: V4Plan
+    # None for a v5 epoch (`V4Session.inputs_for(with_plan=False)`).
+    plan: V4Plan | None
     fetch_listing: Callable[[str], bytes]
     # The verified device list a changed menu newly names, or None.
     device_list: menu_rules.DeviceList | None = None

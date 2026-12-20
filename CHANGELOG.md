@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.16.2] - TBD (validator-v0.16.2, miner image)
+
+Miners need the new image; validators should upgrade so they accept it and so a validator
+started without its state can catch up. No scoring or consensus change: every epoch is scored
+exactly as in 0.16.1 and no digest moves.
+
+- **A miner started without state proves again** (#261). Since the pinned seed fell more than
+  `MAX_FOLD_EPOCHS` (512) boundaries behind, a new or restarted miner TD refused every epoch.
+  A v5 epoch no longer builds the v4 plan, which a v5 proof never reads, so the TD does not
+  replay the published set at all: it proves in its first epoch with no archive reads.
+- **The published set replays in several goes** (#263, by @onel0ck). A node further behind
+  than 512 boundaries with no snapshot to anchor on keeps what one go read and goes on from
+  there on the next call, instead of starting again from the seed and refusing. This is what
+  lets a validator started without `.published_v4.json` catch up. The miner also writes its
+  set after every go and reads it back with the v5 pool's ids known, so a restart keeps it.
+
 ## [0.16.1] - 2026-12-16 (validator-v0.16.1)
 
 Validators only. No scoring or consensus change: every epoch is scored exactly as in 0.16.0

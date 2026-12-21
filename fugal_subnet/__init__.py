@@ -1,3 +1,3 @@
 """Fugal — Bittensor subnet for continuous LLM router optimization."""
 
-__version__ = "0.16.1"
+__version__ = "0.16.2"

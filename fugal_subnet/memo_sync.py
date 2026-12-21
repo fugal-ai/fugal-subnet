@@ -63,8 +63,11 @@ HELD_FORMAT = "published-v4-held-v1"
 # One snapshot's upload and read-back, in seconds; past it the reveal is
 # committed without the snapshot (a node starting then replays boundaries).
 PUBLISH_BUDGET_S = 120.0
-# The most boundaries one node replays in one go (one pinned read each): the
-# seed is at most 150 epochs before the activation (the release gate).
+# The most boundaries one node replays in one go (one pinned read each). A
+# node further behind than this with no snapshot to anchor on replays them
+# over several goes (`advance_to`): the root has published no snapshot since
+# v5, so a TD started more than this many epochs after the pinned seed is
+# such a node.
 MAX_FOLD_EPOCHS = 512
 # How far back a node's chain endpoint must serve pinned reads, in epochs,
 # for a node that missed epochs to re-anchor on a snapshot (`advance_to`):
@@ -263,7 +266,7 @@ class ChainSet:
                  reveal_bytes: Callable[[str, str], bytes | None],
                  snapshot: Callable[[str], bytes | None] | None = None, path=None,
                  refuse: bool = False, seed_doc: Mapping | None = None,
-                 other_pool_ids=()):
+                 other_pool_ids=(), autosave: bool = False, load: bool = True):
         self.pool = pool
         # What a kept state or a snapshot may name (`_load`, `_anchor`).
         self.pool_ids = (frozenset(q["question_id"] for q in pool)
@@ -271,10 +274,26 @@ class ChainSet:
         self.read_at, self.reveal_bytes, self.snapshot = read_at, reveal_bytes, snapshot
         self.path = None if path is None else os.fspath(path)
         self.refuse, self.seed_doc = bool(refuse), seed_doc
+        # Write the state (`save`) after every `advance_to`, whatever it
+        # reached: a TD, which has no state file of its own to write it
+        # beside. A validator saves it with its state (save_state).
+        self.autosave = bool(autosave)
         self.findings: list[str] = []
         self.held: memo_v4.Published | None = None
         self.named = self.at = None
-        self._load()
+        # `load=False`: the kept state is read by `admit`, once the ids it
+        # may name are all known (a miner loads the v5 pool after this).
+        if load:
+            self._load()
+
+    def admit(self, other_pool_ids=()) -> None:
+        """More ids a kept state or a snapshot may name (the v5 pool's, which
+        a miner loads after its set is built), then the kept state when none
+        is held yet: read before them it would be set aside for naming v5
+        questions, and the TD would start from the seed at every restart."""
+        self.pool_ids = self.pool_ids | frozenset(str(q) for q in other_pool_ids)
+        if self.held is None:
+            self._load()
 
     # The file ---------------------------------------------------------------------
 
@@ -314,6 +333,15 @@ class ChainSet:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
+
+    def _autosave(self) -> None:
+        """`save`, never fatal: the set in memory is what the epoch reads, so
+        a failed write (a full volume) costs only the restart's shortcut."""
+        try:
+            self.save()
+        except OSError as e:
+            logger.error("The published set could not be written to %s (%s): it is held in "
+                         "memory, and a restart reads the boundaries again", self.path, e)
 
     # Reading the chain ------------------------------------------------------------------
 
@@ -408,17 +436,42 @@ class ChainSet:
         (`_anchor`, which reads ANCHOR_HISTORY_EPOCHS back) and goes on from
         there, or, when it cannot, raises PublishedUnavailable saying the
         endpoint does not serve the history this needs (an archive endpoint
-        does). The next call starts from whatever was reached."""
+        does). The next call starts from whatever was reached. One call
+        reads at most MAX_FOLD_EPOCHS boundaries: a node further behind,
+        with no snapshot to anchor on, raises PublishedUnavailable naming
+        the boundary it reached, and the next call goes on from there."""
         epoch = int(epoch)
         if self.at is not None and self.at >= epoch:
             return
-        if self.held is None or epoch - self.at > MAX_FOLD_EPOCHS:
+        if self.held is None:
             self._start(epoch)
-        if epoch - self.at > MAX_FOLD_EPOCHS:
-            raise PublishedUnavailable(f"{epoch - self.at} boundaries to replay since "
-                                       f"{epoch_id_for_block(self.at)}, more than {MAX_FOLD_EPOCHS}")
+        elif epoch - self.at > MAX_FOLD_EPOCHS:
+            # Too far behind for one go: a snapshot newer than what is held
+            # when the root names one, else on from what is held (never back
+            # to the seed, which would read the same boundaries again).
+            self._anchor(epoch, after=self.at)
+        # One go reads at most MAX_FOLD_EPOCHS boundaries. A node further
+        # behind than that with no snapshot to anchor on (a TD started more
+        # than MAX_FOLD_EPOCHS epochs after the pinned seed) keeps what it
+        # read and says how far it is: the next call goes on from there.
+        last = min(epoch, self.at + MAX_FOLD_EPOCHS)
+        try:
+            self._replay(last, epoch)
+        finally:
+            if self.autosave:
+                self._autosave()
+        if self.at < epoch:
+            raise PublishedUnavailable(
+                f"read through boundary {epoch_id_for_block(self.at)}, {epoch - self.at} still "
+                f"to replay (at most {MAX_FOLD_EPOCHS} in one go): the next run goes on from "
+                "there")
+
+    def _replay(self, last: int, epoch: int) -> None:
+        """Boundaries after `at` through `last`, re-anchoring once on the
+        snapshot `epoch`'s commitment names when the endpoint no longer
+        serves one (`advance_to`)."""
         reanchored = False
-        while self.at < epoch:
+        while self.at < last:
             b = self.at + 1
             try:
                 self._step(b)

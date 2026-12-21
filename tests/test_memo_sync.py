@@ -668,3 +668,122 @@ def test_the_validator_gives_its_published_set_the_v5_pools_ids(tmp_path):
     # The run loop passes the v5 inputs it loaded at startup.
     src = (pathlib.Path(validator.__file__)).read_text(encoding="utf-8")
     assert "other_pool_ids=_v5_pool_ids(v5_inputs))" in src
+
+
+# --- a node further behind than one go, with no snapshot ------------------------------------
+
+
+def test_a_cold_node_past_the_fold_limit_replays_over_several_goes(monkeypatch, world):
+    """No snapshot to anchor on (the root publishes none) and more boundaries
+    since the pinned seed than one go reads: each call reads MAX_FOLD_EPOCHS
+    of them and keeps them, no boundary is read twice, and the set reached is
+    the rule's. Before this the node went back to the seed on every call and
+    refused for good."""
+    pool, seed = world
+    monkeypatch.setattr(memo_sync, "MAX_FOLD_EPOCHS", 3)
+    epochs = range(SEED_AT + 1, SEED_AT + 9)
+    root = _Root(pool, seed, {c + 2: c for c in epochs}, _published(pool, seed, epochs))
+    e = SEED_AT + 10                                   # 8 boundaries after the seed's
+    cs = _set(root, snapshots={})                      # a store with no snapshot in it
+    for reached in (SEED_AT + 5, SEED_AT + 8):
+        with pytest.raises(memo_sync.PublishedUnavailable, match="still to replay"):
+            cs.view_for(e)
+        assert cs.at == reached
+    assert cs.view_for(e).digest == _rule(root, e).digest
+    boundaries = [b for b in root.reads if b != e]     # e's own read is the anchor's probe too
+    assert boundaries == list(range(SEED_AT + 3, e))
+    # A node within the limit is untouched: one go, as before.
+    one = _set(root, snapshots={})
+    monkeypatch.setattr(memo_sync, "MAX_FOLD_EPOCHS", 512)
+    assert one.view_for(e).digest == cs.view(e).digest
+
+
+def test_a_node_that_saves_as_it_goes_resumes_after_a_restart(monkeypatch, tmp_path, world):
+    """`autosave` (a miner's TD): the state is written after every
+    `advance_to`, whatever it reached, so a restarted TD goes on from the
+    boundary it read last instead of the pinned seed."""
+    pool, seed = world
+    monkeypatch.setattr(memo_sync, "MAX_FOLD_EPOCHS", 3)
+    epochs = range(SEED_AT + 1, SEED_AT + 9)
+    root = _Root(pool, seed, {c + 2: c for c in epochs}, _published(pool, seed, epochs))
+    e = SEED_AT + 10
+
+    def td():
+        return memo_sync.ChainSet(pool=root.pool, read_at=root.read_at,
+                                  reveal_bytes=root.reveal_bytes, snapshot=lambda d: None,
+                                  path=tmp_path / "held.json", refuse=True, autosave=True)
+
+    with pytest.raises(memo_sync.PublishedUnavailable, match="still to replay"):
+        td().view_for(e)
+    again = td()                                       # the restart
+    assert again.at == SEED_AT + 5
+    with pytest.raises(memo_sync.PublishedUnavailable, match="still to replay"):
+        again.view_for(e)
+    last = td()
+    assert last.at == SEED_AT + 8
+    assert last.view_for(e).digest == _rule(root, e).digest
+    assert td().at == e
+    # Without it nothing is written (a validator saves the set with its state).
+    plain = memo_sync.ChainSet(pool=root.pool, read_at=root.read_at,
+                               reveal_bytes=root.reveal_bytes, path=tmp_path / "other.json")
+    plain.view_for(SEED_AT + 4)
+    assert not (tmp_path / "other.json").exists()
+
+
+def test_a_tds_kept_set_naming_v5_questions_is_read_once_the_v5_pool_is_admitted(tmp_path, world):
+    """A miner builds its set before it loads the v5 pool (`load=False`, then
+    `admit`): the kept set, which names v5 questions from every v5 reveal's
+    votes, is read with their ids known. Read without them it is set aside
+    and the TD starts from the seed at every restart."""
+    pool, seed = world
+    root, v5_pool = _v5_chain(pool, seed, v5_from=SEED_AT + 4)
+    e = SEED_AT + 10
+
+    def td(**kw):
+        return memo_sync.ChainSet(pool=pool, read_at=root.read_at, reveal_bytes=root.reveal_bytes,
+                                  snapshot=lambda d: None, path=tmp_path / "held.json",
+                                  refuse=True, autosave=True, **kw)
+
+    first = td(load=False)
+    first.admit(v5_pool)
+    want = first.view_for(e)                                    # saved as it goes
+    assert set(_v5_ids(SEED_AT + 5)) <= set(want.first)
+    # As the miner was before: the v5 ids unknown, the kept set set aside.
+    assert td().at is None
+    # As it is now: nothing read from the chain to serve the same epoch.
+    root.reads.clear()
+    again = td(load=False)
+    assert again.at is None                                     # not read before `admit`
+    again.admit(v5_pool)
+    assert again.at == e and again.view_for(e).digest == want.digest and root.reads == []
+
+
+def test_the_miner_admits_its_v5_pools_ids():
+    from neurons import miner
+
+    class Session:
+        pool = ({"question_id": "arena_a_1"}, {"question_id": "arena_a_2"})
+        added_v5_4 = ({"question_id": "arena_new_1"},)
+
+    assert miner._v5_published_ids(Session()) == {"arena_a_1", "arena_a_2", "arena_new_1"}
+    assert miner._v5_published_ids(None) == frozenset()
+    src = pathlib.Path(miner.__file__).read_text(encoding="utf-8")
+    assert "published.admit(_v5_published_ids(v5_session))" in src and "load=False" in src
+
+
+def test_a_failed_write_of_the_kept_set_does_not_stop_the_epoch(monkeypatch, tmp_path, world, caplog):
+    pool, seed = world
+    epochs = range(SEED_AT + 1, SEED_AT + 9)
+    root = _Root(pool, seed, {c + 2: c for c in epochs}, _published(pool, seed, epochs))
+    cs = memo_sync.ChainSet(pool=pool, read_at=root.read_at, reveal_bytes=root.reveal_bytes,
+                            path=tmp_path / "held.json", refuse=True, autosave=True)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(memo_sync.os, "replace", full)
+    with caplog.at_level("ERROR", logger=memo_sync.logger.name):
+        got = cs.view_for(SEED_AT + 6)
+    assert got.digest == _rule(root, SEED_AT + 6).digest        # the epoch has its view
+    assert "could not be written" in caplog.text
+    assert not (tmp_path / "held.json").exists()

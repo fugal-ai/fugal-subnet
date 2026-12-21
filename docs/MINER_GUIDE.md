@@ -743,7 +743,9 @@ history:
   node that keeps only the last ~300 blocks, a boundary more than one epoch
   back cannot be read: after a restart or a skipped epoch that costs at most
   one epoch, and the next epoch starts from a newer reveal. A failed read
-  never costs more than its own epoch. The TD's published set does the same:
+  never costs more than its own epoch. (From v0.16.2 a v5 epoch reads no
+  published set at all, so the rest of this paragraph is v4 only: a v5 TD
+  needs no archive for it.) The TD's published set does the same:
   where the endpoint no longer serves the boundaries it missed, it
   re-anchors on the root's newest snapshot, which needs pinned reads three
   epochs back (`memo_sync.ANCHOR_HISTORY_EPOCHS`, about 1,100 blocks on

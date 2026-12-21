@@ -148,7 +148,7 @@ def test_the_td_and_the_validator_agree_across_the_block(world55, bb2_on, epoch,
     from fugal_subnet.tee import verify
     from neurons import miner
     menu = mf.state(epoch=epoch)
-    v4 = SimpleNamespace(challenge=None, inputs_for=lambda e: SimpleNamespace(challenge=None),
+    v4 = SimpleNamespace(challenge=None, inputs_for=lambda e, **kw: SimpleNamespace(challenge=None),
                          menu=lambda: menu)
     session = miner._v5_session(None, netuid=2, v4_session=v4, first_epoch=E51 - 100,
                                 blocks_per_epoch=BPE, hotkey="hk", genesis=GENESIS,
@@ -300,7 +300,7 @@ def test_as_shipped_the_td_and_validator_read_v1_heads_only(world55, epoch):
     from fugal_subnet.tee import verify
     from neurons import miner
     menu = mf.state(epoch=epoch)
-    v4 = SimpleNamespace(challenge=None, inputs_for=lambda e: SimpleNamespace(challenge=None),
+    v4 = SimpleNamespace(challenge=None, inputs_for=lambda e, **kw: SimpleNamespace(challenge=None),
                          menu=lambda: menu)
     session = miner._v5_session(None, netuid=2, v4_session=v4, first_epoch=E51 - 100,
                                 blocks_per_epoch=BPE, hotkey="hk", genesis=GENESIS,

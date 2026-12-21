@@ -4118,7 +4118,8 @@ def _v4_epoch_view(chain_set, epoch_index: int):
         return chain_set.view(epoch_index)
     except memo_sync.PublishedUnavailable as e:
         logger.error("NO PUBLISHED SET for epoch %d: %s. This validator checks no proof of the "
-                     "epoch; the root's reveal comes from its bucket or a mirror.", epoch_index, e)
+                     "epoch (a catch-up goes on next epoch; a missing reveal comes from the "
+                     "root's bucket or a mirror).", epoch_index, e)
         return None
 
 

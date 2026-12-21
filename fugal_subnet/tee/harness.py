@@ -409,6 +409,8 @@ def _run_benchmark_v4(*, nonce, head_bytes, benchmark_pool, proxy, hidden_states
 
     if not isinstance(v4, td_v4.V4EpochInputs):
         raise ValueError("a protocol v4 epoch needs its td_v4.V4EpochInputs")
+    if v4.plan is None:
+        raise ValueError("a protocol v4 epoch needs its plan (td_v4.V4Session.inputs_for)")
     if not hotkey:
         raise ValueError("a protocol v4 proof is produced for a hotkey")
 

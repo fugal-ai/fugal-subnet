@@ -316,7 +316,8 @@ NOT_V4: dict[str, dict[str, str]] = {
         "TD_FILE": "a file name on the TD's disk",
         "HELD_FORMAT": "the format of a node's own state file (never published)",
         "PUBLISH_BUDGET_S": "how long the root waits on its store (timing)",
-        "MAX_FOLD_EPOCHS": "how many boundaries a node replays before it anchors (a local bound)",
+        "MAX_FOLD_EPOCHS": "how many boundaries a node replays in one go; a node further behind "
+                           "goes on at its next call (a local bound)",
         "ANCHOR_HISTORY_EPOCHS": "the chain history a node's endpoint needs to re-anchor (a "
                                  "message and the operators' guides; the anchor is the root's "
                                  "snapshot, checked by digest)",

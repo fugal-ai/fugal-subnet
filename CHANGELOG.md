@@ -2,23 +2,13 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.16.2] - 2026-12-20 (validator-v0.16.2, image-v2026.12.20)
 
-- **TDX quote v5.** `parse_quote` and `extract_report_data` read quote format v5 (body type 2,
-  TD report 1.0, or type 3, TD report 1.5) at its own offsets, the v4 offsets plus 6. GCP TDX
-  hosts began returning v5 in December 2026, and every v5 quote was refused as unparseable.
-  Any other version, body type or size, a quote shorter than its declared body, and a type-3
-  body with a non-zero MRSERVICETD are refused. v4 quotes read exactly as before.
-  Consensus-affecting (a validator with it accepts a genuine v5 quote that one without it
-  refuses): it ships to all validators together. The five v5 layout constants are registered
-  in the v5 section of the digest; the v4 section does not move. docs/INVARIANTS.md, "I8 —
-  TDX quote v5 is read at its own offsets".
-
-## [0.16.2] - TBD (validator-v0.16.2, miner image)
-
-Miners need the new image; validators should upgrade so they accept it and so a validator
-started without its state can catch up. No scoring or consensus change: every epoch is scored
-exactly as in 0.16.1 and no digest moves.
+Validators first, then miners. Every validator must run this release before miners move to
+the new image: it carries the image's frozen compose and reads TDX quote v5, so validators
+should upgrade together. Scoring is unchanged: every epoch is scored exactly as in 0.16.1.
+The v5 section of the consensus digest adds the five quote-v5 layout constants (below); no
+other constant moves. No activation block: a v4 quote reads exactly as before.
 
 - **A miner started without state proves again** (#261). Since the pinned seed fell more than
   `MAX_FOLD_EPOCHS` (512) boundaries behind, a new or restarted miner TD refused every epoch.
@@ -29,6 +19,15 @@ exactly as in 0.16.1 and no digest moves.
   there on the next call, instead of starting again from the seed and refusing. This is what
   lets a validator started without `.published_v4.json` catch up. The miner also writes its
   set after every go and reads it back with the v5 pool's ids known, so a restart keeps it.
+- **TDX quote v5.** `parse_quote` and `extract_report_data` read quote format v5 (body type 2,
+  TD report 1.0, or type 3, TD report 1.5) at its own offsets, the v4 offsets plus 6. GCP TDX
+  hosts began returning v5 in December 2026, and every v5 quote was refused as unparseable.
+  Any other version, body type or size, a quote shorter than its declared body, and a type-3
+  body with a non-zero MRSERVICETD are refused. v4 quotes read exactly as before.
+  Consensus-affecting (a validator with it accepts a genuine v5 quote that one without it
+  refuses): it ships to all validators together. The five v5 layout constants are registered
+  in the v5 section of the digest; the v4 section does not move. docs/INVARIANTS.md, "I8 —
+  TDX quote v5 is read at its own offsets".
 
 ## [0.16.1] - 2026-12-16 (validator-v0.16.1)
 

@@ -105,7 +105,7 @@ def run(t) -> None:
             w.emb.row.update({q["question_id"]: 0 for q in added})
             w.shadow = v5_node.V5Node(None, root=True)
             from types import SimpleNamespace
-            v4 = SimpleNamespace(inputs_for=lambda e: SimpleNamespace(challenge=None),
+            v4 = SimpleNamespace(inputs_for=lambda e, **kw: SimpleNamespace(challenge=None),
                                  menu=lambda: w.menus(F))
             td = td_v5.V5Session(v4_session=v4, exam=None, first_epoch=0, pool=w.stored,
                                  v51_block=w.v51, v511_block=w.v511, v52_block=w.v52,

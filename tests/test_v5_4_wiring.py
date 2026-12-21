@@ -226,7 +226,7 @@ def test_head128_td_and_validator_agree(world, epoch, ok):
     from neurons import miner
     menu = mf.state(epoch=epoch)
     raw = _head128(list(menu.ids()))
-    v4 = SimpleNamespace(challenge=None, inputs_for=lambda e: SimpleNamespace(challenge=None),
+    v4 = SimpleNamespace(challenge=None, inputs_for=lambda e, **kw: SimpleNamespace(challenge=None),
                          menu=lambda: menu)
     session = miner._v5_session(None, netuid=2, v4_session=v4, first_epoch=E51 - 100,
                                 blocks_per_epoch=BPE, hotkey="hk", genesis=GENESIS,
@@ -429,7 +429,7 @@ def test_the_miner_td_gets_the_v5_3_block(monkeypatch):
         monkeypatch.setattr(config, name, value)
     monkeypatch.setattr(config, "V5_4_BLOCK_ENV", None, raising=False)
     monkeypatch.setattr(miner, "_protocol_of_boundary", lambda genesis: (lambda block: 5))
-    v4 = SimpleNamespace(challenge=None, inputs_for=lambda e: SimpleNamespace(challenge=None))
+    v4 = SimpleNamespace(challenge=None, inputs_for=lambda e, **kw: SimpleNamespace(challenge=None))
     session = miner._v5_session(None, netuid=2, v4_session=v4, first_epoch=E51 - 100,
                                 blocks_per_epoch=BPE, hotkey="hk", genesis=GENESIS,
                                 read_spec=lambda e: None, pool=_base())

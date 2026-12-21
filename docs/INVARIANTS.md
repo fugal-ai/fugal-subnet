@@ -5690,7 +5690,11 @@ reversed under `--perturb`).
      node with no state anchors on the snapshot the reveal its current read
      names (then reads the boundaries after it), else starts from the seed
      and reads every boundary after it (across the block: the root's v3
-     reveals). At most `MAX_FOLD_EPOCHS` boundaries are read in one go.
+     reveals). At most `MAX_FOLD_EPOCHS` boundaries are read in one go; a
+     node further behind keeps what it read and goes on from there at its
+     next call (v0.16.2), so it reaches the same set over several epochs.
+     From v5 a miner's TD builds no v4 plan (a v5 proof never reads it) and
+     so never advances the set; validators still do, every epoch.
    - *The root publishes the snapshot* (`memo_sync.SnapshotPublisher`):
      before committing a reveal whose `memo_v4` names a view, it puts that
      view's canonical bytes (`memo_v4.snapshot_bytes`, whose sha256 is the

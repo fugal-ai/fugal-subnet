@@ -738,6 +738,44 @@ to all validators together, and no honest dstack blob changes outcome.
 measured fact; `::test_a_tpm_quote_from_another_machine_cannot_be_stapled_onto_a_tdx_quote`
 holds the refusal and was checked to fail against the previous code.
 
+### I8 — TDX quote v5 is read at its own offsets (2026-12-20)
+
+GCP TDX hosts began returning quote format v5 in December 2026 (first seen
+2026-12-18 on a running TD; no reboot, so the host's quoting side changed, not
+the image). A v5 quote has the v4 header, then a body descriptor (`u16` type,
+`u32` size) at `[48:54]`, then the TD report. `parse_quote` refused every
+version but 4, so every check of such a TD failed as an unparseable quote, and
+`extract_report_data` read `[568:632]` whatever the version.
+
+Both now read a quote through one layout check (`attestation._layout`):
+
+- version 4: the v4 offsets, as before;
+- version 5 with body type 2 (TD report 1.0, 584 bytes) or type 3 (TD report
+  1.5, 648 bytes): every field at its v4 offset plus 6, so `report_data` at
+  `[574:638]`;
+- anything else is refused before a field is read: another version, another
+  body type (type 1 is an SGX report, not a TD), a size that is not its type's,
+  a quote that ends inside the body it declares, a non-TDX `tee_type`;
+- in a type-3 body, MRSERVICETD (body `[600:648]`, the service TDs bound to
+  this TD) must be all zero. `measurement_id` does not cover it and no approved
+  image binds a service TD, so a non-zero value is refused, not ignored.
+
+The v4 constants keep their values. The v5 layout is five new constants
+(`_TDX_QUOTE_V5`, `_V5_BODY_DESCRIPTOR`, `_V5_BODY_SIZES`, `_V5_SHIFT`,
+`_V5_MRSERVICETD`), registered in the v5 section of the digest (consensus_v5)
+and classified NOT_V4: protocol v4 ended at the v5 block (9,585,720) before the
+first v5 quote, and every v4-era quote parses as before, so the frozen v4
+section does not move. Consensus-affecting in the opposite direction to the rule above: a
+validator with it accepts a genuine v5 quote that one without it rejects, so it
+ships to all validators together. No v4 quote changes outcome. DCAP verification
+(dcap-qvl 0.6.3) already accepted v5; measured on the real quote below.
+`tests/test_tdx_quote_v5.py` holds a real v5 quote (a GCP TDX VM, body type 3;
+the bare quote and its event log) and checks it against facts that do not come
+from the parser: RTMR3 equals the replay of its event log, the compose hash in
+that log is the VM's, the measurement is the base measured on that TD at
+deploy, and `report_data` is the binding the VM's answer claimed. At v4 offsets
+none of them hold.
+
 ### I1 — one entry point selects an epoch's questions (protocol v2)
 
 The scored slice and the exploration targets are consensus inputs. A miner and a validator that

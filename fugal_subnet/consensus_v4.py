@@ -544,7 +544,15 @@ _CLOSURE_NOT_V4: dict[str, dict[str, str]] = {
                                 "agreement detector"},
     "fugal_subnet.tee.attestation": {
         "COLLATERAL_PROBE_TIMEOUT_S": "how long the startup probe of the collateral endpoint "
-                                      "waits (timing)"},
+                                      "waits (timing)",
+        # 2026-12-20: the TDX quote v5 layout. Added after protocol v4 ended at the v5 block
+        # (9,585,720); the first v5 quote was seen on 2026-12-18. Every v4-era quote is a v4
+        # quote and parses exactly as before, so no v4 epoch or digest depends on these.
+        **dict.fromkeys(
+            ("_TDX_QUOTE_V5", "_V5_BODY_DESCRIPTOR", "_V5_BODY_SIZES", "_V5_SHIFT",
+             "_V5_MRSERVICETD"),
+            "the TDX quote v5 layout, added after protocol v4 ended; registered by the v5 "
+            "digest (consensus_v5); no v4-era quote is v5, and v4 quotes parse as before")},
     "fugal_subnet.tee.dstack_client": {
         "DSTACK_SOCKET": "the path of the TD's local dstack socket",
         "_MAX_RESPONSE": "the most the TD reads from its own local dstack daemon",
@@ -996,7 +1004,8 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.seat_bound": ("94cda8bcda4e0604", "4f53cda18c2baa0c"),
     "fugal_subnet.seat_v4": ("0b5e67941110d21f", "4f53cda18c2baa0c"),
     "fugal_subnet.single_model": ("4f53cda18c2baa0c", "4f53cda18c2baa0c"),
-    "fugal_subnet.tee.attestation": ("1dadc7b329998b57", "4f53cda18c2baa0c"),
+    # 2026-12-20: the TDX quote v5 layout's five names added to NOT_V4 (v5 only)
+    "fugal_subnet.tee.attestation": ("430b794bcdc9d4a1", "4f53cda18c2baa0c"),
     "fugal_subnet.tee.dstack_client": ("a08d24a047e69d88", "4f53cda18c2baa0c"),
     "fugal_subnet.tee.harness": ("51a04a98ca3b4992", "778863ca476ad168"),
     # 2026-11-24: V5_RESULT_KEYS and V5_PROOF_KEYS added NOT_V4 (protocol v5 only).

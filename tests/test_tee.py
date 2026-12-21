@@ -717,14 +717,19 @@ def test_parse_quote_rejects_non_tdx():
 
 
 def test_parse_quote_rejects_other_versions():
-    """The field offsets are v4's. A v5 quote has a body header before the
-    TD report, so reading it at v4 offsets yields shifted, wrong registers."""
+    """The field offsets are known for v4 and v5 only (tests/test_tdx_quote_v5.py).
+    A v4 body labelled 5 has no v5 body descriptor, so it is refused too: read at
+    v5 offsets it would yield shifted, wrong registers."""
     import struct
-    for version in (3, 5):
+    for version in (3, 6):
         bad = bytearray(_mock_quote(b"x" * 64))
         struct.pack_into("<H", bad, 0, version)
         with pytest.raises(ValueError, match="Unsupported quote version"):
             parse_quote(bytes(bad))
+    bad = bytearray(_mock_quote(b"x" * 64))
+    struct.pack_into("<H", bad, 0, 5)
+    with pytest.raises(ValueError, match="v5 body is type 0"):
+        parse_quote(bytes(bad))
 
 
 def test_parse_quote_rejects_a_quote_shorter_than_the_td_report():

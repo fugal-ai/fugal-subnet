@@ -328,7 +328,18 @@ jobs:
         run: uv run ruff check fugal_subnet neurons scripts tests
 
       - name: Audit installed Python dependencies
-        run: uv run pip-audit --local --skip-editable
+        # One advisory is ignored, by id, and only this one: CVE-2026-145808
+        # (GHSA-p9cj-vqc4-6qf6), transformers before 5.25.0. It is in the
+        # `transformers serve` command's HTTP handlers, and nothing in this
+        # repository runs that command: the backbone is loaded in process
+        # from local files (fugal_subnet/backbone.py). The fix needs
+        # transformers 5.25.0, which also moves datasets, huggingface-hub and
+        # tokenizers. transformers and datasets are consensus pins
+        # (fingerprint.CONSENSUS_PACKAGES), so that bump ships with a
+        # validator release, not as a quiet dependency change. Remove this
+        # flag in the pull request that bumps transformers. Every other
+        # advisory still fails this step.
+        run: uv run pip-audit --local --skip-editable --ignore-vuln CVE-2026-145808
 
       - name: Build wheel and source distribution
         run: uv build

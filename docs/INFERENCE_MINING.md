@@ -490,6 +490,30 @@ a cache write a provider reports is priced at your discounted input rate.
 You pay your provider for the same tokens at your own price. The gap between
 the two is yours to manage. It can be negative.
 
+**Promo bonus.** For a stated run of epochs the gateway may pay a bonus on top
+of this earning. During a run, a request that qualifies is in the ledger at its
+earning plus the stated share:
+
+    ledger earning = earning + earning x bonus
+
+A request qualifies when an account that has bought credit paid the whole bill
+from its credit balance, and the bill was at least $0.0005. A request paid from
+a stake allowance, one from an account that has never bought credit, and one
+the buyer's credit did not cover earn as above, with no bonus.
+
+The bonus is alpha from the same epoch pool as the earning. No buyer pays it,
+so on a bonus request the ledger shows you more than the gateway collected.
+While the pool is not full it is alpha that would have burned; once the pool is
+full it comes out of the share of earnings that carry no bonus. The ledger has
+no separate field for it: it is inside `earnings_ndollars`, in your rows and in
+your receipt leaves alike.
+
+A run has a first and a last epoch, both included, and ends by itself. The run
+in force, if any, is one line of the gateway's public compose file
+(`FUGAL_GATEWAY_MINER_PROMO_BONUS`, written `<basis points>:<first epoch>:<last
+epoch>`), and is announced before it starts. A bonus promises nothing beyond
+its stated run. With no run in force, everything above is unchanged.
+
 Your earnings are measured in dollars, but they are paid in the subnet's alpha
 through mechanism-1 emission. Each epoch:
 

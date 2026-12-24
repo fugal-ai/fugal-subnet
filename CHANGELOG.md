@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased - dependency pins (transformers 5.25.0, datasets 5.2.0)
+
+Not in any release yet. **Consensus-affecting when released:** `transformers` and `datasets`
+are in `fingerprint.CONSENSUS_PACKAGES`, so every validator's consensus digest moves, a
+validator that takes the release without reinstalling the locked dependencies
+(`uv sync --locked`) is refused at startup by the pin check, and the next miner image is
+built from the new lockfile (a new image, compose hash and approved entry).
+It ships to all validators together, with its own miner image.
+
+- **Why.** `pip-audit` fails the lockfile on CVE-2026-145808 (GHSA-p9cj-vqc4-6qf6) against
+  `transformers` before 5.25.0. The advisory is about the `transformers serve` command's
+  HTTP handlers; nothing in this repository runs that command.
+- **What moves.** `transformers` 5.17.0 -> 5.25.0. It needs `huggingface-hub` 2.4 or later,
+  which `datasets` 5.0.1 does not allow, so `datasets` 5.0.1 -> 5.2.0, `huggingface-hub`
+  1.29.0 -> 2.8.0, `tokenizers` 0.23.1 -> 0.23.3 and `hf-xet` 1.6.0 -> 1.8.2 move with it,
+  and six packages are new in the lockfile (`httpx2`, `httpcore2`, `httpx2-jsfetch`,
+  `kernels`, `tomlkit`, `truststore`). `torch` and `numpy` do not move.
+- **Measured, old pins against new, same machine, CPU float32, one thread (2026-12-23).**
+  Routing backbone v1 (`Qwen/Qwen3-0.6B` at the pinned revision): the token ids of 9,551
+  texts (1,148,125 tokens: the conformance fixture, the texts of 40 characters or more read
+  from the JSON files under `data/`, and eight edge cases) are byte-identical, and so are
+  the embeddings of 37 of them. Nine pinned dataset revisions (61,111 rows) load to
+  byte-identical rows.
+- **Not measured.** Routing backbone v2 (off in production; not in the local cache), the
+  gated `Idavidrein/gpqa` dataset, and any machine other than the one above.
+
 ## [0.16.2] - 2026-12-20 (validator-v0.16.2, image-v2026.12.20)
 
 Validators first, then miners. Every validator must run this release before miners move to

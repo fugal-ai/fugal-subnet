@@ -4,19 +4,24 @@
 > publishes each epoch (`FINNEY_INFERENCE_LEDGER_ON_BLOCK` in
 > `fugal_subnet/config.py`). Relay 2.0 adds a **signed receipt** for every
 > request a relay serves. From the receipts block
-> (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`; validator v0.17.0 ships it as None,
-> so receipt checking is **not active yet** and the release that sets it names
-> the block) validators pay only receipt-backed earnings (see
-> [How Payment Works](#how-payment-works)). The current relay image is
+> (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`) validators pay only receipt-backed
+> earnings (see [How Payment Works](#how-payment-works)). Receipt checking is
+> **not active yet**: it comes with validator v0.17.0, which is not released
+> (on 2026-12-23 the released validator is v0.16.2, which pays from the signed
+> ledger and reads no receipts), and v0.17.0 carries the block as None, so a
+> later release names it. The current relay image is
 > **image 3** (`RELAY_VERSION` 2.0.0), measured on a live GCP TD on
 > 2026-12-15: its digest is pinned in `deploy/relay/docker-compose.yaml`, its
 > frozen compose is `deploy/relay/app-compose.frozen-2026-12-15-finney.json`,
-> it is on the relay list compiled into validator v0.17.0, and its approved
-> entry is in the signed `inference-image-v<date>` tag the release notice
-> names. It ships three providers: `venice`, `saygm` and `openrouter`. The
+> it is on the relay list in v0.17.0's code, and its approved entry is written
+> out in [deploy/relay/README.md](../deploy/relay/README.md) (image 3 is not
+> yet published under a signed `inference-image-v<date>` tag; see Step 1). It
+> ships three providers: `venice`, `saygm` and `openrouter`. The
 > gateway refuses relays older than 2.0.0, so images 1 and 2 no longer serve
 > billed traffic. Entry is open: register on SN70 and you're let in
-> automatically within about 10 minutes. The registry is
+> automatically within about 10 minutes. A new hotkey's traffic is capped at
+> first, and the caps rise as it serves paying buyers
+> ([The New-Miner Ramp](#the-new-miner-ramp)). The registry is
 > `https://api.fugalai.com/registry/v1` and the ledger store is
 > `https://api.fugalai.com/ledger`. Push a real key only to a relay whose
 > attestation matches the approved entry.
@@ -212,11 +217,18 @@ python scripts/fetch_approved_entries.py --list inference \
     --tag inference-image-v<date> --network finney
 ```
 
-Image 3's tag and its finney entry
-(`<base_measurement>:<compose_hash>`) are given in the release notice and in
-the tag itself; `sha256sum shared/app-compose.json` after `prepare` must print
-the part after the colon. A base measurement can move when Google updates its
-TD firmware; the approved list then carries both values for a while.
+Image 3 is not yet published under a signed tag: the two tags that exist,
+`inference-image-v2026.11.29` and `inference-image-v2026.12.01`, approve
+images 1 and 2. Until its tag is published, image 3's finney entry
+(`<base_measurement>:<compose_hash>`) is the one written out in the status
+block at the top of [deploy/relay/README.md](../deploy/relay/README.md).
+`sha256sum shared/app-compose.json` after `prepare` must print the part after
+the colon, which is also the sha256 of
+`deploy/relay/app-compose.frozen-2026-12-15-finney.json`. A base measurement
+can move when Google updates its TD firmware; the approved list then carries
+both values for a while. Two GCP bases are pinned today
+(`fugal_subnet/validator_setup.py`): the README's entry names the one image 3
+was measured on, and the same compose on the other is the same image.
 
 ### Step 2: Check its attestation
 
@@ -386,17 +398,62 @@ passing so far, `provider venice healthy` once it has passed three in a row,
 and `provider_key_rejected` if the provider refused your key (see "One push
 per boot" in Step 3).
 
+## The New-Miner Ramp
+
+A new hotkey does not get unlimited traffic on its first day. The gateway
+gives each hotkey a **tier**, and the tier rises with the hotkey's **credited
+answers**. A tier caps two things for the hotkey, over all its workers: the
+requests the gateway has in flight to it at once, and the buyer dollars
+collected on its answers in one ledger epoch. When the dollar cap is reached,
+the hotkey's routes are left out until the next epoch.
+
+The tiers are a gateway setting, not part of this repository. In the gateway's
+release `gateway-tdx-v2026.12.23a` (`FUGAL_GATEWAY_MINER_RAMP_TIERS` in
+`deploy/tdx/docker-compose.yaml` of
+[fugal-ai/fugal-gateway](https://github.com/fugal-ai/fugal-gateway)) they are:
+
+| Credited answers | In flight | Collected per epoch |
+|---|---|---|
+| 0 to 19 | 16 | $60 |
+| 20 to 79 | 24 | $120 |
+| 80 to 249 | 32 | $240 |
+| 250 and up | no cap | no cap |
+
+A credited answer is one your relay served that a paying customer paid for in
+full:
+
+- it was served to the buyer and its bill is settled;
+- it was on the paid tier, from an account that has bought credit (the free
+  tier, a stake allowance and an account funded only by the starter credit do
+  not count);
+- the whole bill was collected, and it was at least $0.0005;
+- your discount does not matter: an answer counts at any price;
+- one buying account credits a hotkey at most 20 answers, ever, and a hotkey
+  is credited at most 40 answers in one ledger epoch.
+
+Health checks and capability checks never count. So the top tier, 250 credited
+answers, needs at least 13 paying accounts and 7 epochs of service.
+
+The signed status view (Step 5) carries a `ramp` object for each worker:
+`tier`, `successes` (your credited answers), `max_concurrent` (your in-flight
+cap) and `open` (false once the epoch's dollar cap is reached). The full rule
+is section 6a of the gateway's
+[MINERS_OPERATIONS.md](https://github.com/fugal-ai/fugal-gateway/blob/main/docs/MINERS_OPERATIONS.md);
+the values in force are the release's compose setting, not the defaults that
+document's table lists.
+
 ## How Payment Works
 
 **What validators do.** Every validator sets mechanism-1 weights every epoch.
 Each epoch pays the previous epoch's signed record, read from the ledger store
-(`https://api.fugalai.com/ledger`, with `https://fugalai.com/ledger` serving
-the same bytes) and believed for its signature, never for its URL. The rule
+(`https://fugalai.com/ledger` in the released validators; from v0.17.0
+`https://api.fugalai.com/ledger` first, which serves the same bytes) and
+believed for its signature, never for its URL. The rule
 switched on at a block compiled into the release (the same block on every
 validator; no local setting on mainnet changes it). Receipt checking switches
-on the same way, at the receipts block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`,
-None in validator v0.17.0, so not active yet; the release that sets it
-names the block; see
+on the same way, at the receipts block (`FINNEY_INFERENCE_RECEIPTS_ON_BLOCK`).
+It is not active yet: validator v0.17.0, which carries the check with the
+block set to None, is not released, and a later release names the block (see
 [Receipts](#receipts)) ("Mechanism 1's scorer" in
 the [Validator Guide](VALIDATOR_GUIDE.md); [INVARIANTS.md](INVARIANTS.md),
 "Mechanism 1", M5 and "Mechanism 1: the ledger scorer").
@@ -420,7 +477,15 @@ You earn only on what the gateway collected. If a buyer's credit did not cover
 the bill, the earning is scaled down in the same proportion. A request the
 gateway could not charge at all earns nothing. The tokens used are the counts
 in your relay's signed receipt, capped at what the request could have used. A
-request with no valid receipt is not billed and earns nothing.
+request with no valid receipt is not billed and earns nothing. The part of a
+bill that a stake allowance paid counts as collected. A fee the gateway adds
+to a paid buyer's bill is the gateway's and is never part of your earning.
+
+**Prompt caching.** The gateway removes prompt-cache markers from every
+request before it sends it to a relay (since 2026-12-20), so a buyer's markers
+never ask your provider for a cache write. For a model whose catalog entry
+does not mark prompt caching as automatic, your price has no cache-write rate:
+a cache write a provider reports is priced at your discounted input rate.
 
 You pay your provider for the same tokens at your own price. The gap between
 the two is yours to manage. It can be negative.

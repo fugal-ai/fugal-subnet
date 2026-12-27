@@ -165,6 +165,11 @@ def caller_allowed(metagraph, caller, *, live: bool, min_stake: float | None = N
                    "estimate at the epoch's pick costs exceeds it, and starts no challenge call "
                    "once the challenge's realised spend plus the estimate of its calls in "
                    "flight reaches it. Calls in flight then finish and are paid.")
+@click.option("--v6-propose", default=None, metavar="MODEL@EFFORT",
+              help="Protocol v6: a model entry this miner proposes, written in its second "
+                   "commitment field as `propose:<model>@<effort>` beside its v6 head. A TD "
+                   "takes it from the push (provision_td.py --v6-propose) instead. Nothing is "
+                   "called or spent for it.")
 @click.option("--check", is_flag=True,
               help="Run the startup checks (chain, protocol, v4 options and files, pool, code "
                    "sandbox, registration), print the READY line and exit (0 when ready). "
@@ -173,7 +178,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
          await_provisioning,
          benchmark_pool, mock, log_level, check=False, v4_proposal=None,
          v4_state_dir=None, v4_anchor=None, v4_challenge="0", v4_challenge_usd=None,
-         auto_propose=True):
+         auto_propose=True, v6_propose=None):
     logging.basicConfig(
         level=getattr(logging, log_level.upper()),
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
@@ -279,6 +284,15 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
         raise click.ClickException(
             "--head-path is required unless --await-provisioning is set"
         )
+    # Protocol v6: the operator's proposal, from the push or the command line, checked now.
+    try:
+        v6_propose = _v6_propose_entry(V6_PUSHED.get("v6_propose") or v6_propose)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    if head_data is not None and not head_data:
+        # Provisioned with a v6 train.py and no head: the TD trains its head (D31); until it
+        # has one it serves no proof and commits nothing.
+        head_data = None
     if head_data is not None:
         _startup_head_check(head_data, protocol, mock=mock, menu_b_block=menu_b_block,
                             v52_block=v52_block, v53_block=v53_block,
@@ -517,10 +531,14 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
         allowed, reason = caller_allowed(mg, caller, live=not mock)
         return (not allowed), reason
 
-    head_b64 = base64.b64encode(head_data).decode("ascii")
+    # The head the axon serves and the hash it commits. Protocol v6 replaces both with the
+    # head the TD trained (_v6_adopt), just before the first v6 plan's cutoff.
+    served = {"b64": base64.b64encode(head_data or b"").decode("ascii"),
+              "hash": weights_hash, "v6": False}
 
     def forward(synapse: FugalProofSynapse) -> FugalProofSynapse:
-        return _serve_proof(synapse, current_proof, head_b64, weights_hash)
+        return _serve_proof(synapse, current_proof, served["b64"], served["hash"],
+                            head_without_proof=served["v6"])
 
     # Protocol v4: the proposal document this box serves, whose sha256 it
     # commits beside its head (chain_proposals); only the root asks for it.
@@ -532,6 +550,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
                                    state_dir=_v4_state_dir(v4_state_dir))
 
     def commit_now() -> bool:
+        if served["v6"]:
+            return _ensure_v6_fields(subtensor, wallet, netuid, v6_miner.commitment_fields())
+        if head_data is None:
+            return False                    # nothing to commit until the v6 head is trained
         if protocol >= 4:
             return _ensure_fields(subtensor, wallet, netuid, weights_hash, proposal["doc"])
         return ensure_commitment(subtensor, wallet, netuid, weights_hash)
@@ -549,7 +571,7 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
         commit_at, commit_deadline = _v2_commit_window(flip_block, blocks_per_epoch)
         _wait_for_block(subtensor, commit_at,
                         f"commit the v{protocol} head (after the last boundary before the flip)")
-        committed = _commit_before_deadline(
+        committed = head_data is not None and _commit_before_deadline(
             subtensor, wallet, netuid, weights_hash, deadline=commit_deadline, protocol=protocol,
         )
         _wait_for_block(subtensor, flip_block, f"serve the axon (the v{protocol} flip)")
@@ -604,17 +626,32 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
 
     # Now that the axon is serving, commit the head hash. Retried in the loop
     # below if the chain rate-limits this one.
-    if not committed or proposal["doc"] is not None:
+    v6_miner = _v6_miner(subtensor=subtensor, netuid=netuid, hotkey=my_hotkey,
+                         head_data=head_data or b"", tee_runtime=tee_runtime,
+                         blocks_per_epoch=blocks_per_epoch, genesis=genesis,
+                         propose=v6_propose)
+    if v6_miner is None and head_data is None:
+        raise click.ClickException(
+            "provisioned without a head and no protocol v6 block applies: nothing to serve")
+    # Protocol v6 (D31): the TD trains its head from the pushed train.py in the trainer
+    # service, in the background; the head is adopted just before the first v6 cutoff.
+    v6_training = _v6_start_training(v6_miner, hotkey=my_hotkey, tee_runtime=tee_runtime)
+
+    if head_data is not None and (not committed or proposal["doc"] is not None):
         committed = commit_now()
     if not committed:
         logger.warning("Weights hash NOT committed on-chain yet — will retry.")
-
     try:
         last_refresh = time.time()
         last_epoch_index = -1
         consecutive_failures = 0
         while True:
             time.sleep(30)
+
+            if v6_training is not None and not served["v6"] and _v6_adopt(
+                    v6_training, v6_miner, served, subtensor.get_current_block(),
+                    blocks_per_epoch, has_head=head_data is not None):
+                committed = commit_now()
 
             if not committed:
                 committed = commit_now()
@@ -657,6 +694,20 @@ def main(network, netuid, coldkey, hotkey, wallet_path, port, head_path,
                     continue
 
                 last_epoch_index = epoch_index
+                # Protocol v6 (fugal_subnet/v6/wiring.MinerV6): from its block the epoch is
+                # the v6 plan's cells, answered and quoted; nothing of v5 runs.
+                if v6_miner is not None and v6_miner.active(boundary_block):
+                    if v6_miner.head_data:
+                        v6_miner.run_epoch(epoch_index, current_proof)
+                    else:
+                        logger.warning("v6 epoch %d: no head yet (training); no proof",
+                                       epoch_index)
+                    consecutive_failures = 0
+                    continue
+                if head_data is None:
+                    logger.info("Epoch %d: no head before v6 (the TD trains its v6 head)",
+                                epoch_index)
+                    continue
                 _advance_schedule(schedule_tracker, epoch_index)
                 # v0.12.0: the automatic proposal for this epoch (at most one
                 # new one; served and committed before the root's read).
@@ -832,14 +883,22 @@ def _ensure_fields(subtensor, wallet, netuid: int, weights_hash: str,
     return ok
 
 
-def _serve_proof(synapse, current_proof: dict, head_b64: str, weights_hash: str):
+def _serve_proof(synapse, current_proof: dict, head_b64: str, weights_hash: str, *,
+                 head_without_proof: bool = False):
     """The axon's answer: this epoch's bundle on `synapse`, or `synapse` as it
-    came when there is no proof, or the proof held is another epoch's."""
+    came when there is no proof, or the proof held is another epoch's.
+    `head_without_proof` (protocol v6): a request naming no epoch and no nonce
+    asks only for the head (validators fetch the heads a plan lists this way),
+    so the head is served even before this box holds a proof."""
     with current_proof["lock"]:
         proof = current_proof["proof"]
         proof_json = current_proof["proof_json"]
         proof_epoch = current_proof["epoch_id"]
     if proof is None:
+        if head_without_proof and head_b64 and not synapse.epoch_id and not synapse.nonce:
+            synapse.head_npz_b64 = head_b64
+            synapse.weights_hash = weights_hash
+            return synapse
         logger.warning("No proof available yet for epoch %s", synapse.epoch_id)
         return synapse
 
@@ -1309,6 +1368,156 @@ def _advance_schedule(tracker, epoch_index: int):
     failure (no switch reads it yet)."""
     from fugal_subnet import protocol_schedule as ps
     return ps.advance_quietly(tracker, epoch_index)
+
+
+def _v6_miner(*, subtensor, netuid, hotkey, head_data, tee_runtime, blocks_per_epoch, genesis,
+              propose=""):
+    """This miner's v6 runner (fugal_subnet/v6/wiring.MinerV6), or None while no v6 block
+    applies. Its calls go through the TD's metered proxy with the gateway first and
+    OpenRouter on any non-2xx or timeout (tee/harness_v6), under the keys provisioned over the
+    attested channel (OPENROUTER_API_KEY, FUGAL_API_KEY)."""
+    from fugal_subnet import config as cfg
+
+    v6_block = cfg.v6_activation_block(genesis)
+    if v6_block is None:
+        return None
+    from fugal_subnet.v6 import miner_epoch, wiring
+
+    on_finney = str(genesis).lower() == cfg.FINNEY_GENESIS_HASH.lower()
+
+    def run_cells(items, epoch, prices):
+        # A proxy per epoch, priced on that epoch's menu (miner_epoch.harness_epoch_cells).
+        return miner_epoch.harness_epoch_cells(
+            os.environ.get("OPENROUTER_API_KEY", ""),
+            os.environ.get("FUGAL_API_KEY", ""))(items, epoch, prices)
+
+    return wiring.MinerV6(
+        subtensor=subtensor, netuid=int(netuid), hotkey=hotkey,
+        root_hotkey=cfg.root_hotkey(on_finney) or "",
+        store=wiring.bucket_store(cfg.REFERENCE_BUCKET or cfg.REVEAL_BUCKET),
+        blocks_per_epoch=int(blocks_per_epoch), v6_block=int(v6_block), head_data=head_data,
+        run_cells=run_cells, attest=tee_runtime.generate_attestation, propose=propose or "")
+
+
+def _v6_propose_entry(text) -> str:
+    """The v6 entry this miner proposes ("" for none), checked as a `propose:` field
+    (v6/plan.propose_field). ValueError names the rule."""
+    if text is None or not str(text).strip():
+        return ""
+    from fugal_subnet.v6 import plan as P
+    entry = str(text).strip()
+    try:
+        P.propose_field(entry)
+    except ValueError as e:
+        raise ValueError(f"--v6-propose / v6_propose: {e}") from None
+    return entry
+
+
+def _v6_state_dir() -> str:
+    """The TD's v6 state (trained heads, recipe releases): results/v6 under the working
+    directory, /app/results/v6 in the image, on the encrypted data volume."""
+    return os.path.abspath(os.path.join("results", "v6"))
+
+
+def _v6_start_training(v6_miner, *, hotkey, tee_runtime):
+    """Start the in-box training of the pushed train.py (tee/train_v6.Background), or None
+    when no v6 block applies, nothing was pushed or the trainer's staging folder is absent."""
+    if v6_miner is None:
+        return None
+    from fugal_subnet.tee import train_v6
+    from fugal_subnet.tee.trainer import STAGING_ROOT
+    try:
+        push = train_v6.Push.from_fields(V6_PUSHED)
+    except ValueError as e:
+        logger.error("v6: the pushed train.py is refused (%s); no head is trained", e)
+        return None
+    if push is None:
+        return None
+    if not os.path.isdir(STAGING_ROOT):
+        logger.error("v6: no trainer staging folder at %s; no head is trained", STAGING_ROOT)
+        return None
+    return train_v6.Background.start(
+        push, store=v6_miner.store, netuid=v6_miner.netuid, staging=STAGING_ROOT,
+        state_dir=_v6_state_dir(), hotkey=hotkey, attest=tee_runtime.generate_attestation,
+        day0_call=_v6_day0_call, day0_prices=_v6_day0_prices)
+
+
+def _v6_day0_call(items, prices):
+    """Day-0 cells through a metered proxy of their own (gateway first, OpenRouter on any
+    non-2xx or timeout), priced at the listing's prices, torn down after; the operator's keys
+    pay. Fewer calls in flight than an epoch's (harness_v6.DAY0_CONCURRENCY): they share the
+    keys with the exam calls."""
+    from fugal_subnet.tee import harness_v6
+    return harness_v6.run_epoch_cells(items, 0, prices,
+                                      openrouter_key=os.environ.get("OPENROUTER_API_KEY", ""),
+                                      gateway_key=os.environ.get("FUGAL_API_KEY", ""),
+                                      concurrency=harness_v6.DAY0_CONCURRENCY)
+
+
+def _v6_day0_prices(entries):
+    """{entry: Price} from OpenRouter's public listing (unauthenticated): the list prices of
+    each named entry's model, when it is live."""
+    from fugal_subnet.tee import harness_v6
+    from fugal_subnet.v6 import menu as M
+    from fugal_subnet.v6 import wiring
+    models = {M.split_id(e)[0] for e in entries}
+    listing = wiring.openrouter_listing(models)
+    out = {}
+    for e in entries:
+        row = listing.get(M.split_id(e)[0])
+        if row is not None and row.live:
+            out[e] = harness_v6.Price(row.price_in, row.price_out)
+    return out
+
+
+def _v6_adopt_block(v6_block: int, blocks_per_epoch: int, margin: int = 10) -> int:
+    """The block from which a TD that serves a v5 head switches to its trained v6 head: the
+    first v6 plan's cutoff (v6/plan.cutoff_block) less `margin` blocks, inside the last v5
+    epoch after its collection block (half way), so that epoch's v5 proof was already
+    collected, and early enough for the cutoff read. Operational, not consensus."""
+    from fugal_subnet.v6 import plan as P
+    return (int(v6_block) - P.cutoff_blocks(int(blocks_per_epoch))
+            - min(int(margin), int(blocks_per_epoch) // 8))
+
+
+def _v6_adopt(training, v6_miner, served: dict, current_block: int, blocks_per_epoch: int,
+              *, has_head: bool) -> bool:
+    """Serve and commit the trained v6 head once it is ready: shortly before the first v6
+    plan's cutoff (`_v6_adopt_block`; a v5 head keeps serving v5 proofs until then), or at
+    once when the TD was provisioned without a head. True when adopted now."""
+    got = training.result()
+    if got is None:
+        return False
+    if has_head and int(current_block) < _v6_adopt_block(v6_miner.v6_block, blocks_per_epoch):
+        return False
+    trained, source = got
+    v6_miner.adopt(trained.head, source)
+    served["b64"] = base64.b64encode(trained.head).decode("ascii")
+    served["hash"] = trained.head_sha256
+    served["v6"] = True
+    logger.info("v6: serving the trained head %s%s", trained.head_sha256[:16],
+                f" and proposing {v6_miner.propose}" if v6_miner.propose else "")
+    return True
+
+
+def _ensure_v6_fields(subtensor, wallet, netuid: int, fields: list) -> bool:
+    """Protocol v6: [head hash] or [head hash, propose:<entry>] in one transaction
+    (chain_proposals.set_commitment_fields), unless the chain already holds exactly those.
+    Never raises."""
+    from fugal_subnet import chain_proposals as cp
+
+    try:
+        have = cp.read_fields_at(subtensor, netuid, subtensor.get_current_block()).get(
+            wallet.hotkey.ss58_address, ())
+        if list(have) == list(fields):
+            return True
+    except Exception as e:  # noqa: BLE001 - the write below says whether it holds
+        logger.warning("Could not read this hotkey's commitment fields (%s)", type(e).__name__)
+    ok = cp.set_commitment_fields(subtensor, wallet, netuid, list(fields))
+    if ok:
+        logger.info("Committed the v6 head%s on chain", " and the proposal" if len(fields) > 1
+                    else "")
+    return ok
 
 
 def _v5_activation_block(genesis):
@@ -2004,7 +2213,7 @@ def _await_provisioning(coldkey: str = "default", hotkey: str = "default",
             logger.info("still waiting to be provisioned (%ds)", waited)
 
     head_b64 = store.get("head_b64")
-    if not head_b64:
+    if not head_b64 and not store.get("v6_train_py_b64"):
         raise click.ClickException(
             "provisioned without a head — the miner has nothing to benchmark"
         )
@@ -2012,6 +2221,16 @@ def _await_provisioning(coldkey: str = "default", hotkey: str = "default",
     if key:
         os.environ["OPENROUTER_API_KEY"] = key
         logger.info("API key received over the attested channel")
+    # Protocol v6: the miner's own gateway key goes where the v6 proxy reads it (the
+    # gateway first, OpenRouter on any non-2xx or timeout); the other v6 fields are kept for
+    # the v6 runner (tee/v6_options checked each in the receiver).
+    gkey = store.get("fugal_api_key")
+    if gkey:
+        os.environ["FUGAL_API_KEY"] = gkey
+        logger.info("Gateway key received over the attested channel")
+    from fugal_subnet.tee.v6_options import FIELDS as _V6_FIELDS
+    V6_PUSHED.update({f: store.get(f) for f in _V6_FIELDS
+                      if f != "fugal_api_key" and store.get(f)})
 
     keyfile_b64 = store.get("hotkey_keyfile_b64")
     if keyfile_b64:
@@ -2041,7 +2260,13 @@ def _await_provisioning(coldkey: str = "default", hotkey: str = "default",
 
         v4_options.update({f: store.get(f) for f in _V4_FIELDS.values() if store.get(f)})
     logger.info("Provisioned after %ds; the axon may now serve", waited)
-    return base64.b64decode(head_b64), wallet_path
+    # b"" (no head): a v6 TD provisioned with train.py only trains its head itself.
+    return base64.b64decode(head_b64 or ""), wallet_path
+
+
+# The protocol v6 fields of the operator's push (train.py, --init head, day-0 request), by
+# field, for the v6 runner; the gateway key is not kept here (it is in the environment).
+V6_PUSHED: dict = {}
 
 
 def _write_private(path: str, data: bytes) -> None:

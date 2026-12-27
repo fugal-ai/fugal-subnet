@@ -1016,6 +1016,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         v55_fn = getattr(_cfg, "v5_5_block", None)
         v55_block = (v55_fn(genesis) if callable(v55_fn) and v54_block is not None
                      else None)
+        # Protocol v6 (fugal_subnet/v6/): from its block every epoch is a v6 epoch, scored
+        # by v6/wiring.ValidatorV6; before it nothing of v6 runs. None: off.
+        v6_fn = getattr(_cfg, "v6_activation_block", None)
+        v6_block = v6_fn(genesis) if callable(v6_fn) else None
     except ValueError as e:
         raise click.ClickException(str(e)) from e
     _check_v3_blocks_aligned(v3_block, odds_block, EPOCH_INTERVAL, menu_b_blk, v4_block)
@@ -1589,6 +1593,12 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
         from fugal_subnet.v5_epoch import SPEC_LAG as _lag
         v5_embedder.backbone_of = (lambda exam_epoch, _b=v55_block:
                                    _hv2b.pick_backbone(int(exam_epoch) - _lag, _b))
+    # Protocol v6: its runner beside the validator's (None while no v6 block applies).
+    v6_runner = (_v6_setup(subtensor=subtensor, wallet=wallet, netuid=netuid,
+                           dendrite=dendrite, role=role, root_hotkey=root_hotkey,
+                           uploader=reveal_uploader, blocks_per_epoch=blocks_per_epoch,
+                           v6_block=v6_block, live=live, code_entries=code_entries)
+                 if v6_block is not None else None)
     # The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): None until a
     # release compiles its start block for this chain (finney: none yet).
     schedule_tracker = _schedule_setup(
@@ -1614,6 +1624,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     # Mechanism 1 of the last epoch, while its answer was "not yet": what the
     # wait below needs to ask again, and when (`_inference_step`).
     inference_retry = None
+    # Protocol v6, the root: the epoch whose next plan is still to be built at its cutoff.
+    v6_plan_due = None
     while True:
         try:
             epoch_failed = False
@@ -1638,10 +1650,58 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     waited, inference_retry = _inference_step(
                         subtensor, wallet, netuid, inference_retry[1], inference_retry[2],
                         live, inference_retry[0], blocks_per_epoch, schedule=schedule_tracker)
+                # Protocol v6, the root: the next epoch's plan once its cutoff (minute 66)
+                # is reached, built from this wait so that no step of the scored epoch
+                # holds it past the cutoff (a plan not committed by the boundary leaves
+                # the next epoch void).
+                if v6_plan_due is not None and v6_runner.plan_due(
+                        v6_plan_due, subtensor.get_current_block()):
+                    v6_runner.next_plan(v6_plan_due)
+                    v6_plan_due = None
                 time.sleep(max(0.0, 30 - waited))
                 continue
             if epoch_index <= last_epoch_index:
                 logger.warning("Epoch %d already processed — running again (--once)", epoch_index)
+
+            # --- PROTOCOL v6: its own epoch (fugal_subnet/v6/wiring.py); v5 is not run ---
+            if v6_runner is not None and v6_runner.active(epoch_index):
+                inference_epoch = (epoch_index, epoch_index * blocks_per_epoch)
+                v6_uids, v6_weights = v6_runner.score(epoch_index)
+                set_weights_with_retry(subtensor, wallet, netuid, my_uid, v6_uids, v6_weights,
+                                       deadline_block=(epoch_index + 1) * blocks_per_epoch)
+                if reveal_uploader is not None:
+                    from fugal_subnet.commit_reveal import EPOCH_DIR as _v6_dir
+                    from fugal_subnet.reveal_publisher import publish_due_reveals
+                    publish_due_reveals(_v6_dir, epoch_index, reveal_delay, netuid,
+                                        reveal_uploader,
+                                        commit=(v6_runner.commit_reveal_pointer
+                                                if v6_runner.is_root else None))
+                last_epoch_index = epoch_index
+                save_state(scoring_state.records, prev_uids, prev_weights,
+                           last_epoch_index, frame,
+                           v2={"seat": seat_to_dict(v2_seat),
+                               copy_rule.REVEAL_KEY: v2_copy.to_reveal(),
+                               "window_degraded": v2_window_degraded,
+                               "gap_until": v2_gap_until, "anchor_at": v2_anchor_at,
+                               "rules": v2_rules},
+                           v2_window=v2_window, published=pub_holder)
+                _took, inference_retry = _inference_step(
+                    subtensor, wallet, netuid, epoch_index * blocks_per_epoch,
+                    subtensor.metagraph(netuid), live, epoch_index, blocks_per_epoch,
+                    schedule=schedule_tracker)
+                # the root: the next epoch's plan at its cutoff (minute 66), from the wait
+                # below (or here, with --once)
+                if v6_runner.is_root:
+                    v6_plan_due = epoch_index
+                if once:
+                    if v6_plan_due is not None:
+                        v6_runner.next_plan(v6_plan_due)
+                    break
+                time.sleep(60)
+                continue
+            # The root, in the last epoch before v6: the first v6 plan at its cutoff.
+            v6_first_plan = (v6_runner is not None and v6_runner.is_root
+                             and v6_runner.active(epoch_index + 1))
 
             # Everything from the boundary block, so every peer and every retry
             # of this epoch derives the same nonce and scores it under the same
@@ -2749,6 +2809,10 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                        v2_window=v2_window, published=pub_holder)
             if protocol_version >= 5 and v5_commit is not None:
                 v5_commit()
+            if v6_first_plan:
+                # the ring of the first v6 plan: this epoch's verified (hotkey, coldkey)
+                v6_runner.cutoff(epoch_index + 1, sorted(
+                    (metagraph.hotkeys[u], metagraph.coldkeys[u]) for u in verified_proofs))
 
             # --- PUBLISH HEADS ---
             # Last, after the weights, the reveal and the saved state: the due
@@ -4380,6 +4444,37 @@ def _v4_head_publication(netuid: int):
         bucket = _cfg.REFERENCE_BUCKET or reveal_sync.FINNEY_REFERENCE_BUCKET
         return reveal_sync.fetch_head(bucket, int(netuid), h)
     return publication
+
+
+def _v6_setup(*, subtensor, wallet, netuid, dendrite, role, root_hotkey, uploader,
+              blocks_per_epoch, v6_block, live, code_entries=()):
+    """This validator's v6 runner (fugal_subnet/v6/wiring.ValidatorV6), from the release's
+    configuration: the root builds plans from its private batch; every validator scores.
+    It scores only v6 epochs, so of the entries the code approved (`code_entries`) it keeps
+    only those whose frozen compose carries the v6 block and the trainer service
+    (validator_setup.before_v6_only)."""
+    from fugal_subnet import config as _c
+    from fugal_subnet import validator_setup as _vs
+    from fugal_subnet.benchmarks.slicer import validate_activation_block
+    from fugal_subnet.commit_reveal import EPOCH_DIR as _dir
+    from fugal_subnet.v6 import wiring
+
+    validate_activation_block(v6_block, blocks_per_epoch)
+    cut = _vs.before_v6_only(code_entries, v6_block)
+    if cut:
+        logger.info("Not approved for v6 epochs (the compose does not set %s=%d with the %s "
+                    "service): %s", _vs.V6_COMPOSE_VARIABLE, v6_block, _vs.V6_TRAINER_SERVICE,
+                    "; ".join(sorted(set(cut.values()))))
+    approved = _vs.v6_approved(list(_c.TEE_APPROVED_MEASUREMENTS), code_entries, v6_block)
+    return wiring.build_validator(
+        subtensor=subtensor, wallet=wallet, netuid=netuid, dendrite=dendrite,
+        root=bool(role is not None and role.root), root_hotkey=root_hotkey or "",
+        reveal_bucket=_c.REVEAL_BUCKET, uploader=uploader, state_path=STATE_PATH,
+        epoch_dir=_dir, blocks_per_epoch=blocks_per_epoch, v6_block=v6_block,
+        approved=approved,
+        burn_uid=lambda block, mg: resolve_burn_uid(subtensor, netuid, block, mg, live),
+        repo_dir=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        batch_dir=_c.BATCH_DIR_V6)
 
 
 def _v5_setup(*, subtensor, netuid: int, role, cfg, on_finney: bool, blocks_per_epoch: int,

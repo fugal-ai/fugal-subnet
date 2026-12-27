@@ -48,6 +48,27 @@ def _subnet_not_paused_after_reload():
     config.SUBNET_PAUSED = False
 
 
+class _AnyName(frozenset):
+    """Contains every name: the open allowlist v6 menu tests run under."""
+
+    def __contains__(self, item) -> bool:
+        return isinstance(item, str)
+
+
+@pytest.fixture(autouse=True)
+def _v6_open_admission_allowlist(request, monkeypatch):
+    """v6's menu admits only labs and hosts on the release's signed allowlist. Tests build
+    menus of made-up labs, so they run under an open list; a test marked
+    `real_allowlist` (tests/test_v6_allowlist.py) reads the shipped, signed one."""
+    if request.node.get_closest_marker("real_allowlist"):
+        return
+    from types import SimpleNamespace
+
+    from fugal_subnet.v6 import menu as M6
+    monkeypatch.setattr(M6, "_allowlist_override", SimpleNamespace(
+        labs=_AnyName(), hosts=_AnyName(), tiers=frozenset()))
+
+
 @pytest.fixture(autouse=True)
 def _no_stored_pool_download():
     # v0.13.0: a v5 pool load that would build the pool first tries the stored
@@ -128,6 +149,8 @@ def pytest_configure(config):
         "markers", "tee: depends on the DCAP verifier; CI reruns it with --extra tee")
     config.addinivalue_line(
         "markers", "docs: reads a Markdown file; CI runs it on Markdown-only changes")
+    config.addinivalue_line(
+        "markers", "real_allowlist: v6 menu admission reads the shipped signed allowlist")
 
 
 @pytest.hookimpl(tryfirst=True)      # before xdist reads the groups

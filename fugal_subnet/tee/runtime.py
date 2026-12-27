@@ -36,6 +36,54 @@ _OPENROUTER_BASE = os.getenv(
     "FUGAL_OPENROUTER_BASE", "https://openrouter.ai/api/v1",
 ).rstrip("/")
 
+# Protocol v6 (design D13): two upstreams, both fixed in the measured image and never set
+# by the miner: the Fugal gateway first, OpenRouter (`_OPENROUTER_BASE`, above) when the
+# gateway answers any non-2xx status, sends no answer, or does not answer in time. The
+# gateway's base has no environment override at all: nothing a compose or an operator sets
+# can move it. Exam calls are ordinary paid gateway requests (D14): the body is the one the
+# OpenRouter call would carry, under the miner's own gateway key, with no extra header.
+# Used only by a proxy started for protocol v6 (MeteringProxy.failover); the calls of
+# earlier protocols go to `_OPENROUTER_BASE` exactly as before.
+# The sealed gateway's own endpoint: TLS ends inside the gateway's TD. (fugalai.com/v1 is a
+# compatibility path through the site's web host, which sees requests in the clear, and a
+# redirect counts as a non-2xx answer here.)
+GATEWAY_BASE = "https://api.fugalai.com/v1"
+# The gateway's attempt ends at this share of the call's own deadline (numerator,
+# denominator); OpenRouter then has the rest. One wall-clock deadline bounds the whole call.
+GATEWAY_DEADLINE_SHARE = (1, 2)
+# A v6 call's wall-clock deadline, both upstreams and every retry included: the slowest
+# v3 effort's (config.PROXY_CALL_DEADLINE_V3_S), since a 32,000-token answer from a slow
+# model needs it whatever its effort. The harness may still ask for a shorter one.
+# Kept beside the proxy that reads it (classified here, and registered in v6's own section
+# of the digest, consensus_v6); the test chain confirms it against the collection window
+# (design section 13).
+V6_CALL_DEADLINE_S = 1800.0
+UPSTREAM_GATEWAY = "gateway"
+UPSTREAM_OPENROUTER = "openrouter"
+# The gateway attempt's connect bound: TCP and TLS set up, and each send of the request, within
+# this many seconds, else OpenRouter is asked at once. A healthy connect takes well under a
+# second; an unreachable or blackholed gateway would otherwise hold the call for its whole
+# share. The ANSWER cannot get a bound this short: for a non-streamed request the gateway sends
+# its status line only once the whole answer is ready (it collects the run, then writes one
+# JSON body), so a short wait for the first byte would send every long reasoning call to
+# OpenRouter as well and pay for it twice. That wait stays bounded by GATEWAY_DEADLINE_SHARE,
+# and by the two rules below.
+GATEWAY_CONNECT_S = 20.0
+# Until the gateway has sent any reply in this proxy's life, an attempt that has waited this
+# long while at least GATEWAY_BREAKER_FAILURES attempts are waiting opens the breaker (below).
+# A healthy gateway answers its first short call (a tool turn, a one-line chat reply) in a few
+# seconds at the opening burst, so this only fires on a gateway that takes requests and
+# answers none; it never applies once the gateway has replied.
+GATEWAY_FIRST_ANSWER_S = 60.0
+# The breaker: after this many gateway attempts in a row that got no reply at all (a transport
+# error, the connect bound, the deadline), the proxy asks OpenRouter directly for the rest of its
+# life, and the attempts still waiting on the gateway move to OpenRouter at once. A v6 proxy
+# lives for one epoch's calls (harness_v6.run_epoch_cells starts and tears down one per run),
+# so the next epoch asks the gateway first again. Any reply from the gateway, whatever its status, resets the count: a gateway that
+# answers quickly (a 402 or 429 when it has no supplier) costs no time, and its calls keep
+# going to it first (D14).
+GATEWAY_BREAKER_FAILURES = 3
+
 # Upstream retry policy, inside the measured image so every miner has it.
 # Mainnet day one (2026-11-03): ~13% of a seed's calls failed on 429 from one
 # provider's shared pool and every failure was scored as a wrong answer, which
@@ -208,7 +256,8 @@ class ReplyTooLarge(ValueError):
     """A reply body over the byte cap its caller set."""
 
 
-def _post_with_deadline(req, deadline: float, max_bytes: int | None = None) -> bytes:
+def _post_with_deadline(req, deadline: float, max_bytes: int | None = None, *,
+                        connect_s: float | None = None, cancel_box: list | None = None) -> bytes:
     """Send `req` (its method: POST for a model call, GET for an endpoints
     read) and return the body, or raise by `deadline` (time.monotonic()).
 
@@ -220,6 +269,10 @@ def _post_with_deadline(req, deadline: float, max_bytes: int | None = None) -> b
     A non-2xx status raises urllib's HTTPError with the body, as urlopen did; a
     redirect is a non-2xx status and is never followed. With `max_bytes`, a
     body longer than that raises ReplyTooLarge as soon as it is known to be.
+    With `connect_s`, connecting (TCP and TLS) and each send of the request time
+    out after that many seconds (TimeoutError) if the deadline is not nearer.
+    With `cancel_box`, the call appends a function that ends it early from
+    another thread, exactly as the deadline does (UpstreamDeadline).
     """
     import http.client
     import io
@@ -234,11 +287,12 @@ def _post_with_deadline(req, deadline: float, max_bytes: int | None = None) -> b
     if left() <= 0:
         raise UpstreamDeadline("no time left before the call deadline")
     u = urlsplit(req.full_url)
+    first = left() if connect_s is None else min(left(), float(connect_s))
     if u.scheme == "https":
-        conn = http.client.HTTPSConnection(u.hostname, u.port, timeout=left(),
+        conn = http.client.HTTPSConnection(u.hostname, u.port, timeout=first,
                                            context=ssl.create_default_context())
     else:
-        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=left())
+        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=first)
     fired = threading.Event()
     sock_box: list = []
 
@@ -250,6 +304,8 @@ def _post_with_deadline(req, deadline: float, max_bytes: int | None = None) -> b
             except OSError:
                 pass
 
+    if cancel_box is not None:
+        cancel_box.append(watchdog)
     timer = threading.Timer(max(0.0, left()), watchdog)
     timer.daemon = True
     timer.start()
@@ -443,6 +499,150 @@ def _fetch_upstream(req, model_id: str, meter_unanswered=None,
         raise UpstreamNoAnswer(f"{problem} after {attempt} attempts")
 
 
+class GatewayBreaker:
+    """One proxy's view of the gateway (D13): open after GATEWAY_BREAKER_FAILURES attempts in
+    a row with no reply, or when, before the gateway's first reply, an attempt has waited
+    GATEWAY_FIRST_ANSWER_S with at least that many attempts waiting. Open, it stays open for
+    its proxy's life (one epoch's calls, harness_v6.run_epoch_cells): every later call of that
+    proxy goes to OpenRouter directly, and opening ends the attempts still waiting (they go to
+    OpenRouter at once). Thread-safe."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.failures = 0
+        self.replied = False
+        self.open = False
+        self._waiting: dict[int, list] = {}
+        self._next = 0
+
+    def allow(self) -> bool:
+        with self._lock:
+            return not self.open
+
+    def enter(self, cancel_box: list) -> int:
+        with self._lock:
+            self._next += 1
+            self._waiting[self._next] = cancel_box
+            return self._next
+
+    def leave(self, token: int, replied: bool) -> None:
+        with self._lock:
+            self._waiting.pop(token, None)
+            if replied:
+                self.replied = True
+                self.failures = 0
+                return
+            self.failures += 1
+            trip = not self.open and self.failures >= GATEWAY_BREAKER_FAILURES
+        if trip:
+            self._open("%d gateway attempts in a row got no reply" % GATEWAY_BREAKER_FAILURES)
+
+    def first_answer_check(self) -> None:
+        with self._lock:
+            trip = (not self.open and not self.replied
+                    and len(self._waiting) >= GATEWAY_BREAKER_FAILURES)
+        if trip:
+            self._open("the gateway has not replied to any call in %.0f s"
+                       % GATEWAY_FIRST_ANSWER_S)
+
+    def _open(self, why: str) -> None:
+        with self._lock:
+            if self.open:
+                return
+            self.open = True
+            cancels = [f for box in self._waiting.values() for f in box]
+        logger.error("Gateway breaker open (%s): this proxy asks OpenRouter directly from now "
+                     "on; %d waiting gateway attempts move to OpenRouter", why, len(cancels))
+        for f in cancels:
+            f()
+
+
+def _gateway_attempt(body: bytes, model_id: str, gateway_key: str, deadline: float,
+                     meter_unanswered=None, breaker: GatewayBreaker | None = None) -> bytes | None:
+    """One call to the gateway (GATEWAY_BASE) by `deadline` (time.monotonic()). Returns the
+    body of a reply that carries `choices`, or None when OpenRouter must be asked instead:
+    any non-2xx status, a 200 with no answer, a reply that is not JSON, a transport error,
+    the connect bound (GATEWAY_CONNECT_S), the deadline, or `breaker` opening. Never retried:
+    the fallback is the retry. A 200 without an answer that reports tokens is metered
+    (`meter_unanswered`), like every billed completion."""
+    import http.client
+    from urllib.error import HTTPError
+
+    req = Request(f"{GATEWAY_BASE}/chat/completions", data=body, headers={
+        "Content-Type": "application/json", "Authorization": f"Bearer {gateway_key}",
+    }, method="POST")
+    cancel_box: list = []
+    token = breaker.enter(cancel_box) if breaker is not None else 0
+    check = None
+    if breaker is not None and not breaker.replied:
+        check = threading.Timer(GATEWAY_FIRST_ANSWER_S, breaker.first_answer_check)
+        check.daemon = True
+        check.start()
+    replied = False
+    try:
+        resp = _post_with_deadline(req, deadline, connect_s=GATEWAY_CONNECT_S,
+                                   cancel_box=cancel_box)
+        replied = True
+    except HTTPError as e:
+        replied = True
+        logger.warning("Gateway answered %s for %s; asking OpenRouter", e.code, model_id)
+        return None
+    except UpstreamDeadline:
+        logger.warning("Gateway did not answer %s in time (its share of the deadline, or the "
+                       "gateway breaker opened); asking OpenRouter", model_id)
+        return None
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        logger.warning("Gateway call for %s failed (%s); asking OpenRouter", model_id,
+                       type(e).__name__)
+        return None
+    finally:
+        if check is not None:
+            check.cancel()
+        if breaker is not None:
+            breaker.leave(token, replied)
+    try:
+        data = json.loads(resp)
+    except (ValueError, RecursionError):
+        data = None
+    if reply_has_choices(data):
+        return resp
+    if isinstance(data, dict) and meter_unanswered is not None and _reports_tokens(data):
+        meter_unanswered(resp, data)
+    logger.warning("Gateway sent no answer for %s; asking OpenRouter", model_id)
+    return None
+
+
+def fetch_with_failover(body: bytes, model_id: str, *, gateway_key: str, openrouter_key: str,
+                        deadline_s: float, meter_unanswered=None,
+                        breaker: GatewayBreaker | None = None) -> tuple[bytes, str]:
+    """Protocol v6's upstream order (D13): the gateway first, when the miner provisioned a
+    gateway key and `breaker` (the proxy's) is not open, for at most GATEWAY_DEADLINE_SHARE
+    of `deadline_s`; then OpenRouter, with the usual retry policy, in whatever time is left.
+    Returns (reply body with `choices`, the upstream that served it), or raises like
+    _fetch_upstream. Only the two fixed bases are ever called. `meter_unanswered(body, data,
+    upstream)` meters a billed completion that carried no answer."""
+    started = time.monotonic()
+    deadline = started + float(deadline_s)
+    if gateway_key and (breaker is None or breaker.allow()):
+        num, den = GATEWAY_DEADLINE_SHARE
+        meter_gw = (None if meter_unanswered is None
+                    else (lambda b, d: meter_unanswered(b, d, UPSTREAM_GATEWAY)))
+        resp = _gateway_attempt(body, model_id, gateway_key,
+                                started + float(deadline_s) * num / den, meter_gw, breaker)
+        if resp is not None:
+            return resp, UPSTREAM_GATEWAY
+    req = Request(f"{_OPENROUTER_BASE}/chat/completions", data=body, headers={
+        "Content-Type": "application/json", "Authorization": f"Bearer {openrouter_key}",
+    }, method="POST")
+    meter_or = (None if meter_unanswered is None
+                else (lambda b, d: meter_unanswered(b, d, UPSTREAM_OPENROUTER)))
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise UpstreamDeadline("no time left for OpenRouter after the gateway")
+    return _fetch_upstream(req, model_id, meter_unanswered=meter_or, deadline_s=left), \
+        UPSTREAM_OPENROUTER
+
+
 class UnpricedModel(RuntimeError):
     """Raised when a routed model has no entry in the pinned price table."""
 
@@ -560,6 +760,9 @@ class APICallRecord:
     # provider that served the reply (`served_by_of`, "" when unnamed).
     billed_nano: int | None = None
     served_by: str = ""
+    # Protocol v6 (D13): which fixed upstream answered (UPSTREAM_GATEWAY or
+    # UPSTREAM_OPENROUTER); "" for every call of an earlier protocol.
+    upstream: str = ""
 
 
 @dataclass
@@ -582,6 +785,13 @@ class MeteringProxy:
     api_key: str = ""
     records: list[APICallRecord] = field(default_factory=list)
     prices: dict[str, tuple[float, float]] = field(default_factory=dict)
+    # Protocol v6 (D13): when set, every call goes gateway-first with OpenRouter as the
+    # fallback (fetch_with_failover); the gateway is skipped when no gateway key was
+    # provisioned. Off for every earlier protocol.
+    failover: bool = False
+    gateway_key: str = field(default="", repr=False)
+    # Protocol v6: this proxy's gateway breaker (GatewayBreaker); a fresh proxy starts closed.
+    gateway_breaker: GatewayBreaker = field(default_factory=GatewayBreaker, repr=False)
     _server: HTTPServer | None = field(default=None, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _thread: Thread | None = field(default=None, repr=False)
@@ -620,8 +830,9 @@ class MeteringProxy:
                 model_id = (self.headers.get("X-Fugal-Entry", "")
                             or request_data.get("model", "unknown"))
                 request_id = self.headers.get("X-Fugal-Request", "")
-                deadline_s = _shorter_deadline(_deadline_for(request_data),
-                                               self.headers.get("X-Fugal-Deadline", ""))
+                deadline_s = _shorter_deadline(
+                    V6_CALL_DEADLINE_S if proxy.failover else _deadline_for(request_data),
+                    self.headers.get("X-Fugal-Deadline", ""))
 
                 upstream_url = f"{_OPENROUTER_BASE}/chat/completions"
                 req = Request(
@@ -634,7 +845,7 @@ class MeteringProxy:
                     method="POST",
                 )
 
-                def meter(resp_body: bytes, resp_data: dict) -> None:
+                def meter(resp_body: bytes, resp_data: dict, upstream: str = "") -> None:
                     """Record one upstream completion under this request's id."""
                     usage = resp_data.get("usage", {})
                     prompt_tokens = usage.get("prompt_tokens", 0)
@@ -662,15 +873,23 @@ class MeteringProxy:
                             request_id=request_id,
                             billed_nano=billed_nanodollars(resp_body),
                             served_by=served_by_of(resp_data),
+                            upstream=upstream,
                         ))
 
                 try:
                     # Only a reply with `choices` comes back from here. A 200
                     # that carried none was retried, and metered on the way if
                     # it reported tokens; a call left without an answer raises.
-                    resp_body = _fetch_upstream(req, model_id, meter_unanswered=meter,
-                                                deadline_s=deadline_s)
-                    meter(resp_body, json.loads(resp_body))
+                    if proxy.failover:
+                        resp_body, upstream = fetch_with_failover(
+                            body, model_id, gateway_key=proxy.gateway_key,
+                            openrouter_key=proxy.api_key, deadline_s=deadline_s,
+                            meter_unanswered=meter, breaker=proxy.gateway_breaker)
+                        meter(resp_body, json.loads(resp_body), upstream)
+                    else:
+                        resp_body = _fetch_upstream(req, model_id, meter_unanswered=meter,
+                                                    deadline_s=deadline_s)
+                        meter(resp_body, json.loads(resp_body))
 
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
@@ -754,8 +973,12 @@ class TEERuntime:
     proxy: MeteringProxy | None = None
 
     def setup(self, api_key: str = "", proxy_port: int = 8199,
-              prices: dict | None = None) -> MeteringProxy:
-        self.proxy = MeteringProxy(port=proxy_port, api_key=api_key)
+              prices: dict | None = None, *, failover: bool = False,
+              gateway_key: str = "") -> MeteringProxy:
+        """`failover` (protocol v6 only): gateway first, OpenRouter on any non-2xx or
+        timeout (fetch_with_failover), the gateway under `gateway_key`."""
+        self.proxy = MeteringProxy(port=proxy_port, api_key=api_key, failover=failover,
+                                   gateway_key=gateway_key)
         if prices:
             # The epoch's protocol table (routing_protocol.price_table(version)), so a v2 call is
             # priced on v2 rates; with none, the proxy loads the v1 table as before.

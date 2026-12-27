@@ -35,7 +35,8 @@ def main():
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--matrix")
     src.add_argument("--synthetic", action="store_true")
-    p.add_argument("--models", nargs="+", required=True)
+    p.add_argument("--models", nargs="+", help="model ids (required except with --v6, "
+                   "where the default is every entry in the dataset)")
     p.add_argument("--manifest", help="Token observation manifest")
     p.add_argument("--hidden-states", help="Profile-tagged .npz cache")
     p.add_argument("--prices", default=str(Path(__file__).resolve().parents[1] / "data/models.json"))
@@ -53,7 +54,31 @@ def main():
                         "(protocol v5.5) is the merged routing LoRA: from the v5.5 block only "
                         "a v2 head is loaded for picks, so only a v2 head can contend")
     p.add_argument("--lr", type=float, default=.01)
+    v6 = p.add_argument_group("protocol v6 (--v6)")
+    v6.add_argument("--v6", action="store_true", help="write a protocol v6 head")
+    v6.add_argument("--init", help="--v6: warm-start from this v6 head (.npz)")
+    v6.add_argument("--pilot-out", help="--v6: the pilot's results JSON (pilot.py --out); its "
+                    "frozen input spec (W, pooling, extra inputs) is the head's")
+    v6.add_argument("--window", type=int, default=None,
+                    help="--v6: router window W in the input spec (default: the v6 constant, "
+                         "or the pilot's with --pilot-out)")
+    v6.add_argument("--pool", choices=("mean", "tail"), default=None,
+                    help="--v6: pooling (default: the v6 constant, or the pilot's)")
+    v6.add_argument("--extra-inputs", action=argparse.BooleanOptionalAction, default=None,
+                    help="--v6: append log2(in_tokens), turns, tool_count (default: the v6 "
+                         "constant, or the pilot's); read from the dataset's embeddings.npz "
+                         "`extra`, else from --questions")
+    v6.add_argument("--questions", help="--v6: released question rows (JSONL) for --extra-inputs "
+                    "when the dataset carries no `extra`")
+    v6.add_argument("--pair-weight", type=float, default=1.0)
+    v6.add_argument("--exam-bce-weight", type=float, default=0.0)
+    v6.add_argument("--no-calibrate", action="store_true")
+    v6.add_argument("--backbone-revision", default=None)
     args = p.parse_args()
+    if not args.v6 and not args.models:
+        p.error("--models is required")
+    if args.v6:
+        return main_v6(p, args)
     if args.v5:
         return main_v5(p, args)
     if args.synthetic and args.manifest:
@@ -188,6 +213,121 @@ def main_v5(p, args):
               "head_sha256": contract.file_hash(path)}
     path.with_suffix(".report.json").write_text(json.dumps(report, indent=2))
     print(f"Saved {path} (format {report['format']}); selected epoch {epoch} by validation loss")
+
+
+def v6_input_spec(p, args) -> tuple[int, str, bool]:
+    """(W, pooling, extra inputs) of the head: the pilot's frozen spec (--pilot-out) or the
+    v6 constants, each overridable by its own flag; a flag that contradicts --pilot-out is an
+    error. Warns when the result differs from the constants (validators check the spec
+    strictly against them)."""
+    from fugal_subnet.v6 import constants as K
+    w, pool, extra = K.W_TOKENS, K.POOLING, K.EXTRA_INPUTS == 3
+    if args.pilot_out:
+        res = json.loads(Path(args.pilot_out).read_text())
+        spec = res["head_inputs"]["input_spec"]
+        try:
+            _, ws, ps, es = spec.split(":")
+            w, pool, extra = int(ws.split("=")[1]), ps.split("=")[1], es.split("=")[1] == "3"
+        except (ValueError, IndexError):
+            p.error(f"--pilot-out: unreadable input spec {spec!r}")
+        for flag, given, have in (("--window", args.window, w), ("--pool", args.pool, pool),
+                                  ("--extra-inputs", args.extra_inputs, extra)):
+            if given is not None and given != have:
+                p.error(f"{flag} {given} contradicts the pilot's frozen input spec {spec}")
+    w = args.window if args.window is not None else w
+    pool = args.pool if args.pool is not None else pool
+    extra = args.extra_inputs if args.extra_inputs is not None else extra
+    if (w, pool, 3 if extra else 0) != (K.W_TOKENS, K.POOLING, K.EXTRA_INPUTS):
+        print(f"WARNING: input spec W={w} pool={pool} extra={3 if extra else 0} differs from the "
+              f"v6 constants ({K.INPUT_SPEC}); validators refuse it until the constants match",
+              file=sys.stderr)
+    return w, pool, extra
+
+
+def main_v6(p, args):
+    """A protocol v6 head (schema section 4) from the public training dataset."""
+    import hashlib
+
+    from fugal_subnet.v6 import backbone
+    from scripts.v6 import train_lib as tl
+    window, pool, extra_inputs = v6_input_spec(p, args)
+    if args.synthetic:
+        rng = np.random.default_rng(args.seed)
+        models = args.models or [f"test/model-{i}@low" for i in range(4)]
+        rows, emb = [], {}
+        for i in range(args.n_questions):
+            q = f"{i:064x}"
+            v = rng.normal(size=1024).astype(np.float32)
+            emb[q] = v / np.linalg.norm(v)
+            for m in models:
+                rows.append({"qid": q, "entry": m, "y": int(rng.integers(0, 2)), "cost_nd": 1000,
+                             "origin": "coverage" if i % 3 == 0 else "exam"})
+        provenance = {"synthetic": "test-only", "seed": args.seed}
+    else:
+        rows, emb, man = load_dataset_v6(args.matrix)
+        if extra_inputs and not args.questions:
+            try:
+                rows, emb, man = load_dataset_v6(args.matrix, extra=3)
+            except ValueError as e:
+                p.error(f"--extra-inputs: {e}; pass --questions")
+            extra_inputs = "loaded"
+        models = args.models or sorted({r["entry"] for r in rows})
+        provenance = {"dataset_sha256": man.get("rows_sha256"), "dataset_date": man.get("date"),
+                      "seed": args.seed}
+    if len(models) > tl.ROWS_MAX:
+        p.error(f"at most {tl.ROWS_MAX} rows; pass --models to choose")
+    if extra_inputs is True:
+        if not args.questions:
+            p.error("--extra-inputs needs --questions (the released question rows)")
+        qrows = {}
+        with open(args.questions, encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    qrows[r["qid"]] = r
+        emb = {q: np.concatenate([v, tl.extra_inputs(qrows[q])]) for q, v in emb.items() if q in qrows}
+    data = tl.data_from_rows(rows, emb, list(models))
+    if len(data.qids) < 5:
+        p.error("need at least five questions with embeddings")
+    folds = tl.grouped_folds(data.qids, 5, args.seed)
+    val = folds[0]
+    train = np.setdiff1d(np.arange(len(data.qids)), val)
+    init = tl.load_head_v6(args.init) if args.init else None
+    hidden = args.hidden_units or 64
+    arrays, epoch, history = tl.fit_v6(data, train, val, hidden=hidden, epochs=args.epochs, lr=args.lr,
+                                       seed=args.seed, pair_weight=args.pair_weight,
+                                       exam_bce_weight=args.exam_bce_weight, init=init)
+    calib = {}
+    if not args.no_calibrate:
+        arrays, calib = tl.calibrate_on_coverage(arrays, data, train)
+    spec = tl.input_spec(window, pool, 3 if extra_inputs else 0)
+    rev = args.backbone_revision or backbone.REVISION
+    provenance.update({"hidden_units": hidden, "init": args.init and hashlib.sha256(
+        Path(args.init).read_bytes()).hexdigest(), "pair_weight": args.pair_weight,
+        "exam_bce_weight": args.exam_bce_weight, "calibrated": not args.no_calibrate})
+    path = Path(args.output)
+    tl.write_head_v6(path, arrays, list(models), args.lam, spec=spec, backbone_revision=rev,
+                     provenance=json.dumps(provenance, sort_keys=True))
+    tl.load_head_v6(path)
+    z = tl.logits(arrays, data.X[val])
+    lab = np.isfinite(data.Y[val])
+    cov = lab & data.coverage[val]
+    pv = tl.sigmoid(z)
+    report = {"format": "v6", "input_spec": spec, "hidden_units": hidden, "rows": len(models),
+              "selected_epoch": epoch, "lam": args.lam, "calibration": calib,
+              "validation": {"questions": int(len(val)), "coverage_cells": int(cov.sum()),
+                             "coverage_brier": float(np.mean((pv[cov] - data.Y[val][cov]) ** 2)) if cov.any() else None},
+              "history": history[-5:], "provenance": provenance,
+              "head_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    path.with_suffix(".report.json").write_text(json.dumps(report, indent=2))
+    print(f"Saved {path} (v6, {len(models)} rows, H={hidden}); selected epoch {epoch}")
+
+
+def load_dataset_v6(path, extra: int = 0):
+    """(rows, {qid: vector}, manifest) from a scripts/v6/build_dataset.py output; with `extra`
+    3 each vector carries the dataset's three extra inputs."""
+    from fugal_subnet.v6.trainlib import load_dataset
+    return load_dataset(path, extra=extra)
 
 
 if __name__ == "__main__":

@@ -50,6 +50,8 @@ services:
       # volume over /app/data would shadow the pinned data/models.json across
       # image upgrades, which is a consensus hazard wearing a convenience hat.
       - fugal-results:/app/results
+      # Protocol v6: the staging tmpfs shared with the trainer service (inputs out, head in).
+      - fugal-staging:/staging
     environment:
       - FUGAL_NETWORK=test
       - FUGAL_NETUID=552
@@ -59,6 +61,8 @@ services:
       # reads it only from here, so it is part of this compose hash and of the
       # approved entry (MINER_GUIDE, "Moving from v1 to v2").
       - FUGAL_V2_ACTIVATION_BLOCK=8414640
+      # Protocol v6: a testnet rehearsal sets FUGAL_V6_ACTIVATION_BLOCK here (the testnet
+      # flip block, set on every testnet validator too); none is scheduled.
       - FUGAL_EMBEDDING_CACHE=/app/results/embeddings
       # The v2 pool after its first manifest-verified load, so a restart does not
       # need Hugging Face. Verified on every read; rebuilt if it fails.
@@ -89,5 +93,44 @@ services:
       - --port
       - "8091"
 
+  # Protocol v6 (D31): the miner's train.py runs here, never in the miner. Same image,
+  # its own user (uid 10002), no network, a read-only root, no dstack socket, no wallet,
+  # no API keys, no results volume, CPU / memory / process limits, every capability
+  # dropped, and the runtime's default seccomp profile. It sees one folder, the staging
+  # tmpfs it shares with the miner: inputs in, head.npz out (fugal_subnet/tee/trainer.py).
+  # scripts/check_safety_invariants.py accepts exactly this service.
+  trainer:
+    image: ghcr.io/fugal-ai/fugal-miner@sha256:b30c712a3e139f5391608ed4359f011e9c454f0e0ab02723d3970347dce707b8
+    restart: unless-stopped
+    user: "10002:10002"
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 8g
+    cpus: 4
+    pids_limit: 256
+    volumes:
+      - fugal-staging:/staging
+    entrypoint:
+      - /app/.venv/bin/python
+      - -m
+      - fugal_subnet.tee.trainer
+      - --serve
+      - --staging
+      - /staging
+
 volumes:
   fugal-results:
+  # Protocol v6: the miner and the trainer's only shared folder, in memory. Owned by the
+  # miner (10001) with the trainer's group (10002), mode 0750: no other user can enter it.
+  # The miner writes inputs under in/, the trainer results under out/
+  # (fugal_subnet/tee/trainer.py).
+  fugal-staging:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4g,uid=10001,gid=10002,mode=0750"

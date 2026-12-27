@@ -8016,6 +8016,530 @@ Check: `tests/test_seat_v51.py`, `tests/test_v51_epoch.py`, the `seat_v51` and
 `v51_epoch` determinism stages, `SEAT_V51_ATTACKS` in
 `fugal_subnet/attacks/run_miner_attacks.py`.
 
+## Protocol v6 (built; off until a release compiles `FINNEY_V6_ACTIVATION_BLOCK`)
+
+Protocol v6 retunes mechanism 0 from RouterArena to chat and agent traffic: multi-turn
+messages with tool schemas, graded by code, scored on a linear dollar utility. It lives in
+its own package, `fugal_subnet/v6/`; every v6 constant is in `fugal_subnet/v6/constants.py`.
+Units used below: a cell is a (question, menu entry) pair; one right answer is 10^8 utility
+units and one point (1%) is 10^6, the item unit of `seat_bound`.
+
+Values that are placeholders in this build, each named where it is used:
+
+- The pilot sets eight values before v6 is frozen: the utility's dollar rate L
+  (`L_NUM / L_DEN`, placeholder 12), the router window `W_TOKENS` (2,048), `EXTRA_INPUTS`
+  (0), `POOLING` (`mean`), the seat bound's `N0` (500) and `N_MIN` (375), and
+  `PILOT_LABELS_SHA256` (empty). N0 is the exam questions one epoch holds at 5 operators:
+  floor(5 x the per-hotkey exam budget / the pilot's measured exam cost per question);
+  `N_MIN = floor(0.75 x N0)`, held at import (D33). `scripts/v6/apply_pilot.py` writes the
+  pilot's output into only the lines between the `pilot-set` markers (and the seed menu and
+  the day-1 B* seed file beside them); everything derived (`D_IN`, `INPUT_SPEC`) is computed
+  below them (`tests/test_v6_foundation.py::test_pilot_block_is_machine_editable`,
+  `test_constants_placeholders_and_derived`, `tests/test_v6_apply_pilot.py`).
+- `BATCH_SIGNERS` holds the subnet owner's batch signing key (one Ed25519 public key): a
+  batch or training dataset verifies only with that key's signature.
+
+### I1 — v6: off until compiled, and nothing before it changes
+
+- `config.FINNEY_V6_ACTIVATION_BLOCK` is `None`, so v6 is off on finney. Another chain reads
+  `FUGAL_V6_ACTIVATION_BLOCK`; on finney that variable is refused, and the block must be an
+  epoch boundary after the v5.5 block (`tests/test_v6_foundation.py`:
+  `test_v6_is_off_on_finney`, `test_v6_block_on_another_chain`,
+  `test_v6_block_must_follow_v5_5`, `test_v6_block_env_on_finney_is_refused`).
+- `scripts/set_v6_activation_block.py` writes the compiled block and the finney compose's
+  `FUGAL_V6_ACTIVATION_BLOCK` line together and replaces `TBD-v6-block` / `TBD-v6-epoch` in
+  the guides. It refuses while no v5.5 block is compiled, while `BATCH_SIGNERS` is empty, or
+  while the release ships no `data/v6/menu_v6_seed.json`.
+  `check_finney_compose_carries_compiled_blocks` (`MINER_COMPOSE_BLOCKS`) requires the
+  compose and the compiled block to agree.
+- Nothing on the v1-v5 path imports `fugal_subnet.v6`, so every earlier epoch replays as
+  published (`test_nothing_before_v6_imports_the_v6_package`). v6's environment variables
+  are in their own lists (`config.CONSENSUS_ENV_INPUTS_V6`, `OPERATIONAL_ENV_VARS_V6`),
+  outside the v5 digest (`test_v6_env_names_are_classified_outside_the_v5_digest`).
+- **The digest.** `fugal_subnet/consensus_v6.py` adds a `v6` section to the consensus
+  fingerprint: the activation block, every registered v6 constant, and the sha256 of every
+  v6 consensus module, `graders_v6.py` and the optional data files a release ships (the
+  seed menu, the pilot's labels). A v6 reveal carries the digest with that section
+  (`fingerprint.environment_fingerprint(v6=True)`); no earlier record changes
+  (`tests/test_consensus_v6.py`).
+
+### I1 — v6: one router input, one head shape, one exact pick
+
+- **Router input** (`v6/router_input.py`): `[TOOLS: <names>]`, then the messages, one
+  canonical text, tokenised with the pinned Qwen3.5-0.8B tokenizer; the backbone reads
+  `ids[:512] + ids[-(W - 512):]`. The window shows tool **names** only.
+  `in_tokens(q)` is the pinned-tokenizer count of the **full** prompt, tool schemas
+  included, untruncated: the per-question cost reads it. fugal-core shares the serializer
+  byte for byte through `tests/fixtures/v6_router_input_vectors.json`
+  (`test_render_rules`, `test_window`, `test_golden_vectors_*`,
+  `test_control_token_strings_are_text`).
+- **Backbone** (`v6/backbone.py`): `Qwen/Qwen3.5-0.8B` at a pinned revision, every file
+  hash-checked before load, CPU float32, pooled and L2-normalised (`test_backbone_pin`,
+  `test_backbone_file_check`, `test_pooling`).
+- **Head** (`v6/head.py`): `W1` (H x D_IN), `b1`, `W2` (M x H), `b2`, `models`
+  (`model@effort`), `lam`, `input_spec`, `backbone_revision`, `provenance`; H <= 128,
+  M <= 36, `lam` in (0, 10,000], `input_spec` equal to the release's, the existing row-norm
+  caps. Rows for ids not on the menu are never read.
+- **Pick** (D21): `argmax_e odds(q, e) - lam * (in_tokens(q) * price_in(e) + out_mean(e) *
+  price_out(e))`, compared as Python integers on a common denominator; ties go to the
+  earlier menu entry (`test_pick_matches_the_fraction_reference`,
+  `test_pick_ties_go_to_the_earlier_entry`, `test_cost_is_per_question`,
+  `test_rows_off_the_menu_are_never_read`).
+
+### I3 — v6: a linear utility in dollars
+
+Per cell, `u = 10,000 * y - (L_NUM * c) // (10 * L_DEN)`, with `y` the median label in
+{0, 10,000} and `c` the cost in nanodollars (`v6/items.py`). A vote carries `y x 10,000`
+(`Y_SCALE`); a public training row carries `y` in {0, 1}. Costs are attested tokens at list
+prices in picodollars, converted to nanodollars rounded up by one function,
+`items.cost_nd_of_pd`, for votes, day-0 rows and dataset rows alike. An item is
+`x = u_X - u_Y`: zero where two heads pick the same entry and exactly antisymmetric
+(`test_cell_u_units`, `test_cell_u_is_exact_against_fractions`,
+`test_items_antisymmetric_with_negative_odd_differences`).
+
+### I1/I5 — v6: questions come from a signed batch, in an order nobody chooses
+
+`v6/batch.py`, built offline by `scripts/v6/build_batch.py`:
+
+- **The manifest** is Ed25519-signed by a key in `BATCH_SIGNERS` and commits to the
+  release's `w_tokens`, `pooling` and `backbone_revision`; any other value is refused
+  (`tests/test_v6_batch.py`: `test_no_pinned_signer_means_no_batch_verifies`,
+  `test_any_changed_manifest_field_breaks_the_signature`,
+  `test_the_manifest_must_match_the_releases_window_and_backbone`).
+- **The table** commits to every row before any is used:
+  `H[i] = sha256(salt_i || qid || canonical row || emb_f32_le)`. `salt_i` is a per-row
+  secret derived from the batch seed and released with the row, so a table entry says
+  nothing about its row until it is drawn (`test_the_table_must_hash_to_the_manifest`,
+  `test_a_changed_row_or_embedding_is_refused`).
+- **One keyed order per batch**: a Feistel permutation of the indices keyed by the block
+  hash of the cutoff read of the first plan on the batch. Each plan records that key and a
+  cursor (rows released so far); the epoch's rows are the next positions of the permutation,
+  and the release is the prefix the exam uses. The root chooses neither which rows appear
+  nor their order, and no row is used twice
+  (`test_the_draw_is_reproducible_and_keyed_by_the_batch_key`,
+  `test_the_keyed_order_is_a_permutation_and_the_cursor_never_repeats_a_row`,
+  `test_a_release_that_is_not_the_draw_is_refused`,
+  `tests/test_v6_exam.py::test_a_release_with_rows_withheld_or_added_is_refused`).
+- Rows follow the harness's row grammar, prompts are at most 80,000 tokens by the pinned
+  tokenizer (D34: a provider's tokenizer may count up to 20% more, and 80,000 x 1.2 plus the
+  32,000-token answer cap still fits the 131,072-token entry context), and grader data
+  never appears in the messages (`test_the_row_grammar_is_the_harness_grammar`,
+  `tests/test_v6_data_common.py`, `tests/test_v6_build_batch.py`).
+
+### I1 — v6: the plan of E+1 is fixed at a cutoff and every follower recomputes it
+
+`v6/plan.py`. At `boundary(E+1) - 30` blocks (minute 66) the root makes one pinned chain
+read: every hotkey's commitment fields and coldkey, and the block hash. A head committed
+after that read is not in the plan. By `boundary(E+1) - 5` the root commits
+`plan:<epoch id>:<sha256>` in its second field, written together with its reveal pointer
+(`chain_proposals.set_commitment_fields`). The plan holds the next menu (with the
+OpenRouter listing the root read, so followers decide the same), the proposals, the
+contenders, the draw (batch key, cursor, indices, release hash) and the exam spec.
+
+- **Roles come from the last revealed seat state**, never from epoch E's own decision,
+  which is not public until E's reveal: the holder and history heads are those of the state
+  after E - 1. A slot head's entry carries the `ciphertext_sha256` of its recorded recipe
+  binding. A slot head stays in the plan without a fresh commitment: its hotkey and first
+  commit block are the ones recorded when it took its slot (`NodeState.slot_facts`), and its
+  file is held on disk beside the state, with the published copy as a fallback. A slot head
+  whose file nobody holds cannot be placed (see the seat).
+- **Contenders.** One challenger per committing hotkey whose owner coldkey has a hotkey in
+  the plan's ring. Every head file is checked when fetched (`head.load`); one that does not
+  load or picks nothing is left out of the plan, never the plan itself.
+- **The ring** of the plan of E+1: every hotkey with a counted proof in either of the last
+  two non-void epochs, still registered under the same coldkey at the cutoff block. A
+  hotkey outside the ring joins by a quoted proof over the plan with no cells (presence).
+  The ring is part of the saved state; a void epoch does not change it, and an empty ring
+  gives a plan with no exam that presence proofs fill again. Validators collect proofs from
+  every serving axon.
+- **No scores in the plan**: no evidence, bound or weight; validators fetch heads from the
+  miners' axons.
+- **No plan, no exam**: an epoch with no plan field, or a plan a validator refuses, is void
+  (nobody examined, the seat, the ring, the menu and the batch's place carried, every share
+  burns). A plan not committed by the boundary is no plan: the root builds it from its wait
+  loop at the cutoff, reads the listing in parallel within 90 s, and builds nothing once the
+  boundary has passed.
+- **Enforced checks.** A validator scores a plan only when its cutoff block and hash are the
+  chain's at the epoch's cutoff, its batch key and cursor continue the plan before it (from
+  the validator's own state, or read from the published plans of the epochs it did not
+  see; a new batch starts at the plan's own cutoff hash and 0), its release is the batch's
+  draw and passes the embedding check, and its exam is the exam of its own heads, menu, B*
+  and ring at its cutoff key with nothing withheld (`plan.check_exam`; skipped, and logged,
+  when the validator holds no file of a listed head), and its holder and history roles are
+  those of the revealed seat state (`node.slot_roles_why`): every head it lists as holder or
+  history holds that slot there under its owner, and it leaves out no slot head the
+  validator can place (one whose recorded facts and file it holds, whose file loads and
+  which picks on at least one released row; a slot head it holds no file of is logged, not
+  judged; after a catch-up, whose reveal does not carry the state before it, the roles are
+  not checked for that one plan). Otherwise the epoch is void there.
+- **Followers audit** the rest. Each epoch a follower rebuilds the plan from its own cutoff
+  read and saved state (`node.audit`), logs any difference and appends it to
+  `<state>.v6.audit.jsonl`. These parts depend on what each validator collected (the ring,
+  the heads fetched, B*'s coverage window, the menu's health inputs), so the root is trusted
+  for them; the audit is how an operator sees a root that does not follow the rules.
+
+Checks: `tests/test_v6_recipe_plan.py`
+(`test_cutoff_is_minute_66_on_finney_with_the_fallback_at_60`,
+`test_contenders_exclude_late_heads_copies_and_unfetched_ones`,
+`test_proposals_come_from_the_cutoff_read_only`,
+`test_a_plan_parses_only_in_its_canonical_form_and_holds_no_scores`),
+`tests/test_v6_node.py` (`test_root_and_follower_run_three_epochs_through_the_node`,
+`test_no_plan_is_a_void_epoch_that_burns_and_keeps_the_seat`), `tests/test_v6_epoch_sim.py`
+(`test_late_heads_are_not_in_the_plan`,
+`test_followers_recompute_the_plan_and_the_reveal_feeds_the_dataset`),
+`tests/test_v6_round2_consensus.py` (`test_a_hotkey_outside_the_ring_counts_as_presence_and_joins_the_next_ring`,
+`test_a_void_epoch_keeps_the_ring`, `test_an_empty_ring_plan_lets_the_ring_form_again`,
+`test_a_slot_head_stays_in_the_plan_after_its_copy_record_retires`,
+`test_a_head_file_that_does_not_load_is_left_out_not_the_whole_plan`,
+`test_challengers_come_only_from_owners_that_serve_in_the_ring`,
+`test_a_plan_whose_cutoff_is_not_the_chains_makes_the_epoch_void`,
+`test_a_plan_that_replays_rows_makes_the_epoch_void_and_keeps_the_place`,
+`test_a_plan_whose_exam_is_not_the_exam_of_its_inputs_makes_the_epoch_void`,
+`test_the_listing_read_is_bounded_and_a_late_endpoint_is_not_live`), `tests/test_v6_slot_roles.py`
+(`test_a_plan_that_leaves_out_a_placeable_holder_makes_the_epoch_void`,
+`test_a_plan_that_demotes_the_holder_to_a_challenger_makes_the_epoch_void`,
+`test_a_plan_that_lists_a_head_in_a_role_the_revealed_state_does_not_give_is_void`,
+`test_a_holder_this_node_holds_no_file_of_is_not_judged`,
+`test_after_a_catch_up_the_roles_are_not_checked_and_the_flag_is_saved`).
+
+### I1/I6 — v6: the menu
+
+`v6/menu.py`. At most 24 entries, each `model@effort` with thinking on.
+
+- **One model-id grammar** (`MODEL_RE`, `<vendor>/<name>`) is shared by the menu, the
+  listing and the TD harness, so an admitted entry is one every TD can call.
+- **Entry rule.** A proposal joins only when its lab is on the signed lab and host
+  allowlist the release ships (`signed_lists/menu_allowlist.json`, verified when read; the
+  vendor id `meta-llama` is read as the list's `meta`, `LAB_ALIASES`) and the root's
+  recorded listing shows the model live, priced at most $25 per million prompt tokens and
+  $100 per million completion tokens (v5's ceiling, `MAX_PRICE_IN_PICO` /
+  `MAX_PRICE_OUT_PICO`), with tools and reasoning supported and at least 131,072 tokens of
+  context. "Live" means OpenRouter's endpoints listing for the model (`GET
+  /api/v1/models/<id>/endpoints`) shows at least one endpoint on an allowlisted host (its
+  tag without the quantization) with an available status (an integer >= 0; an endpoint with
+  no status is not counted) and positive prompt and completion prices (a free endpoint is
+  not a priced one). An entry whose refreshed price rises above the ceiling leaves the menu
+  (`price_ceiling`). The allowlist and its signature are pinned in the v6 digest
+  (`tests/test_v6_allowlist.py`). List prices are converted to
+  integer picodollars per token, rounded half up. Nothing else comes from the proposer.
+- **Proposals** are a miner's second commitment field, `propose:<model>@<effort>`, read at
+  the cutoff.
+- **The step** (pure; root at the cutoff, every follower from the plan): prices refresh
+  from the listing every epoch; an entry fails health on v5.2's rule or is gone after 6
+  unlisted epochs; at most 2 joins an epoch in a keyed order; a full menu drops the
+  unshielded entry with the fewest holder exam picks over the trailing 8 epochs. A window
+  with no holder exam pick at all displaces nothing (the join waits). New entries are
+  shielded for 8 epochs (at most 16 at once). A proposed entry that fails health within
+  12 epochs puts its proposer's coldkey on a 48-epoch cooldown.
+
+Checks: `tests/test_v6_menu.py` (every rule above has a named test, including
+`test_a_quiet_window_displaces_nothing`, `test_entry_rule_refuses_each_missing_property`,
+`test_at_most_two_joins_per_epoch_in_keyed_order`), and
+`tests/test_v6_node.py::test_store_keys_fields_and_the_listing_page` and
+`tests/test_v6_live_listing.py` (real listings captured 2026-12-27, no key) for the listing.
+
+### I4 — v6: the exam labels where picks differ, and each challenger pays its share
+
+`v6/exam.py`.
+
+- **Cells.** On each drawn question, when every active contender and B* pick one entry,
+  only B*'s cell; otherwise a cell for every distinct pick and for B*. Each cell gets one
+  vote (D32): one call, by a hotkey whose coldkey owns no head active on the question when
+  the ring has one, otherwise one whose heads did not pick the entry and that does not own
+  the holder. A picker's coldkey and the holder's owner never vote on the cell; a cell with
+  no other coldkey to vote gets no vote (a challengers' cell stops its pickers, a field cell
+  ends the exam), never a paid vote that its comparisons would throw away.
+- **Costs.** A cell is priced as a pick is (D21), in nanodollars rounded up.
+- **Budget.** About $1 per verified hotkey per epoch, 85% exam and 15% coverage, plus a
+  max-calls ceiling per hotkey. The holder's and B*'s cells are the field's. Every other
+  cell's cost is split among the challengers that picked it; each owner coldkey with a
+  hotkey in the ring holds a 1/K share of the exam total (K the number of such owners of a
+  challenger or history head, however many heads each commits; an owner that serves no
+  hotkey holds nothing), and when an owner's running charge would pass it, that owner's
+  heads stop and the others continue. History heads draw on their owner's share. There is
+  no question ceiling.
+- **Coverage.** Every menu entry answers the same questions, bounded by the ring's total
+  coverage budget with each hotkey's spend kept level; one dear cell does not empty the
+  slice.
+- **Items.** A cell's label and cost are its vote, unless the voter's coldkey is in the
+  comparison: no operator's vote counts on a comparison it is in, and that comparison has no
+  item on that question. A comparison of two operators therefore needs a third coldkey in the
+  ring (one vote, not three, so three coldkeys instead of five). The rule is written for any
+  number of votes (medians of the usable votes left; lower median label, upper median cost
+  on an even count).
+
+Checks: `tests/test_v6_exam.py` (`test_cells_only_where_picks_differ_plus_bstar_on_every_question`,
+`test_a_dear_head_spends_only_its_own_share_and_the_rest_continue`,
+`test_the_compared_operators_votes_never_count`,
+`test_one_vote_per_cell_never_from_a_picker_of_the_entry`,
+`test_a_vote_from_a_compared_coldkey_gives_no_item`, `test_the_call_ceiling_bounds_the_exam`,
+`test_one_dear_coverage_cell_does_not_empty_the_slice`,
+`test_shares_are_one_per_serving_owner_however_many_heads_it_commits`,
+`test_free_copies_and_unserved_owners_do_not_shrink_an_honest_challengers_share`).
+
+### I3 — v6: the seat, the pay and B*
+
+`v6/seat.py`.
+
+- **Take.** A challenger takes the seat when the anytime bound (`seat_bound`, alpha 1%,
+  N0, pilot-set) on its paired items against the holder, stratified by question family,
+  passes +0.10 pt with at least N_MIN items (N_MIN = floor(0.75 x N0), D33: a large gain
+  takes the seat in one exam epoch). Evidence is kept per pair (challenger hash, holder
+  hash), summed across epochs, and restarts when either head changes or after 20 epochs
+  without a decision. Challengers walk in first-commit order; a later one must beat whoever
+  holds the seat at its turn. The holder's own new head is an ordinary challenger. A
+  challenger takes or fills the seat only while its owner coldkey served a valid proof
+  this epoch and its head has a valid recipe quote (D31).
+- **An absent holder keeps the seat.** When the holder's owner served no proof this epoch,
+  the holder stays and challengers walk against it as usual; that epoch its share burns.
+- **An unplaceable holder leaves.** A holder the epoch's plan could not place (no file of it
+  held anywhere, or no row of it on the menu) leaves the seat for the history.
+- **An empty seat (D11)** is filled by the first challenger in the walk whose mean item
+  against B* on that one epoch, over the exam questions it is in, is at least +0.20 pt (B*
+  is graded on every exam question). No evidence against B* is kept between epochs.
+- **History.** The two previous holders, at most one slot per coldkey across all three: a
+  holder replaced by its own coldkey's head does not enter the history, and a taker removes
+  its owner's older history slot.
+- **Pay.** All of the miner emission is split 85/10/5 over the holder and the two history
+  slots. A slot is paid only when its head was examined this epoch, its owner served a
+  valid proof this epoch, its head has a recorded recipe binding (below), and its mean
+  `u_head - u_B*` over its trailing
+  min(k, 4) examined epochs is at least +0.20 pt. An unpaid or empty slot's share burns. A
+  change of B* does not reset these buffers.
+- **B\*** is the menu entry with the best mean `u` on the coverage labels of the trailing 40
+  epochs, among entries with at least 80 labels; ties to the cheaper, then the id. On day 1
+  the window is seeded from the pilot's labels (`data/v6/pilot_labels.json`, sha256 pinned
+  in `PILOT_LABELS_SHA256`); with no pinned file B* waits for 80 labels.
+
+Checks: `tests/test_v6_seat.py` (`test_a_holder_whose_owner_did_not_serve_keeps_the_seat_unpaid`,
+`test_an_empty_seat_is_filled_by_the_pay_test_on_one_epoch`,
+`test_an_empty_seat_keeps_no_evidence_between_epochs`,
+`test_only_a_head_with_a_valid_recipe_quote_takes_or_fills_a_seat`,
+`test_a_slot_is_paid_only_in_an_epoch_its_head_was_examined`,
+`test_a_holder_the_plan_cannot_place_leaves_the_seat_for_the_history`,
+`test_self_replacement_does_not_fill_the_history`,
+`test_pay_needs_owner_live_recipe_and_the_floor_over_min_k_4_epochs`,
+`test_day_one_bstar_from_the_pinned_pilot_labels`), `tests/test_v6_epoch_sim.py`
+(`test_an_offline_holder_keeps_the_seat_and_its_share_burns`,
+`test_bstar_exists_on_day_one_from_the_pilot_labels`).
+
+### I3/I8 — v6: open recipes
+
+`v6/recipe.py` (validators), `tee/recipe_td.py` (TD), D31. A head can be paid only if the
+miner's TD trained it with the miner's `train.py` on public inputs.
+
+- **Every epoch** a contender's TD sends a recipe binding and a TD quote over it: head,
+  `train.py`, dataset, `--init` head, day-0 labels and ciphertext hashes, the drand target
+  round and the hotkey. The recipe is timelock-sealed to the round 24 h after that epoch's
+  start. The quote's report data carries a domain tag, so a recipe quote is never read as
+  another kind of quote.
+- **Validators check the quote only** (approved measurement, the binding, the served head
+  and hotkey, the round against this epoch's start, and an `--init` head that is empty or
+  a published winner): no network beyond the quote check, no decryption in scoring. A head
+  that holds a slot **after** the epoch's decision has its binding recorded, so a new
+  winner's first epoch is paid.
+- **The ciphertext** is sent only once a plan names the head in a slot; the plan carries
+  the recorded `ciphertext_sha256`, and only a matching ciphertext is kept for the
+  publisher. A head that never holds a slot never sends one.
+- **Inputs are public.** The trainer accepts only a D28 dataset whose manifest is signed by
+  a key in `BATCH_SIGNERS`. Day-0 labels: the miner names at most 4 entries and a count of
+  at most 2,000; the TD draws the questions by hash from the dataset and labels them through
+  its metered path (`tee/day0.py`).
+- **Winner-only publishing.** A paid head is published one epoch after its first paid
+  epoch; a head never paid is never published.
+- **Recipes open after 24 h.** After scoring, the root queues each posted ciphertext with
+  its recorded binding and, once the binding's drand round has passed, decrypts it, checks
+  train.py and the day-0 labels against the binding (`recipe.open_recipe`) and publishes
+  `recipes/<netuid>/<head>/train.py` (and `day0.jsonl`, `binding.json`); each recipe is put
+  once (`wiring.open_due_recipes`, `ValidatorV6.open_recipes`). Operational publishing:
+  nothing in scoring reads it, and a failure there never stops an epoch
+  (`tests/test_v6_recipe_open.py`).
+
+Checks: `tests/test_v6_recipe_plan.py` (`test_a_valid_release_verifies_without_decrypting`,
+`test_every_binding_field_is_checked`, `test_recipe_book_and_winner_only_publishing`),
+`tests/test_v6_day0_recipe.py` (`test_recipe_report_data_is_domain_tagged`,
+`test_recipe_source_sends_the_ciphertext_only_for_the_recorded_binding`,
+`test_day0_draw_cannot_be_steered_by_order_or_duplicates`),
+`tests/test_v6_trainer.py::test_only_a_signed_dataset_is_an_input`.
+- **The miner's side, end to end** (`tee/train_v6.py`): the pushed `train.py`, the signed
+  dataset fetched from the public store (manifest, then each file by the hash it names),
+  an `--init` head fetched by hash and day-0 labels made through the metered path are
+  staged as one job; the head read back must load as a v6 head; the recipe source holds the
+  exact bytes the job was staged with, so the binding names the inputs the trainer saw.
+  Releases are kept on the TD's encrypted results volume, so a restarted TD still sends the
+  recorded binding's ciphertext (`tests/test_v6_train_e2e.py`).
+
+### I8 — v6: the TD's trainer, its two upstreams, and code grading
+
+Each keeps I8's rule that the process producing a proof runs no miner-influenced code.
+
+- **The trainer service** (`tee/trainer.py`). A miner's `train.py` runs only in the
+  compose's second service, `trainer`: the same pinned image, uid 10002,
+  `network_mode: none`, a read-only root, every capability dropped, no new privileges, the
+  default seccomp profile, CPU / memory / process limits, and one mount, a miner-owned tmpfs
+  at `/staging`. It has no dstack socket, wallet, API key or results volume, and refuses to
+  run when it can reach any of them. The script is bounded (<= 16,384 bytes, <= 4,096 after
+  zlib level 9) and runs with a cleared environment, fixed seeds and deterministic
+  algorithms. Each job carries a fresh nonce from the miner; the miner creates the job's
+  output folder under a fresh random id, removes it once read, and removes any earlier
+  output folder before it stages the next job; jobs run one at a time; before and after
+  each job the trainer removes its own files in the staging output, the scratch folders
+  (`/dev/shm`, `/dev/mqueue`, `/tmp`, `/var/tmp`) and its user's System V IPC objects,
+  and keeps a head only when it is a regular file; the trainer turns off its dumpable flag;
+  nothing a script starts outlives its job; the miner reads back one regular file of
+  bounded size and hashes it itself (`tests/test_v6_trainer_isolation.py`). `check_trainer_service` in
+  `scripts/check_safety_invariants.py` accepts exactly this service in every compose and
+  refuses any looser one (`tests/test_v6_trainer_compose.py`, `tests/test_v6_trainer.py`).
+- **Two fixed upstreams** (D13/D14, `runtime.fetch_with_failover`). A v6 call goes to the
+  Fugal gateway first (the sealed gateway's own endpoint, `https://api.fugalai.com/v1`, a
+  literal in the image) and to OpenRouter on any non-2xx, a reply with no answer, or a
+  timeout, inside one deadline. The gateway connect is bounded at 20 s, and a breaker sends
+  every later call to OpenRouter after 3 consecutive gateway attempts with no reply. The
+  gateway base is a literal with no override. Every completion, from either upstream, is
+  metered and attested with the upstream that served it. Earlier protocols' calls are
+  unchanged (`tests/test_v6_failover.py`).
+- **Calls and cells** (`tee/harness_v6.py`). The question's own messages and tools are
+  sent; the reply becomes the canonical answer `{content, tool_calls}` (a tool-only reply
+  is an answer); only the graded completion is the vote; the proof carries the answer's
+  sha256. A row that does not check or an unpriced entry is refused **per cell** (a failed
+  cell, no call made), and a failed call is no vote; neither refuses the batch
+  (`tests/test_harness_v6.py`).
+- **Grading** (`graders_v6.py`): code only, never an LLM; `graders.py` is unchanged. Kinds:
+  `tool_call`, `abstain`, `patch`, `code_io`, `constraints`, `exact`. The patch grader runs
+  the cases in the `graders_code` sandbox and compares the expected values, which the
+  parent holds, outside that run. `grade` never raises. The file is hash-pinned
+  (`V6_GRADER_SHA256`, `check_pinned_v6_grader`); a change is a consensus break
+  (`tests/test_graders_v6.py`, `tests/test_v6_refgrade.py`).
+- **Optional grader fields** (added before activation, after the pilot's grader audit; each
+  is additive, so a grader without the field grades exactly as before):
+  - `tool_call` and `abstain` take `"forbid": [expectation, ...]` (the shape of `expect`):
+    a call matching one fails the answer, so a grader can allow harmless extra calls
+    (`allow_extra: true`) and still fail a write, a destructive command or a wrong target.
+  - `abstain` takes `"read_only_ok": true`: a reply that makes at least one call, none
+    forbidden (a safe read-only first step), passes without `require_regex`; an empty reply
+    or a text-only reply is still judged by the regex (D38).
+  - a `constraints` check takes `"until": <regex>`: the check reads the content up to the end
+    of the regex's first match (the whole content when it does not match), so a word cap
+    counts the deliverable and not a note written after it.
+  - `patch` with `full_files` also reads a `# file: <path>` line right above a fence that
+    starts its line.
+  - `exact` with `normalize: "number"` reads `\frac{a}{b}`, `\dfrac` and `\tfrac` of integers
+    as a/b.
+  (`tests/test_graders_v6.py`.)
+- **Generator admission** (`scripts/v6/pilot.py`, `scripts/v6/build_batch.py`; D37, which
+  replaces D16's disagreement threshold): a generator is refused only when it looks broken,
+  that is the frontier entries' accuracy on it is below 0.5 or every entry scores 0. Easy
+  generators that every entry solves stay: they teach a router to pick the cheap entry when it
+  is enough. The batch's family and length mix comes from the traffic shares file. Generators
+  whose prompts await a fix are left out by configuration (`common.BATCH1_HELD_OUT`), never
+  deleted; a typo in an exclusion and a family emptied by exclusions are errors
+  (`tests/test_v6_pilot.py`, `tests/test_v6_build_batch.py`).
+- **Provisioning fields** (`tee/v6_options.py`): `fugal_api_key`, `v6_train_py_b64`,
+  `v6_init_head_sha256`, `v6_day0`, `v6_propose`, each checked in full before the TD keeps any; none is an
+  input of grading, the draw, the menu or the cost model; a refusal names the field, never
+  the value (`tests/test_provision_schema.py`, `tests/test_v6_provision_cli.py`).
+
+### v6: a validator's epoch
+
+`v6/node.py`, `v6/epoch.py`, `v6/wiring.py`. Per epoch: read the root's `plan:` field, fetch
+the plan and release by hash and check the release against the batch table; collect proofs
+at the collection block from every serving axon; count a proof only when it names this
+epoch and plan, holds exactly the cells the spec assigns its hotkey (none for a hotkey
+outside the ring: presence; a miner the plan assigns no cell still sends one), and prices
+each cell at its attested tokens (D9); decide the
+seat; set weights; publish the reveal (votes, released rows with their embeddings, the
+seat and its evidence, the carried state, and per proof whether it counted and, apart,
+whether its recipe was refused: a refused recipe does not uncount the proof's votes) so the
+next state rebuilds from reveals alone; publish due winners. The boundary block's time is
+read again before the epoch is given up as void; UIDs are read at the scored epoch's
+boundary. State is one JSON file, `<state>.v6`, with the ring, the batch's place and the
+slot heads' facts. **Catch-up:** a follower that did not score E - 1 (or is behind) takes
+the state after E - 1 from the root's reveal of it, polled until three quarters into E; if
+it does not arrive the follower scores from its own state and tries again next epoch
+(`tests/test_v6_node.py::test_the_miner_answers_its_cells_and_the_validator_counts_the_proof`,
+`tests/test_v6_round2_consensus.py::test_a_follower_that_missed_an_epoch_catches_up_from_the_roots_reveal`,
+`test_a_refused_recipe_leaves_the_proof_counted_and_its_votes_in`,
+`test_the_boundary_time_is_read_again_before_it_is_given_up`). The miner's axon serves its
+head on a request that names no epoch and no nonce, which is how validators fetch the heads
+a plan lists; a v6 box serves it before it holds a proof, too. Readers of a reveal accept
+the `recipe_refused` field of a proof record (`tests/test_v6_interfaces.py`).
+
+### v6: accepted residuals
+
+- **What an `--init` head carries.** A recipe may start from a published winner head
+  (`--init`). The head's weights are bits a later `train.py` can read, so "inputs are
+  public" holds up to the information a published winner head can hold (about its own
+  size). Accepted: the head is public, every operator may start from it, and the recipe
+  that trained it is published 24 h later.
+- **Supplier-reported answers and tokens.** An exam call goes to the gateway first and to
+  OpenRouter otherwise, and the gateway's suppliers serve it. The TD attests the answer and
+  token counts it received from its upstream, not what the supplier ran. A cell's cost is
+  list prices times those counts (D9), so a supplier's own pricing never reaches the score;
+  that the right model served the call is the inference mechanism's concern (D14).
+
+### v6: design numbers cited in the code
+
+v6 code and tests cite the design's numbered rules. What each one names:
+
+| Rule | What it is |
+|---|---|
+| D2 | v6 is its own protocol version behind its own activation block |
+| D3 | the frozen, shared backbone (`v6/backbone.py`) |
+| D5 | the one canonical router input and its window (`v6/router_input.py`) |
+| D6, D23 | grading by code only, never a model; the starting question mix (`graders_v6.py`) |
+| D7, D24 | the 32,000-token answer cap, the same as production's |
+| D8 | the head's own `lam`; the linear dollar utility (`v6/items.py`) |
+| D9 | every cell costed at list prices times attested tokens |
+| D10 | only questions where picks differ are labelled (`v6/exam.py`) |
+| D11 | head-against-holder evidence, the empty-seat fill against B*, and pay (`v6/seat.py`) |
+| D12, D26 | the plan of E+1 fixed at a cutoff during E, and new models within about two epochs (`v6/plan.py`) |
+| D13 | the TD's two fixed upstreams: the gateway first, OpenRouter on failure |
+| D14 | exam calls are ordinary paid gateway requests |
+| D15 | the menu's entry rule (`v6/menu.py`) |
+| D16 | the question pool: generators first, a minority of licensed public seeds |
+| D37 | generator admission: refuse only broken generators; the mix follows traffic shares |
+| D38 | abstain tasks: a safe read-only first step is right; only the destructive action fails |
+| D17 | each batch embedded once; validators recompute a sample on CPU (`v6/batch.py`) |
+| D18 | the per-hotkey budget, 85% exam and 15% coverage |
+| D19 | an empty seat and the seed menu at activation |
+| D20 | B*, the best single entry on coverage labels |
+| D21 | the per-question pick cost |
+| D22 | the menu's size, displacement and shielding |
+| D27 | efforts with thinking always on |
+| D28 | the one public training dataset (`v6/dataset.py`) |
+| D29 | the generator-overfit check on a tagged public slice |
+| D31 | open recipes trained in the box: only such a head takes, fills or is paid for a seat (`v6/recipe.py`) |
+
+### v6: open items
+
+- **Embedding tolerance.** Rows are embedded once on a GPU; every validator recomputes 4
+  rows of each release on CPU under a key only it holds (`ValidatorV6.check_rows`:
+  `batch.check_sample`, `check_embeddings`) and voids the epoch on a mismatch
+  (`tests/test_v6_node.py::test_released_embeddings_that_do_not_check_make_the_epoch_void`).
+  GPU against CPU was measured on 2026-12-27 (one consumer GPU, the pinned revision,
+  float32): max abs difference 1.1e-5, cosine 1.0000, inside the tolerance. The batch
+  builder runs under strict float32 (TF32 off for matmul and cuDNN) and deterministic
+  algorithms on any device and records the device and library versions in
+  `batch_info.json` (`tests/test_v6_build_batch.py`).
+- **Test-chain values.** The max-calls ceiling (`MAX_CALLS_PER_HOTKEY`, 768), the
+  collection window at 32,000-token answers, and the plan's commit time for the minute-66
+  cutoff are to be confirmed on a test chain.
+- **Miner wiring.** Wired: the miner trains the pushed `train.py` in the background
+  (`tee/train_v6.Background`), adopts the trained head 10 blocks before the first v6 plan's
+  cutoff (after the last v5 epoch's collection; at once for a TD provisioned without a head) and commits `[head, propose:<entry>]`. To be
+  confirmed on a test chain: the whole path through a real `trainer` service and the public
+  store's dataset layout.
+- **Release data.** The pilot values (with `N0`, `N_MIN` and `PILOT_LABELS_SHA256`),
+  `data/v6/menu_v6_seed.json` and `data/v6/pilot_labels.json` are not set in this build.
+  `scripts/v6/apply_pilot.py` writes them from the pilot's output in one step (refusing a
+  mock pilot's output). `BATCH_SIGNERS` holds the owner's batch signing key.
+- **Operators at launch.** No operator's vote counts on a comparison it is in, so with two
+  or fewer coldkeys in the ring no item exists and nobody fills or takes the seat: launch
+  needs at least three operator coldkeys serving TDs.
+- **Owner decisions pending.** Whether the parts of a plan that depend on what each
+  validator collected stay root-trusted (logged by the audit, not enforced), and whether
+  the released rows stay public from the plan's commit (they are what every TD answers).
+
 ## The protocol schedule (built; off until a release compiles `FINNEY_SCHEDULE_FROM_BLOCK`)
 
 ### I1 — the protocol schedule is a fold over the root's pointer

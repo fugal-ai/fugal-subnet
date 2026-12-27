@@ -1,0 +1,349 @@
+{
+ "data": [
+  {
+   "architecture": {
+    "input_modalities": [
+     "text",
+     "image",
+     "file"
+    ],
+    "instruct_type": null,
+    "modality": "text+image+file->text",
+    "output_modalities": [
+     "text"
+    ],
+    "tokenizer": "Claude"
+   },
+   "benchmarks": {
+    "artificial_analysis": {
+     "agentic_index": null,
+     "coding_agent_index": 57,
+     "coding_index": null,
+     "cyber_index": null,
+     "decision_index": null,
+     "economics_index": 64,
+     "engineering_index": 64,
+     "finance_and_accounting_index": 67,
+     "healthcare_and_medical_index": 63,
+     "intelligence_index": 59,
+     "legal_index": 64,
+     "multilingual_index": null,
+     "openness_index": null,
+     "strategy_and_ops_index": 68
+    },
+    "design_arena": [
+     {
+      "arena": "models",
+      "category": "3d",
+      "elo": 1487,
+      "rank": 3,
+      "win_rate": 65.8
+     },
+     {
+      "arena": "models",
+      "category": "codecategories",
+      "elo": 1470,
+      "rank": 3,
+      "win_rate": 61.4
+     },
+     {
+      "arena": "models",
+      "category": "gamedev",
+      "elo": 1419,
+      "rank": 4,
+      "win_rate": 62.5
+     },
+     {
+      "arena": "models",
+      "category": "website",
+      "elo": 1387,
+      "rank": 9,
+      "win_rate": 56.4
+     }
+    ]
+   },
+   "canonical_slug": "anthropic/claude-sonnet-5.6-20261221",
+   "context_length": 1000000,
+   "created": 1797877358,
+   "default_parameters": {},
+   "description": "Claude Sonnet 5.6 is Anthropic's Sonnet-class model for high-volume coding, agentic, and everyday knowledge work, succeeding Claude Sonnet 5.5 at the same per-token price. Anthropic reports it is more intelligent...",
+   "endpoints": [
+    "/api/v1/chat/completions",
+    "/api/v1/completions",
+    "/api/v1/messages",
+    "/api/v1/responses"
+   ],
+   "expiration_date": null,
+   "hugging_face_id": null,
+   "id": "anthropic/claude-sonnet-5.6",
+   "is_open_weight": false,
+   "knowledge_cutoff": null,
+   "links": {
+    "details": "/api/v1/models/anthropic/claude-sonnet-5.6-20261221/endpoints"
+   },
+   "name": "Anthropic: Claude Sonnet 5.6",
+   "per_request_limits": null,
+   "pricing": {
+    "completion": "0.00001",
+    "input_cache_read": "0.0000001",
+    "input_cache_write": "0.0000025",
+    "input_cache_write_1h": "0.000004",
+    "prompt": "0.000002",
+    "web_search": "0.01"
+   },
+   "reasoning": {
+    "default_effort": "medium",
+    "mandatory": true,
+    "supported_efforts": [
+     "max",
+     "xhigh",
+     "high",
+     "medium",
+     "low"
+    ]
+   },
+   "supported_parameters": [
+    "include_reasoning",
+    "max_completion_tokens",
+    "max_tokens",
+    "reasoning",
+    "reasoning_effort",
+    "response_format",
+    "stop",
+    "structured_outputs",
+    "tool_choice",
+    "tools",
+    "verbosity"
+   ],
+   "supported_voices": null,
+   "top_provider": {
+    "context_length": 1000000,
+    "is_moderated": true,
+    "max_completion_tokens": 128000
+   }
+  },
+  {
+   "architecture": {
+    "input_modalities": [
+     "text"
+    ],
+    "instruct_type": null,
+    "modality": "text->text",
+    "output_modalities": [
+     "text"
+    ],
+    "tokenizer": "Other"
+   },
+   "canonical_slug": "prime-intellect/intellect-4-20261218",
+   "context_length": 1048576,
+   "created": 1797646072,
+   "default_parameters": {
+    "temperature": 1,
+    "top_p": 0.95
+   },
+   "description": "INTELLECT-4 is a 284B-parameter Mixture-of-Experts model (13B active) from Prime Intellect, post-trained from DeepSeek-V4-Flash-Base for long-running agentic work. It is trained as a recursive language model: it acts by writing...",
+   "endpoints": [
+    "/api/v1/chat/completions",
+    "/api/v1/completions",
+    "/api/v1/messages",
+    "/api/v1/responses"
+   ],
+   "expiration_date": null,
+   "hugging_face_id": "PrimeIntellect/INTELLECT-4",
+   "id": "prime-intellect/intellect-4:free",
+   "is_open_weight": true,
+   "knowledge_cutoff": null,
+   "links": {
+    "details": "/api/v1/models/prime-intellect/intellect-4-20261218/endpoints"
+   },
+   "name": "Prime Intellect: INTELLECT-4 (free)",
+   "per_request_limits": null,
+   "pricing": {
+    "completion": "0",
+    "prompt": "0"
+   },
+   "reasoning": {
+    "default_effort": "max",
+    "mandatory": true,
+    "supported_efforts": [
+     "max",
+     "high",
+     "low"
+    ]
+   },
+   "supported_parameters": [
+    "include_reasoning",
+    "logprobs",
+    "max_tokens",
+    "parallel_tool_calls",
+    "reasoning",
+    "reasoning_effort",
+    "response_format",
+    "structured_outputs",
+    "temperature",
+    "tool_choice",
+    "tools",
+    "top_logprobs",
+    "top_p"
+   ],
+   "supported_voices": null,
+   "top_provider": {
+    "context_length": 1048576,
+    "is_moderated": false,
+    "max_completion_tokens": 131072
+   }
+  },
+  {
+   "architecture": {
+    "input_modalities": [
+     "text"
+    ],
+    "instruct_type": null,
+    "modality": "text->text",
+    "output_modalities": [
+     "text"
+    ],
+    "tokenizer": "DeepSeek"
+   },
+   "benchmarks": {
+    "artificial_analysis": {
+     "agentic_index": null,
+     "coding_agent_index": null,
+     "coding_index": null,
+     "cyber_index": null,
+     "decision_index": null,
+     "economics_index": null,
+     "engineering_index": null,
+     "finance_and_accounting_index": null,
+     "healthcare_and_medical_index": null,
+     "intelligence_index": null,
+     "legal_index": null,
+     "multilingual_index": 87,
+     "openness_index": null,
+     "strategy_and_ops_index": null
+    },
+    "design_arena": [
+     {
+      "arena": "models",
+      "category": "3d",
+      "elo": 1068,
+      "rank": 105,
+      "win_rate": 49.5
+     },
+     {
+      "arena": "models",
+      "category": "asciiart",
+      "elo": 1071,
+      "rank": 68,
+      "win_rate": 43.7
+     },
+     {
+      "arena": "models",
+      "category": "codecategories",
+      "elo": 1205,
+      "rank": 101,
+      "win_rate": 49.3
+     },
+     {
+      "arena": "models",
+      "category": "dataviz",
+      "elo": 1149,
+      "rank": 89,
+      "win_rate": 48.1
+     },
+     {
+      "arena": "models",
+      "category": "gamedev",
+      "elo": 1066,
+      "rank": 113,
+      "win_rate": 45.9
+     },
+     {
+      "arena": "models",
+      "category": "svg",
+      "elo": 1073,
+      "rank": 92,
+      "win_rate": 40.8
+     },
+     {
+      "arena": "models",
+      "category": "uicomponent",
+      "elo": 1127,
+      "rank": 92,
+      "win_rate": 46.7
+     },
+     {
+      "arena": "models",
+      "category": "website",
+      "elo": 1215,
+      "rank": 98,
+      "win_rate": 50.1
+     }
+    ]
+   },
+   "canonical_slug": "deepseek/deepseek-v3.2-20251201",
+   "context_length": 163840,
+   "created": 1764594642,
+   "default_parameters": {
+    "frequency_penalty": null,
+    "presence_penalty": null,
+    "repetition_penalty": null,
+    "temperature": 1,
+    "top_k": null,
+    "top_p": 0.95
+   },
+   "description": "DeepSeek-V3.2 is a large language model designed to harmonize high computational efficiency with strong reasoning and agentic tool-use performance. It introduces DeepSeek Sparse Attention (DSA), a fine-grained sparse attention mechanism...",
+   "endpoints": [
+    "/api/v1/chat/completions",
+    "/api/v1/completions",
+    "/api/v1/messages",
+    "/api/v1/responses"
+   ],
+   "expiration_date": null,
+   "hugging_face_id": "deepseek-ai/DeepSeek-V3.2",
+   "id": "deepseek/deepseek-v3.2",
+   "is_open_weight": true,
+   "knowledge_cutoff": null,
+   "links": {
+    "details": "/api/v1/models/deepseek/deepseek-v3.2-20251201/endpoints"
+   },
+   "name": "DeepSeek: DeepSeek V3.2",
+   "per_request_limits": null,
+   "pricing": {
+    "completion": "0.00000038",
+    "input_cache_read": "0.00000013",
+    "prompt": "0.00000026"
+   },
+   "reasoning": {
+    "default_enabled": false,
+    "mandatory": false
+   },
+   "supported_parameters": [
+    "frequency_penalty",
+    "include_reasoning",
+    "logit_bias",
+    "max_tokens",
+    "min_p",
+    "parallel_tool_calls",
+    "presence_penalty",
+    "reasoning",
+    "repetition_penalty",
+    "response_format",
+    "seed",
+    "stop",
+    "structured_outputs",
+    "temperature",
+    "tool_choice",
+    "tools",
+    "top_k",
+    "top_p"
+   ],
+   "supported_voices": null,
+   "top_provider": {
+    "context_length": 163840,
+    "is_moderated": false,
+    "max_completion_tokens": 147456
+   }
+  }
+ ]
+}

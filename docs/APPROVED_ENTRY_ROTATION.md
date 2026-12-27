@@ -200,6 +200,15 @@ then says how many entries are approved from R; none is NOT READY, and
 `scripts/check_safety_invariants.py --release` fails on a release that
 compiles the block without a frozen finney compose carrying it.
 
+**Protocol v6 cuts the same way, at once.** The v6 runner scores only v6
+epochs, so it approves, of the entries the code approves, only those whose
+frozen compose sets `FUGAL_V6_ACTIVATION_BLOCK` to the compiled v6 block and
+runs the `trainer` service (`validator_setup.before_v6_only`); a v5 image
+cannot answer a v6 plan. Entries the operator names in
+`FUGAL_TEE_MEASUREMENTS` are not cut. The v6 image must therefore be built
+after the v6 block is set, and its frozen composes committed before validators
+take the release.
+
 ## What must not happen
 
 - **A bare base entry.** `<base>` alone approves any application on the image.

@@ -571,7 +571,9 @@ _CLOSURE_NOT_V4: dict[str, dict[str, str]] = {
                                          "(config.v4_activation_block)",
         "MENU_MIRRORS": "where menus are fetched from (FUGAL_MENU_MIRRORS, operational); a "
                         "fetched menu is accepted only by its hash"},
-    "neurons.miner": {"METAGRAPH_REFRESH_S": "how often the miner re-reads the metagraph (timing)"},
+    "neurons.miner": {"METAGRAPH_REFRESH_S": "how often the miner re-reads the metagraph (timing)",
+                      "V6_PUSHED": "protocol v6 only: the operator's pushed v6 fields, kept for "
+                                   "the v6 runner; no v1-v5 epoch reads it"},
     "neurons.validator": {
         "STATE_PATH": "a path (FUGAL_STATE_PATH, operational): where the validator keeps its state",
         "_ACTIVATION_HASH": "a per-process cache of the hash of each activation block's block",
@@ -804,6 +806,42 @@ NOT_V4.setdefault("fugal_subnet.menu_lint", {})["MIN_HOSTS"] = (
 NOT_V4["fugal_subnet.config"]["SUBNET_PAUSED"] = (
     "the subnet pause (v0.10.1): while True the validator never runs an epoch, it only "
     "burns; no score, proof, reveal or digest is computed or read")
+# Protocol v6 (fugal_subnet/v6/): its activation block, its environment lists and the v6
+# backbone's local directory. Off on finney (FINNEY_V6_ACTIVATION_BLOCK is None) and read by
+# nothing on the v1-v5 path, so no v4 or v5 score, proof, reveal or digest reads them; v6's own
+# section of the digest registers them when the v6 epoch is wired in.
+NOT_V4.setdefault("fugal_subnet.config", {}).update(dict.fromkeys(
+    ("FINNEY_V6_ACTIVATION_BLOCK", "V6_ACTIVATION_BLOCK_ENV", "V6_ACTIVATION_BLOCK_MALFORMED",
+     "CONSENSUS_ENV_INPUTS_V6", "OPERATIONAL_ENV_VARS_V6"),
+    "protocol v6 only: off on finney until a release compiles its block; nothing on the "
+    "v1-v5 path reads it"))
+NOT_V4["fugal_subnet.config"]["BACKBONE_MODEL_V6"] = (
+    "where the v6 backbone is read from (operational, as FUGAL_BACKBONE): its files are "
+    "checked against v6/backbone.BACKBONE_FILES wherever it is; protocol v6 only")
+NOT_V4["fugal_subnet.config"]["BATCH_DIR_V6"] = (
+    "the root's private copy of the v6 question batch (operational): every row it releases is "
+    "checked by every node against the signed batch's public table; protocol v6 only")
+# Protocol v6's upstream order inside the metering proxy (design D13): read only by a proxy
+# started with failover on, which only the v6 harness starts; every v1-v5 call goes to
+# _OPENROUTER_BASE exactly as before, so no v4 or v5 score, proof, reveal or digest reads
+# them. v6's own section of the digest registers them when the v6 epoch is wired in.
+# Protocol v6's provisioning fields: a list of their own (ALLOWED_FIELDS keeps its v4 value),
+# checked only when a push carries them; no v4 or v5 score, proof, reveal or digest reads it.
+NOT_V4["fugal_subnet.tee.provision"]["V6_FIELDS"] = (
+    "protocol v6 only: the v6 fields a TD may receive (tests/test_provision_schema.py pins "
+    "the literal); no v1-v5 epoch reads it")
+NOT_V4["fugal_subnet.tee.runtime"].update(dict.fromkeys(
+    ("GATEWAY_BASE", "GATEWAY_DEADLINE_SHARE", "V6_CALL_DEADLINE_S", "UPSTREAM_GATEWAY",
+     "UPSTREAM_OPENROUTER", "GATEWAY_CONNECT_S", "GATEWAY_FIRST_ANSWER_S",
+     "GATEWAY_BREAKER_FAILURES"),
+    "protocol v6 only: the gateway-first upstream order of a proxy started for v6; no "
+    "v1-v5 call reads it"))
+# Protocol v6's image cut (validator_setup.before_v6_only): which frozen composes the v6 runner
+# approves. Read only by the v6 runner, which scores only v6 epochs; registered in v6's section.
+NOT_V4.setdefault("fugal_subnet.validator_setup", {}).update(dict.fromkeys(
+    ("V6_COMPOSE_VARIABLE", "V6_TRAINER_SERVICE", "_TOP_KEY"),
+    "protocol v6 only: the frozen composes the v6 runner approves (the v6 block and the "
+    "trainer service); no v1-v5 epoch reads it"))
 
 # The names each pre-v4 module had in the v3 release. They are classified
 # by the v1-v3 mechanisms (the scoring block, the protocol identity, the
@@ -934,7 +972,12 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # and (v0.13.0) POOL_V5_URL (where the stored v5 pool is downloaded from:
     # operational, verified against the pinned manifests; v5 only)
     # v0.16.0: FINNEY_V5_5_BLOCK, ANSWER_BUDGET_V5_5, EXAM_CALLS_PER_HOTKEY_V5_5, ROUTING_BACKBONE_V2_AT_V5_5 (v5 only), BACKBONE_MODEL_V2 (operational)
-    "fugal_subnet.config": ("dbf0ae8790c80bec", "2b9b61905b4c5c4f"),  # v0.17.0: FINNEY_INFERENCE_LEDGER_URL_PRIMARY, FINNEY_INFERENCE_RECEIPTS_ON_BLOCK, INFERENCE_RECEIPTS_ON_BLOCK_ENV, INFERENCE_LEDGER_KEY_ROTATION (mechanism 1 only)
+    # v0.17.0: FINNEY_INFERENCE_LEDGER_URL_PRIMARY, FINNEY_INFERENCE_RECEIPTS_ON_BLOCK,
+    # INFERENCE_RECEIPTS_ON_BLOCK_ENV, INFERENCE_LEDGER_KEY_ROTATION (mechanism 1 only)
+    # protocol v6: FINNEY_V6_ACTIVATION_BLOCK, V6_ACTIVATION_BLOCK_ENV,
+    # V6_ACTIVATION_BLOCK_MALFORMED, CONSENSUS_ENV_INPUTS_V6, OPERATIONAL_ENV_VARS_V6,
+    # BACKBONE_MODEL_V6, BATCH_DIR_V6 (v6 only, off on finney)
+    "fugal_subnet.config": ("2feb51e9037cc0ff", "2b9b61905b4c5c4f"),
     # v0.11.0: protocol v5.1's switch (v5 only, registered by consensus_v5)
     "fugal_subnet.v5_rules": ("561ff325fc75fa0f", "4f53cda18c2baa0c"),
     # v0.11.0 (v5.1): the price of a failed call's run (v5 only, registered by
@@ -1010,8 +1053,13 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     "fugal_subnet.tee.harness": ("51a04a98ca3b4992", "778863ca476ad168"),
     # 2026-11-24: V5_RESULT_KEYS and V5_PROOF_KEYS added NOT_V4 (protocol v5 only).
     "fugal_subnet.tee.proof": ("1883d2ea8683f259", "4f53cda18c2baa0c"),
-    "fugal_subnet.tee.provision": ("ae01f2857fd671ae", "6bd87895b607fada"),
-    "fugal_subnet.tee.runtime": ("da960f72963c78a0", "863f9b513d6a0d0e"),
+    # protocol v6: V6_FIELDS added NOT_V4 (the v6 provisioning fields, a list of their own)
+    "fugal_subnet.tee.provision": ("04e06272090648d3", "6bd87895b607fada"),
+    # protocol v6: GATEWAY_BASE, GATEWAY_DEADLINE_SHARE, V6_CALL_DEADLINE_S,
+    # UPSTREAM_GATEWAY, UPSTREAM_OPENROUTER added NOT_V4 (the v6 proxy's upstream order only);
+    # then GATEWAY_CONNECT_S, GATEWAY_FIRST_ANSWER_S, GATEWAY_BREAKER_FAILURES (the v6
+    # proxy's gateway connect bound and breaker only)
+    "fugal_subnet.tee.runtime": ("26f237ace267b588", "863f9b513d6a0d0e"),
     "fugal_subnet.tee.td_v4": ("f31b734466ec3059", "4f53cda18c2baa0c"),
     # 2026-11-24: the v5 TD module; its constants are protocol v5 only (NOT_V4).
     "fugal_subnet.tee.td_v5": ("7c1aa8462bbc9796", "4f53cda18c2baa0c"),
@@ -1025,8 +1073,12 @@ CLASS_PINS: dict[str, tuple[str, str]] = {
     # v0.13.0 (v5.2): V5_2_COMPOSE_VARIABLE and _COMPOSE_ENV, v5-only names
     # (NOT_V4), registered by consensus_v5 (the approved set by epoch).
     "fugal_subnet.backbones": ("bba5f0013f218f27", "4f53cda18c2baa0c"),  # v0.16.0: backbone v2 beside v1, subnet-side (v5 only; the vendored contract stays core's bytes)
-    "fugal_subnet.validator_setup": ("b40c6bb589c42dcb", "4f53cda18c2baa0c"),  # v0.16.0: V5_5_COMPOSE_VARIABLE
-    "neurons.miner": ("cd54bd02c0ef3108", "4f53cda18c2baa0c"),
+    # v0.16.0: V5_5_COMPOSE_VARIABLE.
+    # protocol v6: V6_COMPOSE_VARIABLE, V6_TRAINER_SERVICE, _TOP_KEY added NOT_V4 (the v6
+    # runner's image cut, before_v6_only; registered in v6's section)
+    "fugal_subnet.validator_setup": ("ebc7b92a91a67b73", "4f53cda18c2baa0c"),
+    # protocol v6: V6_PUSHED added NOT_V4 (the pushed v6 fields, kept for the v6 runner)
+    "neurons.miner": ("66b8b559a4e3a6e9", "4f53cda18c2baa0c"),
     # V5_MENU_CATEGORY (v5's one menu-step category) joins NOT_V4: a v5-only name.
     # v0.11.0: V5_MENU_CATEGORY left NOT_V4 (now an import of v5_epoch.MENU_CATEGORY,
     # registered by consensus_v5 there, so the v5 section never imports this script)
@@ -1041,6 +1093,18 @@ SCANNED: tuple[str, ...] = tuple(sorted(set(REGISTERED) | set(NOT_V4) | set(PRE_
 # Modules that import v4 code but hold no constant of a v4 epoch: tooling
 # and this registry's own reader.
 NOT_SCANNED: dict[str, str] = {
+    # Protocol v6 (fugal_subnet/v6/): off on finney until a release compiles its block, and
+    # imported by nothing on the v1-v5 path. Its constants decide nothing a v1-v5 epoch
+    # publishes; they go in v6's own section of the digest when the v6 epoch is wired in.
+    **dict.fromkeys(
+        ("fugal_subnet.v6", "fugal_subnet.v6.constants", "fugal_subnet.v6.router_input",
+         "fugal_subnet.v6.backbone", "fugal_subnet.v6.head", "fugal_subnet.v6.items",
+         "fugal_subnet.v6.menu", "fugal_subnet.v6.batch", "fugal_subnet.v6.exam",
+         "fugal_subnet.v6.seat", "fugal_subnet.v6.plan", "fugal_subnet.v6.recipe",
+         "fugal_subnet.v6.epoch", "fugal_subnet.v6.dataset", "fugal_subnet.v6.node",
+         "fugal_subnet.v6.miner_epoch", "fugal_subnet.v6.wiring"),
+        "protocol v6 only: decides nothing a v1-v5 epoch publishes; its constants go in v6's "
+        "own section of the digest (fugal_subnet/v6/constants.py holds them)"),
     "fugal_subnet.fingerprint": "reads this registry",
     "fugal_subnet.consensus_v4": "this registry",
     "fugal_subnet.embeddings_file": "a hash-pinned file reader (the v3 embeddings)",
@@ -1082,6 +1146,16 @@ NOT_SCANNED: dict[str, str] = {
                                  "the proposal under every rule (chain_proposals) as one an "
                                  "operator typed",
 }
+# Protocol v6's TD side (graders, harness, trainer, day-0 labels, recipe seal, the v6
+# provisioning fields, the miner's in-box training run): off on finney until a release compiles the v6 block, and called by
+# nothing on the v1-v5 path (provision.py checks the v6 fields only when a push carries
+# them). Their constants go in v6's own section of the digest when the v6 epoch is wired in.
+NOT_SCANNED.update(dict.fromkeys(
+    ("fugal_subnet.graders_v6", "fugal_subnet.tee.harness_v6", "fugal_subnet.tee.trainer",
+     "fugal_subnet.tee.day0", "fugal_subnet.tee.recipe_td", "fugal_subnet.tee.v6_options",
+     "fugal_subnet.tee.train_v6", "fugal_subnet.consensus_v6"),
+    "protocol v6 only: decides nothing a v1-v5 epoch publishes; its constants go in v6's "
+    "own section of the digest"))
 
 # The pinned files a v4 epoch reads, by role: (path under fugal_subnet/,
 # required). An optional file is recorded as None when the release does not

@@ -1095,6 +1095,13 @@ BACKBONE_MODEL = os.getenv("FUGAL_BACKBONE", "Qwen/Qwen3-0.6B")
 # v5.5: an optional local directory holding routing backbone v2 (backbones.BACKBONE_V2);
 # empty: download it at its pinned revision. Its files are checked against the pins either way.
 BACKBONE_MODEL_V2 = os.getenv("FUGAL_BACKBONE_V2", "").strip()
+# Protocol v6: an optional local directory holding the v6 backbone (fugal_subnet/v6/backbone.py,
+# Qwen3.5-0.8B at its pinned revision); empty: the hub snapshot at that revision. Its files are
+# checked against the pins either way.
+BACKBONE_MODEL_V6 = os.getenv("FUGAL_BACKBONE_V6", "").strip()
+# Protocol v6, the root only: the directory of its private batch copy (manifest.json, rows.jsonl,
+# emb.f32); empty on every other validator.
+BATCH_DIR_V6 = os.getenv("FUGAL_V6_BATCH_DIR", "").strip()
 # Two questions bound memory for the 2048-token CPU profile. Mask-aware pooling
 # removes padding from the mean; numerical batch/single conformance is checked
 # separately. Larger batches require more memory and conformance verification.
@@ -1952,6 +1959,24 @@ OPERATIONAL_ENV_VARS_MECH1 = (
 )
 
 
+# Protocol v6's environment variables, in lists of their own: CONSENSUS_ENV_INPUTS_V5 and
+# OPERATIONAL_ENV_VARS_V5 are registered constants of the v5 section (consensus_v5.REGISTERED),
+# so a name added to them would move the v5 digest of every v5 epoch. These lists are hashed by
+# no v1-v5 section and classified like the ones above (check_safety_invariants' env
+# classification reads them too).
+CONSENSUS_ENV_INPUTS_V6 = (
+    # Off finney only: another chain's v6 activation block (finney compiles
+    # FINNEY_V6_ACTIVATION_BLOCK; v6_activation_block).
+    "FUGAL_V6_ACTIVATION_BLOCK",
+)
+OPERATIONAL_ENV_VARS_V6 = (
+    # A local copy of the v6 backbone, checked against v6/backbone.BACKBONE_FILES wherever it is.
+    "FUGAL_BACKBONE_V6",
+    # The root only: its private copy of the current question batch (v6/wiring.PrivateBatch);
+    # every row it releases is checked by every node against the signed batch's public table.
+    "FUGAL_V6_BATCH_DIR",
+)
+
 # --- v5 ---
 # Protocol v5 (~/fugal-v2-handoff/v5/DESIGN.md; docs/INVARIANTS.md, the v5
 # entries): a head is scored on the value of its real picks by a linearised
@@ -2079,6 +2104,22 @@ if _v5_5:
         V5_5_BLOCK_ENV = int(_v5_5)
     else:
         V5_5_BLOCK_MALFORMED = _v5_5
+# Protocol v6 (the chat and agent router; fugal_subnet/v6/): from this block (an epoch boundary
+# after the v5.5 block) an epoch is scored by the v6 rules: the Qwen3.5-0.8B backbone, the
+# canonical router input, one head shape with up to 36 rows, per-question pick costs and linear
+# dollar utility (fugal_subnet/v6/constants.py holds every v6 constant). Before it every epoch
+# replays as published: nothing on the v1-v5 path imports fugal_subnet.v6. None until a
+# release compiles it (off on finney); another chain reads FUGAL_V6_ACTIVATION_BLOCK.
+FINNEY_V6_ACTIVATION_BLOCK: int | None = 9818640
+_v6 = os.getenv("FUGAL_V6_ACTIVATION_BLOCK", "").strip()
+V6_ACTIVATION_BLOCK_ENV: int | None = None
+V6_ACTIVATION_BLOCK_MALFORMED: str | None = None
+if _v6:
+    _v6_digits = _v6[1:] if _v6.startswith("-") else _v6
+    if _v6_digits.isascii() and _v6_digits.isdigit():
+        V6_ACTIVATION_BLOCK_ENV = int(_v6)
+    else:
+        V6_ACTIVATION_BLOCK_MALFORMED = _v6
 # v5.5 (owner decision 2026-12-13, revised the same day): routing backbone v2 is built and
 # pinned (backbones.BACKBONE_V2) but OFF. Measured on route_text, the text v5 picks
 # are made on, the LoRA-merged head was the best single entry alone (+0.02 [-0.15, +0.11]),
@@ -2304,6 +2345,29 @@ def v5_5_block(genesis_hash: str | None) -> int | None:
     if V5_5_BLOCK_MALFORMED is not None:
         raise ValueError(f"FUGAL_V5_5_BLOCK={V5_5_BLOCK_MALFORMED!r} is not a block number")
     return _chain_block(genesis_hash, FINNEY_V5_5_BLOCK, V5_5_BLOCK_ENV, "FUGAL_V5_5_BLOCK")
+
+
+def v6_activation_block(genesis_hash: str | None) -> int | None:
+    """The block protocol v6 applies from on this chain (FINNEY_V6_ACTIVATION_BLOCK on finney;
+    FUGAL_V6_ACTIVATION_BLOCK on any other chain), or None: v6 is off. A malformed value is
+    refused by name, except on finney while no release compiles a v6 block (as
+    v5_activation_block). Never before the v5.5 block, and never without one."""
+    malformed = V6_ACTIVATION_BLOCK_MALFORMED
+    if malformed is not None:
+        known_finney = (genesis_hash is not None
+                        and str(genesis_hash).lower() == FINNEY_GENESIS_HASH.lower())
+        if known_finney and FINNEY_V6_ACTIVATION_BLOCK is None:
+            return None
+        raise ValueError(f"FUGAL_V6_ACTIVATION_BLOCK={malformed!r} is not a block number "
+                         "(digits only). Unset it or set the block.")
+    block = _chain_block(genesis_hash, FINNEY_V6_ACTIVATION_BLOCK, V6_ACTIVATION_BLOCK_ENV,
+                         "FUGAL_V6_ACTIVATION_BLOCK")
+    if block is not None:
+        v55 = v5_5_block(genesis_hash)
+        if v55 is None or block <= v55:
+            raise ValueError(f"the v6 activation block ({block}) must be after the v5.5 "
+                             f"block ({v55})")
+    return block
 
 
 def v5_commit_fix_block(genesis_hash: str | None) -> int | None:

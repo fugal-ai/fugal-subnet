@@ -91,7 +91,8 @@ def grader_hash() -> str:
     return f"{canonical()}+code:{graders_code.grader_hash()}"
 
 
-def environment_fingerprint(protocol_version: int | None = None, *, v51: bool = False) -> dict:
+def environment_fingerprint(protocol_version: int | None = None, *, v51: bool = False,
+                            v6: bool = False) -> dict:
     """A JSON-serializable record of everything that can change a score.
 
     `protocol_version` is the epoch's: from 4 the record gains a `v4`
@@ -103,7 +104,10 @@ def environment_fingerprint(protocol_version: int | None = None, *, v51: bool = 
     `v51` (an epoch at or after config.v5_1_block, v5_rules.active): the
     record also gains a `v5` section (fugal_subnet/consensus_v5.py), which the
     digest covers. Before v5.1 there is none, so every earlier v5 epoch's
-    record and digest are what they were."""
+    record and digest are what they were.
+
+    `v6` (a protocol v6 epoch): the record gains a `v6` section
+    (fugal_subnet/consensus_v6.py), which the digest covers."""
     from fugal_subnet import config
     from fugal_subnet.config import (
         EPOCH_COLLECT_FRACTION,
@@ -245,6 +249,10 @@ def environment_fingerprint(protocol_version: int | None = None, *, v51: bool = 
         from fugal_subnet import consensus_v5
 
         fp["v5"] = consensus_v5.section()
+    if v6:
+        from fugal_subnet import consensus_v6
+
+        fp["v6"] = consensus_v6.section()
     return fp
 
 
@@ -393,6 +401,8 @@ def consensus_digest(fingerprint: dict | None = None, protocol_version: int | No
         material["v4"] = fp["v4"]
     if "v5" in fp:
         material["v5"] = fp["v5"]
+    if "v6" in fp:
+        material["v6"] = fp["v6"]
     import json
 
     canonical = json.dumps(material, sort_keys=True, separators=(",", ":"))

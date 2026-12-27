@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.17.0] - 2026-12-27 (validator-v0.17.0, image-v2026.12.27)
+
+**Protocol v6 for mechanism 0: a chat and agent router.** Activates at block 9,818,640 (epoch e00027274).
+Validators upgrade first; miners redeploy on the new image and provision a `train.py` (docs/MINER_GUIDE.md, v6).
+
+- Exam: code-graded agent and chat tasks (tool calls, repository fixes, multi-turn chat and structured output,
+  code and reasoning) from signed, hash-committed question batches; each question is used once and published after
+  use. Routing input is read by Qwen3.5-0.8B (frozen, shared).
+- Heads: one hidden layer of up to 128 units, up to 36 model rows; picks priced per request from its input tokens.
+- Scoring: linear utility u = y − L·cost at OpenRouter list prices; one third-party vote per exam cell; a challenger
+  takes the seat on a paired anytime bound; 100% of mechanism 0's miner emission is paid 85/10/5 to the holder and
+  the two previous holders (one slot per coldkey) while each beats the best single entry by 0.20 pt.
+- Heads are trained inside the miner's TD from public inputs; a winner's training recipe opens 24 hours after it
+  first takes the seat.
+- Menu: up to 24 model@effort entries from the signed lab and host allowlist; new models join at the next boundary
+  and reach the exam about two epochs after release.
+- Miner calls go to the Fugal gateway first and fall back to OpenRouter.
+- Owner decisions for v6 are recorded in docs/decisions/OWNER_DECISIONS.md; consensus rules in docs/INVARIANTS.md.
+
 ## [0.16.2] - 2026-12-20 (validator-v0.16.2, image-v2026.12.20)
 
 Validators first, then miners. Every validator must run this release before miners move to

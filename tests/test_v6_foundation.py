@@ -29,9 +29,13 @@ OTHER = "0x" + "ab" * 32
 # --- the activation block ---------------------------------------------------------------------
 
 
-def test_v6_is_off_on_finney():
-    assert config.FINNEY_V6_ACTIVATION_BLOCK is None
-    assert config.v6_activation_block(FINNEY) is None
+def test_v6_block_is_compiled_on_finney():
+    # 0.17.0 compiles finney's v6 block (scripts/set_v6_activation_block.py): an epoch boundary
+    # at the 360-block tempo, after the v5.5 block.
+    assert config.FINNEY_V6_ACTIVATION_BLOCK == 9818640
+    assert config.FINNEY_V6_ACTIVATION_BLOCK % 360 == 0
+    assert config.v6_activation_block(FINNEY) == 9818640
+    assert config.FINNEY_V6_ACTIVATION_BLOCK > config.v5_5_block(FINNEY)
 
 
 def test_v6_block_on_another_chain(monkeypatch):
@@ -62,9 +66,14 @@ def test_v6_block_env_on_finney_is_refused(monkeypatch):
 
 def test_v6_block_malformed(monkeypatch):
     monkeypatch.setattr(config, "V6_ACTIVATION_BLOCK_MALFORMED", "12x")
-    assert config.v6_activation_block(FINNEY) is None      # off on finney: ignored
     with pytest.raises(ValueError, match="FUGAL_V6_ACTIVATION_BLOCK"):
         config.v6_activation_block(OTHER)
+    # with a compiled finney block a malformed value is refused on finney too
+    with pytest.raises(ValueError, match="FUGAL_V6_ACTIVATION_BLOCK"):
+        config.v6_activation_block(FINNEY)
+    # and ignored on finney only while no release compiles one
+    monkeypatch.setattr(config, "FINNEY_V6_ACTIVATION_BLOCK", None)
+    assert config.v6_activation_block(FINNEY) is None
 
 
 def test_v6_env_names_are_classified_outside_the_v5_digest():

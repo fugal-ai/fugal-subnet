@@ -1369,6 +1369,65 @@ sections). Nothing to configure.
    same questions in Fugal's own instruction wording. The answer formats,
    golds, graders and the text routers see (`route_text`) are unchanged.
 
+## Protocol v6 (from block 9,818,640, epoch e00027274)
+
+From the block in this heading every epoch is a v6 epoch, scored by
+`fugal_subnet/v6/wiring.ValidatorV6`; v5 does not run. Before it nothing of v6 runs and
+every earlier epoch replays as published. A release that sets no block leaves v6 off. The
+rules and their checks: `docs/INVARIANTS.md`, "Protocol v6".
+
+**Upgrade before the block**, the usual way ("Upgrading" above). A follower sets no new
+variable.
+
+**What changes for a validator.**
+
+- **No CPU exam embedding.** Picks read the embeddings released with each question; the
+  signed batch table commits to every row and its embedding before the batch is used, and
+  each release is checked against it. Each epoch the validator re-embeds 4 of the released
+  rows on CPU (with `Qwen/Qwen3.5-0.8B`, optionally from a local copy in
+  `FUGAL_BACKBONE_V6`; about 1–3 minutes), chosen by a key kept beside its state
+  (`<state>.v6.embed-check-key`), and the epoch is void when they do not match or the check
+  cannot run, so the backbone must be on disk. The GPU-against-CPU tolerance still needs a
+  measurement before batch 1.
+- **One epoch**, in order: read the root's `plan:` field, fetch the plan and its release
+  by hash and check the release against the batch table (no plan, or one that does not
+  check, makes the epoch void: nobody examined, the seat carried, every share burns);
+  collect the v6 proofs at the collection block; count each proof only when it names this
+  epoch and plan, holds exactly the cells assigned to its hotkey and prices each at its
+  attested tokens; decide the seat; save the state; set weights; publish the reveal after
+  its hold; publish winners that are due.
+- **The plan audit.** Before scoring, a follower rebuilds the root's plan from its own
+  pinned cutoff read and state, logs `v6: the root's plan of N agrees with this node's` or
+  an error naming the differences, and appends `{"epoch", "differences"}` to
+  `<state>.v6.audit.jsonl` (with the default `FUGAL_STATE_PATH`,
+  `results/success-v1/validator_state.json.v6.audit.jsonl`). The epoch is still scored on
+  the root's plan. A non-empty `differences` is worth sending to the operators' channel.
+  The first epoch a process runs has nothing to audit from and logs so.
+- **State.** v6 keeps its own state file, `<state>.v6` (the seat, B*'s coverage window,
+  the recipe and publish books, the last menu, the batch's key and cursor, the trailing
+  votes and specs). It rebuilds from reveals alone.
+- **Digest.** A v6 reveal carries the consensus digest with its `v6` section
+  (`fugal_subnet/consensus_v6.py`): the activation block, every v6 constant and the hash of
+  every v6 consensus file. Two validators whose v6 sections agree run the same v6 code.
+- **Each epoch's log line** reads `v6 epoch N: <event>, holder <hash>, weights {...}`, or
+  `void`.
+
+**The root's extra duties.**
+
+- **The batch.** `FUGAL_V6_BATCH_DIR` names the root's private copy of the current batch
+  (`manifest.json`, `rows.jsonl`, `emb.f32`, `salts.bin`, as `scripts/v6/build_batch.py`
+  writes them). Without it the root builds no plan and the next epoch is void. The public
+  `manifest.json` and `table.bin` must be in the reveal bucket at
+  `<netuid>/v6/batches/<batch id>/` before the first plan on the batch; the validator does
+  not upload them.
+- **The plan.** At minute 66 of each epoch (30 blocks before the boundary) the root makes
+  one pinned chain read, reads OpenRouter's public models and endpoints listings for the
+  menu step, builds the next epoch's plan, publishes the plan and its release under
+  `<netuid>/v6/plans/` and `<netuid>/v6/releases/`, and commits `plan:<epoch id>:<sha256>`
+  by 5 blocks before the boundary, always together with its reveal pointer. In the last
+  epoch before the block it builds the first v6 plan from the seed menu
+  (`data/v6/menu_v6_seed.json`).
+
 ## Protocol v2: flip procedure
 
 Protocol v2 switches every validator from the v1 rules to the v2 rules at one

@@ -73,14 +73,14 @@ COMPOSE_IMAGE_RE = re.compile(r"^(    image: )ghcr\.io/fugal-ai/fugal-miner@sha2
 SETTERS = {"v4": "set_v4_activation_block.py", "v5": "set_v5_activation_block.py",
            "v5_1": "set_v5_1_block.py", "v5_1_1": "set_v5_1_1_block.py",
            "v5_2": "set_v5_2_block.py", "v5_4": "set_v5_4_block.py",
-           "v5_5": "set_v5_5_block.py"}
+           "v5_5": "set_v5_5_block.py", "v6": "set_v6_activation_block.py"}
 COMPILED = (("v2", "FINNEY_V2_ACTIVATION_BLOCK"), ("v3", "FINNEY_V3_ACTIVATION_BLOCK"),
             ("odds_seat", "FINNEY_ODDS_SEAT_BLOCK"), ("menu_b", "FINNEY_MENU_B_BLOCK"),
             ("v4", "FINNEY_V4_ACTIVATION_BLOCK"), ("v5", "FINNEY_V5_ACTIVATION_BLOCK"),
             ("v5_commit_fix", "FINNEY_V5_COMMIT_FIX_BLOCK"), ("v5_1", "FINNEY_V5_1_BLOCK"),
             ("v5_1_1", "FINNEY_V5_1_1_BLOCK"), ("v5_2", "FINNEY_V5_2_BLOCK"),
             ("v5_3", "FINNEY_V5_3_BLOCK"), ("v5_4", "FINNEY_V5_4_BLOCK"),
-            ("v5_5", "FINNEY_V5_5_BLOCK"),
+            ("v5_5", "FINNEY_V5_5_BLOCK"), ("v6", "FINNEY_V6_ACTIVATION_BLOCK"),
             ("schedule_from", "FINNEY_SCHEDULE_FROM_BLOCK"))
 
 

@@ -43,8 +43,15 @@ RUN uv sync --frozen --no-dev --extra tee \
     && groupadd --gid 10001 fugal \
     && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/fugal fugal \
     && mkdir -p /app/results /app/data /home/fugal/.bittensor \
-    && chown -R 10001:10001 /app/results /app/data /home/fugal
+    && chown -R 10001:10001 /app/results /app/data /home/fugal \
+    && groupadd --gid 10002 fugal-trainer \
+    && useradd --uid 10002 --gid 10002 --no-create-home --home-dir /nonexistent \
+       --shell /usr/sbin/nologin fugal-trainer
 
+# Protocol v6 (D31): the compose's `trainer` service runs this image as uid 10002, a user
+# with no home, no shell and no access to the miner's files (/app/results and
+# /home/fugal are 10001's, mode 0700 by default for the home). It shares only the staging
+# tmpfs with the miner (deploy/dstack/docker-compose.yaml).
 USER 10001:10001
 
 ENTRYPOINT ["/app/.venv/bin/python"]

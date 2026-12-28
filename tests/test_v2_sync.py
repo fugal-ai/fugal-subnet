@@ -305,9 +305,10 @@ def test_the_gap_is_durable_and_a_local_outage_opens_one():
 
     src = pathlib.Path(__file__).resolve().parents[1].joinpath("neurons", "validator.py").read_text()
     # Every save carries the gap, the anchor and what the state was built under
-    # (four: the sync step, the deferred v4 rebuild, the skipped epoch, the epoch).
-    assert src.count('"gap_until": v2_gap_until, "anchor_at": v2_anchor_at,\n') == 4
-    assert src.count('"rules": v2_rules}') == 4
+    # (five: the sync step, the deferred v4 rebuild, the skipped epoch, the epoch, and a
+    # protocol v6 epoch, which carries the v2-v5 state unchanged).
+    assert src.count('"gap_until": v2_gap_until, "anchor_at": v2_anchor_at,\n') == 5
+    assert src.count('"rules": v2_rules}') == 5
     assert 'v2_anchor_at = v2_raw.get("anchor_at")' in src
     assert 'v2_gap_until = v2_raw.get("gap_until")' in src
     skip = src[src.index('logger.warning("No valid proofs received, skipping epoch")'):]

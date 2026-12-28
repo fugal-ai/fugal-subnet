@@ -1,0 +1,20 @@
+{
+  "backbone_revision": "2fc06364715b967f1860aea9cf38778875588b17",
+  "batch_id": "test-tiny",
+  "count": 10,
+  "created": "2026-12-27",
+  "families": {
+    "chat": 300000,
+    "code": 100000,
+    "patch": 200000,
+    "reason": 100000,
+    "tool": 300000
+  },
+  "format": "fugal-batch-v6",
+  "pooling": "mean",
+  "seed_commitment": "9909ec831e2cf6d0c73fb5480f31945a80987a13faee005704166cb53a26ceca",
+  "signature": "2ede8a20455c55d80cc053acc1817d5203974d2734b01f4a24206be2f17b78bdf6046539421bb5640cc584297516e18769af041781300c324b98e98777873803",
+  "signer": "af4d9f49d340f41e3a6f2ead3f1117f79f9d0fe41ce859fe539cb9a0c38ef8a0",
+  "table_sha256": "39628e599b8df1be817da44e18caa6d77f84d277492053a1647233a794a1cdc9",
+  "w_tokens": 2048
+}

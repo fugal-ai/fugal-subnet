@@ -990,6 +990,189 @@ has 300 labels over R and a challenge of 500 questions.
   `champion.champion`; the seat state, with every head's row digests, is
   `v2_state.seat`.
 
+## Protocol v6 (from block 9,818,640, epoch e00027274)
+
+Protocol v6 scores routers on chat and agent questions (multi-turn messages, tool calls,
+patches, code, structured output), graded by code, on a linear dollar utility. It applies
+from the block in this heading; a release that sets no block leaves v6 off and v5 running.
+The rules and their checks: `docs/INVARIANTS.md`, "Protocol v6".
+
+### What your TD does each epoch
+
+1. Reads the root's `plan:` field for the epoch, fetches the plan and its released
+   questions by hash, and checks every question against the signed batch's table. It
+   answers only questions the batch committed to.
+2. Calls the cells the plan assigns your hotkey (exam and coverage), each with the
+   question's own messages and tools, at most 32,000 completion tokens, at the entry's
+   reasoning effort. Calls go to the Fugal gateway first (`https://api.fugalai.com/v1`,
+   fixed in the image) under your gateway key, and to OpenRouter on any non-2xx, a reply with no answer, or a timeout (20 s connect bound;
+   after 3 gateway attempts in a row with no reply, the rest of the epoch goes to
+   OpenRouter). Both are metered inside the TD.
+3. Grades each answer by code and returns one quoted proof: per cell the label, attested
+   tokens, cost at list prices, which upstream answered and the answer's sha256. A
+   question row that does not check fails that one cell, not the epoch.
+
+The compose runs a second service, `trainer`, from the same image. Do not edit it: any
+change to the compose changes its hash, and only the release's compose is approved.
+
+### The head
+
+A v6 head is an `.npz` with exactly these members:
+
+| member | shape / value |
+|---|---|
+| `W1`, `b1` | (H, D_IN), (H): one hidden layer, H <= 128 |
+| `W2`, `b2` | (M, H), (M): one row per entry, M <= 36 |
+| `models` | M ids, `vendor/model@effort` |
+| `lam` | your own lambda, in (0, 10,000] |
+| `input_spec` | must equal the release's, e.g. `v6:W=2048:pool=mean:extra=0` |
+| `backbone_revision` | the pinned `Qwen/Qwen3.5-0.8B` revision |
+| `provenance` | free text |
+
+The existing row-norm caps apply. Up to 24 rows can match the menu; the other rows may
+name models not yet admitted, so you can train on a model before it joins. Rows for ids not
+on the menu are never read. The pick is
+`argmax_e P_e - lam * (in_tokens * price_in(e) + out_mean(e) * price_out(e))`, where
+`in_tokens` counts the whole prompt with its tool schemas; the router window itself shows
+only the tool names. The window, pooling and inputs (`input_spec`), the utility's dollar
+rate and the seat bound's `N0` / `N_MIN` are set by a pilot before the release; until then
+they hold placeholders, so retrain once the release fixes them. Exam prompts are at most
+80,000 tokens (counted with the pinned tokenizer), drawn from a length mix of many short chat
+turns, mid-length agent turns and a long tail.
+
+### Provisioning the v6 fields
+
+`scripts/provision_td.py` sends four optional v6 fields over the attested channel. Each is
+sent only when given; an image from before v6 refuses them.
+
+```bash
+python scripts/provision_td.py --address http://<td-ip>:8092 \
+    --approved <base_measurement>:<compose_hash> --instance-id <hex> \
+    --wallet <miner wallet> --hotkey <its hotkey> \
+    --api-key-file ~/.fugal/openrouter.key \
+    --fugal-api-key-file ~/.fugal/gateway.key \
+    --v6-train-py my_train.py \
+    --v6-init-head-sha256 <sha256 of a published winner head> \
+    --v6-day0 '{"entries": ["vendor/model@high"], "count": 500}' \
+    --v6-propose vendor/model@high
+```
+
+| flag | field | rule |
+|---|---|---|
+| `--fugal-api-key-file` | `fugal_api_key` | your own Fugal gateway key, from a 0600 file; never printed |
+| `--v6-train-py` | `v6_train_py_b64` | your `train.py`, <= 16,384 bytes and <= 4,096 after zlib level 9 |
+| `--v6-init-head-sha256` | `v6_init_head_sha256` | optional: warm-start from a **published winner** head |
+| `--v6-day0` | `v6_day0` | optional: 1 to 4 entries and a count of 1 to 2,000 (JSON or `@file`) |
+| `--v6-propose` | `v6_propose` | optional: a model entry `<model>@<effort>` your TD proposes (below) |
+
+With `--v6-train-py` the `--head` flag may be left out: the TD trains the head itself.
+
+**What the TD does with the push.** In the background, the TD fetches the current signed
+dataset from the public store (`<netuid>/v6/dataset/dataset_manifest.json`, then each file
+by the hash the manifest names), the `--init` head by its hash
+(`heads/<netuid>/<sha256>.npz`) and, when asked, makes the day-0 labels; it stages one job,
+the `trainer` service runs your `train.py`, and the TD reads the head back. Shortly before
+the first v6 plan's cutoff (at once when you pushed no head) it serves that head and commits
+`[head sha256, propose:<entry>]`. The trained head and its recipe releases are kept on the
+TD's encrypted volume, so a restart with the same push serves the same head without
+training or labelling again. Day-0 labels are kept there the moment they are made, with the
+dataset they were drawn from, so a failed job, a retry or a restart never pays for them twice.
+When there is no dataset yet, or a job fails, the TD tries again (after 5 minutes, then
+backing off to once an epoch) until a head is trained; no restart is needed. To retrain (a
+newer dataset, another `train.py`), push again.
+Each field is checked by the script and again by the TD; a refusal names the field and
+the rule, never the value. None of them affects grading, the question draw, the menu or
+the cost model.
+
+### Open recipes: what is trained, and what is published when
+
+A head can be **paid** only if your TD trained it with your `train.py` (D31):
+
+- **Inputs are public only**: the signed D28 dataset (the trainer refuses a dataset whose
+  manifest is not signed by a pinned batch signer), optionally a published winner head
+  (`--init`), and optionally day-0 labels. For day-0 labels you name only entries and a
+  count; the TD draws the questions by hash from the dataset, calls them through its
+  metered path (you pay for them) and grades them by code.
+- **The sandbox**: `train.py` runs in the `trainer` service with no network, no keys, no
+  wallet, a cleared environment and fixed seeds, as
+  `train.py --matrix <dataset> [--init <head>] [--day0 <file>] --output <head> --seed 0`.
+  It may import any library the image ships. Jobs run one at a time (4 h wall clock).
+- **Every epoch** your head is a contender, your TD sends a recipe binding and a quote:
+  the hashes of the head, `train.py`, the dataset, the `--init` head, the day-0 labels and
+  the sealed recipe, and a drand round 24 h after that epoch's start. Validators check the
+  quote only. If your head holds a slot after the epoch's decision, its binding is recorded
+  and that first epoch is paid.
+- **The recipe opens 24 h later.** The sealed `(train.py, day-0 labels)` is sent only once
+  a plan names your head in a slot, and anyone can decrypt it after the round passes. A head
+  that never holds a slot never sends it.
+- **Winner heads are published** one epoch after their first paid epoch and become an
+  `--init` others may train from; a head that is never paid is never published.
+
+### The starter trainer and the dataset
+
+`scripts/v6/train.py` (about 1 KB) is the starter recipe: it imports
+`fugal_subnet.v6.trainlib`, which ships in the image (a one-hidden-layer fit under the caps,
+loss on unbiased coverage and day-0 rows plus a same-question paired loss on exam rows,
+calibration on coverage rows). Fork it and change only what you mean to change; the
+library does not count against your script limit.
+
+The dataset is built from public v6 reveals after their hold by
+`scripts/v6/build_dataset.py`: per question and entry, the median-vote label (0 or 1), cost
+in nanodollars, prompt and completion tokens, origin (`coverage`: every entry on the same
+questions, unbiased; `exam`: drawn toward disagreements), batch and epoch, plus each
+question's embedding. Files: `rows.jsonl`, `embeddings.npz`, `questions.jsonl` (the
+question row of every qid, which day-0 labels draw from), `dataset_manifest.json` (hashes,
+date, signature); `--store-dir` lays them out as the TD reads them from the store.
+`embeddings.npz` also carries each question's three extra inputs (`extra`), for an input
+spec that uses them. The dataset keeps the newest 240 epochs. Before the first v6 reveal, the
+first dataset is built from the pilot's labels (every entry on the same questions, so all
+coverage rows; `build_dataset.py --pilot-raw ... --pilot-emb ...`), so a TD can train from
+the first v6 epoch. `scripts/train_head.py --v6 --matrix <dataset>` reads the same format for
+offline work; its input spec (W, pooling, extra inputs) defaults to the v6 constants.
+
+### Proposing a model
+
+A proposal is your hotkey's second commitment field, `propose:<model>@<effort>`, which your
+TD writes beside its head when you push `--v6-propose` (or run the miner with
+`--v6-propose`) (thinking
+on: `low`, `medium`, `high`, `xhigh`, `max`, or `enabled` for a model with an on switch and
+no levels). The root reads it at the cutoff, minute 66 of the epoch. It joins when
+its lab is on the signed lab and host allowlist (`fugal_subnet/signed_lists/menu_allowlist.json`;
+`meta-llama/...` ids count as `meta`) and OpenRouter's listing shows the model live and priced
+(its endpoints listing has at least one endpoint on an allowlisted host with an available
+status and a positive price; at most $25 / $100 per million prompt / completion tokens),
+with tools and reasoning supported and at least 131,072 tokens of context; at most 2 join an epoch. A proposed entry that
+fails health within 12 epochs puts your coldkey on a 48-epoch cooldown. Label the new model
+yourself (day-0 labels) and commit a head with its row before the cutoff: the plan that
+admits the entry is the next epoch's exam, so your head can be examined on it at once.
+
+### Cost and pay
+
+- **Each hotkey's TD pays for the calls it makes**: up to about $1 per epoch (85% exam,
+  15% coverage) plus a max-calls ceiling, through your gateway credit and OpenRouter key.
+  Each labelled exam cell is one call (one vote) from a TD whose coldkey neither picked that
+  entry nor holds the seat; your coldkey's vote never counts on a comparison your own head
+  is in.
+- **Each challenger pays its share of the exam.** A challenger's cells are charged to its
+  owner coldkey's 1/K share of the exam budget; when that share runs out its heads stop for
+  the epoch and the others continue. A dear head uses up only its own share.
+- **The seat.** A challenger takes the seat when the anytime bound on its paired utility
+  against the holder clears +0.10 pt (at least `N_MIN` items: 75% of `N0`, about one exam
+  epoch at 5 operators, both set by the pilot; evidence carries across epochs for 20
+  epochs). An empty seat is filled by the first challenger whose mean against B*, the best
+  single entry, is at least +0.20 pt on that epoch. Your own new head is an ordinary challenger.
+- **Pay.** All of the miner emission is split 85/10/5 over the holder and the two previous
+  holders, at most one slot per coldkey. A slot is paid only when its owner served a valid
+  proof that epoch, its head has a recorded recipe binding, and it beats B* by at least
+  +0.20 pt on average over its last 4 examined epochs. A holder whose owner serves no proof
+  keeps the seat, but its share burns that epoch. Every unpaid share burns.
+
+### Not wired in this build
+
+- The miner keeps the pushed v6 fields but does not yet start the training job or attach a
+  recipe to its proofs, so a head served today can contend but cannot be paid.
+- The miner does not yet write the `propose:` field.
+
 ## Running Under dstack (required for `--live`)
 
 `--live` requires a **measured** image, and a stock cloud VM is not one: the repo

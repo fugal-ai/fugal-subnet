@@ -61,7 +61,7 @@ Each script's docstring is its manual: `python scripts/<name>.py --help`.
 
 | Script | Job |
 |---|---|
-| `train_head.py` | Train a head from a labelled matrix (`--synthetic`: test-only) |
+| `train_head.py` | Train a head from a labelled matrix (`--synthetic`: test-only; `--v6`: a protocol v6 head from the public training dataset, with `--init`, coverage calibration and a paired loss on exam rows) |
 | `export_success_head.py` | Bundle a head for fugal-core and the conformance fixture; not a mining step |
 
 ## experiments/
@@ -74,3 +74,13 @@ record.
 from saved v3 reveals and simulates `docs/decisions/FAST_CROWN_V4.md`
 (`python scripts/experiments/experiment_fast_crown_v4.py all`, or one of
 `a b c e time`; `--quick` for a smoke run).
+
+## Protocol v6 data tooling (`scripts/v6/`, offline, not consensus code)
+
+| Script | Job |
+|---|---|
+| `v6/generators/` | Template question generators for the v6 mix (tool turns, repo patches, multi-turn chat and structured output, code, reasoning) across several agent harness styles; every answer key is computed by code and self-tested |
+| `v6/build_batch.py` | One signed question batch: rows, embeddings, the `H[i]` table and the manifest. The signing key stays with its holder; the script never creates one |
+| `v6/pilot.py` | The pre-freeze pilot: generator split check, L, W, head inputs, seed menu. `--mock` is $0; `--live` is [PAID] and refuses without an approval reference, the key in the environment and a typed confirmation |
+| `v6/build_dataset.py` | The one public training dataset from released epochs (after the hold) |
+| `v6/leaderboard.py` | Leaderboard sidecar: holder against B*, pick shares, links, the tagged-vs-generated gap |

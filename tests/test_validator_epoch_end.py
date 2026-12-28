@@ -112,10 +112,30 @@ def _main():
     return next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
 
 
+def _v6_branch(main):
+    """The protocol v6 epoch inside main (`if v6_runner is not None and v6_runner.active(...)`),
+    which completes on its own and ends in `continue`."""
+    (branch,) = [n for n in ast.walk(main) if isinstance(n, ast.If)
+                 and ast.unparse(n.test).startswith("v6_runner is not None and v6_runner.active")]
+    return branch
+
+
 def _call(main, name):
+    skip = {id(n) for n in ast.walk(_v6_branch(main))}
     (call,) = [n for n in ast.walk(main) if isinstance(n, ast.Call)
-               and getattr(n.func, "id", "") == name]
+               and getattr(n.func, "id", "") == name and id(n) not in skip]
     return call, {k.arg: ast.unparse(k.value) for k in call.keywords}
+
+
+def test_a_v6_epoch_sets_its_weights_publishes_saves_then_steps_mechanism_1():
+    branch = _v6_branch(_main())
+    names = [getattr(n.func, "id", None) or getattr(n.func, "attr", None)
+             for st in branch.body for n in ast.walk(st) if isinstance(n, ast.Call)]
+    order = [x for x in names if x in ("score", "set_weights_with_retry", "publish_due_reveals",
+                                       "save_state", "_inference_step", "next_plan")]
+    assert order == ["score", "set_weights_with_retry", "publish_due_reveals", "save_state",
+                     "_inference_step", "next_plan"]
+    assert isinstance(branch.body[-1], ast.Continue)
 
 
 def test_the_reveal_publishes_this_epochs_exploration_exclusions_and_version():

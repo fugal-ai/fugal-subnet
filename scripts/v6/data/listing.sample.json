@@ -1,0 +1,325 @@
+{
+ "note": "SAMPLE for --mock dry runs and tests only: the shape of the live listing file pilot.py --listing reads (one row per model@effort: list prices in USD per million tokens, mean completion tokens, context, tools, thinking, and a quality number for the Pareto pick). Ids and prices are copied from data/menu_v5_3_seed.json plus Fable at $8/$40 per M; context_length and quality are illustrative, not measured. The real run passes the live OpenRouter listing of the v5.5 menu and the launch-router entries with the owner's quality numbers.",
+ "entries": [
+  {
+   "id": "amazon/ergo-1.0@enabled",
+   "p_in_per_mtok": 1.0,
+   "p_out_per_mtok": 3.0,
+   "out_mean": 5043,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.62
+  },
+  {
+   "id": "anthropic/claude-fable-5.2@high",
+   "p_in_per_mtok": 8.0,
+   "p_out_per_mtok": 40.0,
+   "out_mean": 620,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.92
+  },
+  {
+   "id": "anthropic/claude-fable-5.2@medium",
+   "p_in_per_mtok": 8.0,
+   "p_out_per_mtok": 40.0,
+   "out_mean": 420,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.9
+  },
+  {
+   "id": "anthropic/claude-opus-5.5@high",
+   "p_in_per_mtok": 4.0,
+   "p_out_per_mtok": 20.0,
+   "out_mean": 268,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.89
+  },
+  {
+   "id": "anthropic/claude-sonnet-5.5@high",
+   "p_in_per_mtok": 2.0,
+   "p_out_per_mtok": 10.0,
+   "out_mean": 250,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.85
+  },
+  {
+   "id": "deepseek/deepseek-v4-flash@low",
+   "p_in_per_mtok": 0.11,
+   "p_out_per_mtok": 0.23,
+   "out_mean": 730,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.66
+  },
+  {
+   "id": "deepseek/deepseek-v4-flash@medium",
+   "p_in_per_mtok": 0.11,
+   "p_out_per_mtok": 0.23,
+   "out_mean": 829,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.68
+  },
+  {
+   "id": "deepseek/deepseek-v4.1-flash-1017@low",
+   "p_in_per_mtok": 0.15,
+   "p_out_per_mtok": 0.6,
+   "out_mean": 1057,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.69
+  },
+  {
+   "id": "deepseek/deepseek-v4.1-flash-1017@max",
+   "p_in_per_mtok": 0.15,
+   "p_out_per_mtok": 0.6,
+   "out_mean": 818,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.73
+  },
+  {
+   "id": "google/gemini-3-flash-preview@low",
+   "p_in_per_mtok": 0.5,
+   "p_out_per_mtok": 3.0,
+   "out_mean": 621,
+   "context_length": 1048576,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.68
+  },
+  {
+   "id": "google/gemini-3.1-flash-lite@low",
+   "p_in_per_mtok": 0.25,
+   "p_out_per_mtok": 1.5,
+   "out_mean": 239,
+   "context_length": 1048576,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.58
+  },
+  {
+   "id": "google/gemini-3.5-flash-lite@low",
+   "p_in_per_mtok": 0.3,
+   "p_out_per_mtok": 2.5,
+   "out_mean": 304,
+   "context_length": 1048576,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.61
+  },
+  {
+   "id": "google/gemini-3.8-flash@low",
+   "p_in_per_mtok": 0.75,
+   "p_out_per_mtok": 3.75,
+   "out_mean": 180,
+   "context_length": 1048576,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.71
+  },
+  {
+   "id": "google/gemini-4-argon@low",
+   "p_in_per_mtok": 4.0,
+   "p_out_per_mtok": 20.0,
+   "out_mean": 97,
+   "context_length": 1048576,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.84
+  },
+  {
+   "id": "meta/muse-ember@high",
+   "p_in_per_mtok": 0.1,
+   "p_out_per_mtok": 0.5,
+   "out_mean": 1258,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.58
+  },
+  {
+   "id": "meta/muse-ember@low",
+   "p_in_per_mtok": 0.1,
+   "p_out_per_mtok": 0.5,
+   "out_mean": 694,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.55
+  },
+  {
+   "id": "minimax/minimax-m4@medium",
+   "p_in_per_mtok": 0.8,
+   "p_out_per_mtok": 3.1,
+   "out_mean": 987,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.72
+  },
+  {
+   "id": "openai/gpt-6-luna@high",
+   "p_in_per_mtok": 0.1,
+   "p_out_per_mtok": 0.5,
+   "out_mean": 632,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.63
+  },
+  {
+   "id": "openai/gpt-6-luna@low",
+   "p_in_per_mtok": 0.1,
+   "p_out_per_mtok": 0.5,
+   "out_mean": 126,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.6
+  },
+  {
+   "id": "openai/gpt-6.1-sol@high",
+   "p_in_per_mtok": 2.0,
+   "p_out_per_mtok": 10.0,
+   "out_mean": 152,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.83
+  },
+  {
+   "id": "openai/gpt-6.1-sol@low",
+   "p_in_per_mtok": 2.0,
+   "p_out_per_mtok": 10.0,
+   "out_mean": 53,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.8
+  },
+  {
+   "id": "openai/gpt-6.1-sol@medium",
+   "p_in_per_mtok": 2.0,
+   "p_out_per_mtok": 10.0,
+   "out_mean": 99,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.82
+  },
+  {
+   "id": "openai/gpt-6.1-terra@low",
+   "p_in_per_mtok": 1.0,
+   "p_out_per_mtok": 5.0,
+   "out_mean": 76,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.74
+  },
+  {
+   "id": "openai/gpt-6.2-sol@low",
+   "p_in_per_mtok": 2.0,
+   "p_out_per_mtok": 10.0,
+   "out_mean": 50,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.81
+  },
+  {
+   "id": "openai/gpt-6.2-sol@medium",
+   "p_in_per_mtok": 2.0,
+   "p_out_per_mtok": 10.0,
+   "out_mean": 86,
+   "context_length": 200000,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.83
+  },
+  {
+   "id": "openai/gpt-oss-120b@low",
+   "p_in_per_mtok": 0.145,
+   "p_out_per_mtok": 0.6,
+   "out_mean": 161,
+   "context_length": 117964,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.57
+  },
+  {
+   "id": "qwen/qwen4-35b-a3b@low",
+   "p_in_per_mtok": 0.06,
+   "p_out_per_mtok": 0.36,
+   "out_mean": 2255,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.56
+  },
+  {
+   "id": "qwen/qwen4-max@low",
+   "p_in_per_mtok": 1.425,
+   "p_out_per_mtok": 4.275,
+   "out_mean": 499,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.76
+  },
+  {
+   "id": "tencent/hy4-flash@enabled",
+   "p_in_per_mtok": 0.07,
+   "p_out_per_mtok": 0.281,
+   "out_mean": 2614,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.5
+  },
+  {
+   "id": "xiaomi/mimo-v2.6-pro@enabled",
+   "p_in_per_mtok": 0.435,
+   "p_out_per_mtok": 0.87,
+   "out_mean": 486,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.67
+  },
+  {
+   "id": "z-ai/glm-5.3-flash@low",
+   "p_in_per_mtok": 0.15,
+   "p_out_per_mtok": 0.5,
+   "out_mean": 98,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.59
+  },
+  {
+   "id": "z-ai/glm-5.4@medium",
+   "p_in_per_mtok": 1.4,
+   "p_out_per_mtok": 4.4,
+   "out_mean": 112,
+   "context_length": 131072,
+   "supports_tools": true,
+   "thinking": true,
+   "quality": 0.77
+  }
+ ]
+}

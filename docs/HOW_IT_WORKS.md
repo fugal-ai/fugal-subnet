@@ -250,6 +250,17 @@ An epoch is 360 blocks, about 72 minutes. In each one:
 - Routers read questions exactly as before (a second backbone is built but off).
 - Exams can be twice as large (640 calls per miner), and the seat starts empty at the block.
 
+### What changes from block 9,818,640 (protocol v6)
+
+Protocol v6 retunes the subnet from RouterArena to chat and agent traffic. Questions are
+multi-turn conversations with tools, drawn in an order nobody chooses from signed,
+hash-committed batches and used once; answers are graded by code. A router is scored on
+a linear dollar utility (a right answer minus L times the dollars spent), the seat moves
+on an anytime bound against the holder, and the whole miner emission goes 85/10/5 to the
+holder and the two previous holders while they beat the best single model. A paid head
+must be trained inside the miner's TD from public data, and its recipe opens 24 hours
+later. Details: `docs/INVARIANTS.md`, "Protocol v6"; the miner and validator guides.
+
 ## 6. The seat
 
 One router holds **the seat**. It is the subnet's champion and the router the

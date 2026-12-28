@@ -39,6 +39,21 @@ whether the list this checkout ships allows it.
 A TD running an image from before protocol v4 refuses a push that carries
 any of them, as an unknown field; leave them out for such an image.
 
+PROTOCOL V6 FIELDS. Each only when given; an image before v6 refuses them:
+
+    --fugal-api-key-file ~/.fugal/gateway.key  the miner's Fugal gateway key (0600 file):
+                                               exam calls go to the gateway first and to
+                                               OpenRouter on any non-2xx or timeout
+    --v6-train-py train.py                     the script the TD trains the seat head with
+                                               (<= 16,384 bytes, <= 4,096 after zlib -9)
+    --v6-init-head-sha256 <hex>                train from this published winner head
+    --v6-day0 '{"entries": [...], "count": n}' day-0 labels: entries and a count only
+                                               (or @file); the TD draws the questions
+    --v6-propose <model>@<effort>              a model entry the TD proposes (its second
+                                               commitment field, beside its head)
+
+With --v6-train-py, --head may be left out: under v6 the TD trains the head itself.
+
 SECRETS NEVER APPEAR ON THE COMMAND LINE. The API key is read from a file (mode
 0600, or the run refuses), the wallet from the bittensor wallet directory, and
 nothing this script prints contains either — field names and byte counts only.
@@ -164,6 +179,27 @@ def v4_option_fields(proposal: str | None, challenge: str | None,
         out["v4_challenge"] = challenge
     if challenge_usd:
         out["v4_challenge_usd"] = challenge_usd
+    return out
+
+
+def v6_fields(train_py: str | None, init_head_sha256: str | None, day0: str | None,
+              propose: str | None = None) -> dict:
+    """The provisioning fields of the operator's v6 choices given on the command line
+    (tee/v6_options.FIELDS, the gateway key aside), each only when given. A day-0 request
+    given as `@path` is read from that file."""
+    out = {}
+    if propose:
+        out["v6_propose"] = propose.strip()
+    if train_py:
+        with open(os.path.expanduser(train_py), "rb") as f:
+            out["v6_train_py_b64"] = base64.b64encode(f.read()).decode()
+    if init_head_sha256:
+        out["v6_init_head_sha256"] = init_head_sha256.strip()
+    if day0:
+        if day0.startswith("@"):
+            with open(os.path.expanduser(day0[1:]), encoding="utf-8") as f:
+                day0 = f.read().strip()
+        out["v6_day0"] = day0
     return out
 
 
@@ -312,6 +348,19 @@ def main() -> int:
                          "spend, whole dollars 1 to 50000 (the TD's default is 100): no "
                          "challenge whose estimate exceeds it, no challenge call once realised "
                          "spend plus calls in flight reach it. Sent only when given")
+    ap.add_argument("--fugal-api-key-file", default=None, metavar="FILE",
+                    help="Protocol v6: 0600 file holding the miner's Fugal gateway key (exam "
+                         "calls go gateway-first, OpenRouter on failure). Sent only when given")
+    ap.add_argument("--v6-train-py", default=None, metavar="FILE",
+                    help="Protocol v6: the train.py the TD trains the seat head with "
+                         "(<= 16,384 bytes and <= 4,096 after zlib level 9)")
+    ap.add_argument("--v6-init-head-sha256", default=None, metavar="HEX",
+                    help="Protocol v6: sha256 of the published winner head to train from")
+    ap.add_argument("--v6-day0", default=None, metavar="JSON|@FILE",
+                    help='Protocol v6: day-0 labels, {"entries": [up to 4], "count": <= 2000}')
+    ap.add_argument("--v6-propose", default=None, metavar="MODEL@EFFORT",
+                    help="Protocol v6: a model entry the TD proposes in its second commitment "
+                         "field (propose:<model>@<effort>) beside its head")
     ap.add_argument("--tpm-intermediate", action="append", default=[], metavar="FILE",
                     help="Google's intermediate certificate for the TD's attestation key "
                          "(DER or PEM; repeatable). Not needed normally: it is taken from "
@@ -346,7 +395,9 @@ def main() -> int:
         print(f"-- {len(lines)} line(s); next --since {seq}", file=sys.stderr)
         return 0
 
-    missing = [n for n, v in (("--approved", args.approved), ("--head", args.head),
+    v6_push = bool(args.v6_train_py)
+    missing = [n for n, v in (("--approved", args.approved),
+                              ("--head", args.head or v6_push),
                               ("--wallet", args.wallet)) if not v]
     if missing:
         raise SystemExit(f"required for a push: {', '.join(missing)}")
@@ -360,23 +411,26 @@ def main() -> int:
 
     from fugal_subnet.tee.provision import ProvisionError, push, validate_payload
 
-    with open(args.head, "rb") as f:
-        head = f.read()
-    protocols = head_protocols(head)  # refuse to push a head every validator would reject
-    if not protocols:
-        raise SystemExit(f"{args.head} cannot enter the benchmark under protocol v1-v5 "
-                         "(a legacy head, or one built against another manifest or "
-                         "menu); every validator would refuse it. Rebuild it with "
-                         "scripts/train_head.py.")
+    head, protocols = b"", []
+    if args.head:
+        with open(args.head, "rb") as f:
+            head = f.read()
+        protocols = head_protocols(head)  # refuse to push a head every validator would reject
+        if not protocols:
+            raise SystemExit(f"{args.head} cannot enter the benchmark under protocol v1-v5 "
+                             "(a legacy head, or one built against another manifest or "
+                             "menu); every validator would refuse it. Rebuild it with "
+                             "scripts/train_head.py.")
 
     hot, pub, ss58 = _hotkey_files(args.wallet_path, args.wallet, args.hotkey)
 
     payload = {
-        "head_b64": base64.b64encode(head).decode(),
         "hotkey_ss58": ss58,
         "hotkey_keyfile_b64": base64.b64encode(hot).decode(),
         "coldkeypub_b64": base64.b64encode(pub).decode(),
     }
+    if head:
+        payload["head_b64"] = base64.b64encode(head).decode()
     if not args.no_api_key:
         if not args.api_key_file:
             raise SystemExit("--api-key-file is required (or --no-api-key)")
@@ -386,13 +440,28 @@ def main() -> int:
         payload["openrouter_api_key"] = key
     payload.update(v4_option_fields(args.v4_proposal, args.v4_challenge,
                                     args.v4_challenge_usd))
+    if args.fugal_api_key_file:
+        gkey = _read_private(args.fugal_api_key_file, "Fugal gateway key file").decode().strip()
+        if not gkey:
+            raise SystemExit("Fugal gateway key file is empty")
+        payload["fugal_api_key"] = gkey
+    payload.update(v6_fields(args.v6_train_py, args.v6_init_head_sha256, args.v6_day0,
+                             args.v6_propose))
     try:
         validate_payload(payload)
     except ProvisionError as e:
         raise SystemExit(f"not pushed: {e}") from None
 
-    print(f"head               {len(head)} bytes sha256={hashlib.sha256(head).hexdigest()} "
-          f"(valid for protocol {', '.join(f'v{v}' for v in protocols)})")
+    if head:
+        print(f"head               {len(head)} bytes sha256={hashlib.sha256(head).hexdigest()} "
+              f"(valid for protocol {', '.join(f'v{v}' for v in protocols)})")
+    if "v6_train_py_b64" in payload:
+        src = base64.b64decode(payload["v6_train_py_b64"])
+        print(f"v6 train.py        {len(src)} bytes sha256={hashlib.sha256(src).hexdigest()}")
+    for field in ("v6_init_head_sha256", "v6_day0", "v6_propose"):
+        # The operator's own v6 choices, not secrets. The gateway key is never printed.
+        if field in payload:
+            print(f"  {field:<18} {payload[field]}")
     print(f"hotkey             {args.wallet}/{args.hotkey} = {ss58}")
     print(f"approved entry     {base[:16]}…:{app[:16]}…")
     print(f"instance_id        {args.instance_id or '(ANY — --allow-any-instance)'}")

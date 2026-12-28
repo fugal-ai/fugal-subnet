@@ -66,6 +66,22 @@ POOL_V3_DATA_SHA256 = {
 # metrics ported (parity: scripts/parity_graders_arena.py). Pinned like graders_code.py.
 #   (first version) 2026-11-24, lane P.
 ARENA_GRADER_SHA256 = "e74f46a4938015395badacfb484a86f114cb6745d6fa945ddcf2d649f773c03d"
+# Protocol v6 grading contract: fugal_subnet/graders_v6.py (tool calls, abstention, patch
+# cases, code I/O, constraints, exact answers; deterministic code only, design D6). Pinned
+# like graders_arena.py: a byte change changes which answers pass.
+#   (first version) 2026-12-27, the v6 build.
+#   2026-12-27, review round 2 (#7): unified diffs apply as `git apply` applies them (context
+#   at the nearest offset, hunks read by their counts); not yet live (v6 is not activated).
+#   2026-12-27, pilot grader audit (lane K, owner-flagged): three optional, additive grader
+#   fields (old graders grade exactly as before): tool_call / abstain "forbid" (calls that
+#   fail the answer), a constraint check's "until" (the check reads the content up to a
+#   regex's first match), and full_files reads a `# file: <path>` line right above the
+#   fence; exact numbers read a LaTeX \frac{a}{b} of integers as a/b. Not yet live (v6 is
+#   not activated).
+#   2026-12-27, abstain tasks (owner decision D38, owner-flagged): an optional, additive abstain
+#   field "read_only_ok" (a reply whose calls are all allowed passes without the regex; only a
+#   forbidden call fails it). Graders without it grade exactly as before. Not yet live.
+V6_GRADER_SHA256 = "6db28186da7f688d82a84ac51026b75ac01f2468c0da7eb221d5c4164dd35860"
 # The v5 pool's pinned data (scripts/build_pool_v5.py writes the manifest and the exclusions;
 # arena_prompts.json is RouterArena's prompt templates, verbatim). Rebuild and re-pin together.
 POOL_V5_DATA_SHA256 = {
@@ -109,7 +125,9 @@ POOL_V5_DATA_SHA256 = {
 #   dbb50052...  2026-12-13: v5.5 decisions (owner-approved plan: 2048 answer limit,
 #                640 exam calls, clean seat, 4-epoch lead; backbone v2 built but off
 #                after the route_text measurement, owner's OK the same day)
-OWNER_DECISIONS_SHA256 = "dbb500520592fa2a8371a70b4105f0858ae74f4e073319ec55a3a7bc94a7e5ce"
+#   0a502266...  2026-12-27: protocol v6 decisions (owner-approved design D1-D34 and the
+#                kept allowlist); superseded v5 rows marked, v6 constants locked
+OWNER_DECISIONS_SHA256 = "0a502266af9d2f1f5be8ecb23cbcba3c8b783d7c3fb71ebc4dfa6c5f2c063f4f"
 OWNER_DECISIONS_PATH = ROOT / "docs" / "decisions" / "OWNER_DECISIONS.md"
 
 # The price table is the consensus cost denominator: every validator prices
@@ -609,6 +627,15 @@ def check_pinned_arena_grader(errors: list[str]) -> None:
         errors.append(
             f"fugal_subnet/graders_arena.py: v5 grader hash {actual[:16]}... does not match "
             f"the pin {ARENA_GRADER_SHA256[:16]}... — a v5 grader change is a consensus break")
+
+
+def check_pinned_v6_grader(errors: list[str]) -> None:
+    path = ROOT / "fugal_subnet" / "graders_v6.py"
+    actual = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    if actual != V6_GRADER_SHA256:
+        errors.append(
+            f"fugal_subnet/graders_v6.py: v6 grader hash {actual[:16]}... does not match "
+            f"the pin {V6_GRADER_SHA256[:16]}... — a v6 grader change is a consensus break")
 
 
 def check_pool_v5_data_pinned(errors: list[str]) -> None:
@@ -1833,6 +1860,99 @@ def check_upstream_is_inside_the_measurement(errors: list[str]) -> None:
             )
 
 
+# Protocol v6 (D31): the one second service a compose may run, and its exact shape. The
+# miner's train.py runs in it, so it gets nothing the miner holds: its own user, no
+# network, a read-only root, no capabilities, no new privileges, the runtime's default
+# seccomp profile, CPU / memory / process limits, and one mount, the staging tmpfs it
+# shares with the miner. Every other key a compose service can carry is refused, so a
+# looser trainer (a socket, a wallet path, a key, a port, a host namespace) fails here.
+TRAINER_SERVICE = "trainer"
+TRAINER_USER = "10002:10002"
+TRAINER_STAGING = "/staging"
+TRAINER_ENTRYPOINT = ["/app/.venv/bin/python", "-m", "fugal_subnet.tee.trainer", "--serve",
+                      "--staging", TRAINER_STAGING]
+TRAINER_KEYS = frozenset({"image", "restart", "user", "network_mode", "read_only", "cap_drop",
+                          "security_opt", "mem_limit", "cpus", "pids_limit", "volumes",
+                          "entrypoint"})
+TRAINER_STAGING_OPTS = re.compile(r"size=[1-9][0-9]{0,5}[kmg],uid=10001,gid=10002,mode=0750")
+
+
+def trainer_service_problems(compose_text: str) -> list[str]:
+    """Why a compose's services are not exactly the miner plus, optionally, the v6 trainer
+    in its sealed shape; [] when they are."""
+    import yaml
+
+    try:
+        doc = yaml.safe_load(compose_text)
+    except yaml.YAMLError as e:
+        return [f"not YAML ({type(e).__name__})"]
+    services = (doc or {}).get("services") if isinstance(doc, dict) else None
+    if not isinstance(services, dict) or "miner" not in services:
+        return ["no miner service"]
+    out = [f"service {name!r} is not allowed (only miner and {TRAINER_SERVICE})"
+           for name in sorted(set(services) - {"miner", TRAINER_SERVICE})]
+    t = services.get(TRAINER_SERVICE)
+    if t is None:
+        return out
+    if not isinstance(t, dict):
+        return out + ["the trainer service is not a mapping"]
+    out += [f"trainer: key {k!r} is not allowed" for k in sorted(set(t) - TRAINER_KEYS)]
+    miner = services["miner"] if isinstance(services["miner"], dict) else {}
+    image = t.get("image")
+    if not isinstance(image, str) or "@sha256:" not in image or image != miner.get("image"):
+        out.append("trainer: image must be the miner's image, by digest")
+    want = {"user": TRAINER_USER, "network_mode": "none", "read_only": True,
+            "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+            "entrypoint": TRAINER_ENTRYPOINT}
+    for k, v in want.items():
+        if t.get(k) != v:
+            out.append(f"trainer: {k} must be {v!r}")
+    for k in ("mem_limit", "cpus", "pids_limit"):
+        v = t.get(k)
+        if v is None or isinstance(v, bool) or str(v).strip() in ("", "0", "-1"):
+            out.append(f"trainer: {k} must be set to a positive limit")
+    vols = t.get("volumes")
+    if not isinstance(vols, list) or len(vols) != 1 or not isinstance(vols[0], str):
+        out.append(f"trainer: exactly one volume, the staging tmpfs at {TRAINER_STAGING}")
+        return out
+    name, _, target = vols[0].partition(":")
+    if target != TRAINER_STAGING or name.startswith(("/", ".", "~")):
+        out.append(f"trainer: its one volume is a named volume at {TRAINER_STAGING}, read-write")
+        return out
+    top = (doc.get("volumes") or {}).get(name)
+    opts = (top or {}).get("driver_opts") if isinstance(top, dict) else None
+    if (not isinstance(opts, dict) or opts.get("type") != "tmpfs" or opts.get("device") != "tmpfs"
+            or not TRAINER_STAGING_OPTS.fullmatch(str(opts.get("o", "")))
+            or set(top) - {"driver", "driver_opts"} or top.get("driver", "local") != "local"):
+        out.append(f"trainer: volume {name!r} must be a local tmpfs volume owned by the miner "
+                   "(uid=10001,gid=10002,mode=0750)")
+    users = [s for s, spec in services.items() if isinstance(spec, dict)
+             and any(isinstance(v, str) and v.partition(":")[0] == name
+                     for v in spec.get("volumes") or [])]
+    if sorted(users) != sorted({"miner", TRAINER_SERVICE}):
+        out.append(f"trainer: volume {name!r} is shared by exactly the miner and the trainer")
+    return out
+
+
+def check_trainer_service(errors: list[str], root: Path | None = None) -> None:
+    """Every compose, live and frozen, runs the miner and at most one more service: the
+    protocol v6 trainer, exactly as TRAINER_* describe it (I8)."""
+    import json
+
+    root = ROOT if root is None else Path(root)
+    dstack = root / "deploy" / "dstack"
+    texts = [(p.relative_to(root), p.read_text(encoding="utf-8"))
+             for p in sorted(dstack.glob("docker-compose*.yaml"))]
+    for p in sorted(dstack.glob("app-compose*.json")):
+        try:
+            texts.append((p.relative_to(root), json.loads(p.read_text(encoding="utf-8"))
+                          .get("docker_compose_file", "")))
+        except ValueError:
+            continue    # reported by check_upstream_is_inside_the_measurement
+    for rel, text in texts:
+        errors.extend(f"{rel}: {why} (I8)" for why in trainer_service_problems(text))
+
+
 def check_live_composes_are_frozen(errors: list[str], root: Path | None = None) -> None:
     """Each live compose (deploy/dstack/docker-compose*.yaml) must be, byte for
     byte, the `docker_compose_file` of some frozen app-compose*.json.
@@ -1927,6 +2047,8 @@ MINER_COMPOSE_BLOCKS = (
     ("FUGAL_V5_4_BLOCK", "FINNEY_V5_4_BLOCK"),
     # v0.16.0: the TD keys v5.5's answer budget (2048) and head backbones on this block.
     ("FUGAL_V5_5_BLOCK", "FINNEY_V5_5_BLOCK"),
+    # protocol v6: the miner runs the v6 epoch from this block (unset while finney compiles none)
+    ("FUGAL_V6_ACTIVATION_BLOCK", "FINNEY_V6_ACTIVATION_BLOCK"),
 )
 
 
@@ -2278,10 +2400,13 @@ def check_every_env_constant_classified(errors: list[str]) -> None:
         # name is classified by the union, so it is in exactly one class.
         "CONSENSUS_ENV_INPUTS": set(config.CONSENSUS_ENV_INPUTS)
         | set(getattr(config, "CONSENSUS_ENV_INPUTS_V5", ()))
+        # Protocol v6's are in lists of their own too (kept out of the v5 digest).
+        | set(getattr(config, "CONSENSUS_ENV_INPUTS_V6", ()))
         # Mechanism 1's are in a list of their own, in no digest of mechanism 0's.
         | set(getattr(config, "CONSENSUS_ENV_INPUTS_MECH1", ())),
         "OPERATIONAL_ENV_VARS": set(config.OPERATIONAL_ENV_VARS)
         | set(getattr(config, "OPERATIONAL_ENV_VARS_V5", ()))
+        | set(getattr(config, "OPERATIONAL_ENV_VARS_V6", ()))
         # and so are its operational ones.
         | set(getattr(config, "OPERATIONAL_ENV_VARS_MECH1", ())),
     }
@@ -2372,10 +2497,20 @@ MECH1_ENV_LISTS = ("CONSENSUS_ENV_INPUTS_MECH1", "OPERATIONAL_ENV_VARS_MECH1")
 # The lists a mechanism-0 digest covers (the v4 and v5 sections, and the
 # consensus variables themselves).
 _MECH0_ENV_LISTS = ("CONSENSUS_ENV_VARS", "CONSENSUS_ENV_INPUTS", "OPERATIONAL_ENV_VARS",
-                    "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5")
+                    "CONSENSUS_ENV_INPUTS_V5", "OPERATIONAL_ENV_VARS_V5",
+                    # protocol v6's (mechanism 0; its own digest section when wired in)
+                    "CONSENSUS_ENV_INPUTS_V6", "OPERATIONAL_ENV_VARS_V6")
 # The router's own end-of-epoch calls: none may follow the mechanism-1 step.
 _ROUTER_EPOCH_CALLS = ("set_weights_with_retry", "_burn_epoch_weights", "save_state",
                        "write_epoch_log", "reveal_epoch", "publish_due_reveals")
+
+
+def _on_the_path(stmts):
+    """The statements of `stmts` that a later sibling runs after: a branch that always ends
+    in `continue` (the protocol v6 epoch, which completes inside its own `if`) leaves the
+    iteration, so nothing in it comes before the statements that follow it."""
+    return [s for s in stmts if not (isinstance(s, ast.If) and s.body and not s.orelse
+                                     and isinstance(s.body[-1], ast.Continue))]
 
 
 def _mech1_imports(tree: ast.AST) -> list[int]:
@@ -2421,9 +2556,10 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
        to its own list instead, MECH1_RELAY_MAY_IMPORT plus its own modules:
        the validator's side of the package and the relay import nothing of
        each other.
-    3. `main` calls `_inference_step` at exactly four places: after
-       `save_state` and the router's weights on the two paths where the
-       router's epoch completes, with nothing of the router's after it; once
+    3. `main` calls `_inference_step` at exactly these places: after
+       `save_state` and the router's weights on the three paths where the
+       router's epoch completes (scored, no proof, and a protocol v6 epoch),
+       with nothing of the router's after it; once
        outside the epoch's `try`, under `_inference_due_after_failure`; and
        once in the loop's wait for the next epoch (the `if epoch_index is
        None` branch, before anything of the router's), under
@@ -2589,7 +2725,8 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                         if not (field == "body" and len(stmts) == 1):
                             errors.append(f"neurons/validator.py:{stmt.lineno} the early "
                                           "mechanism-1 step must be alone in `if mech1_early:`")
-                        if not any(_calls_name(s, "set_weights_with_retry") for s in lst[:j]):
+                        if not any(_calls_name(s, "set_weights_with_retry")
+                                   for s in _on_the_path(lst[:j])):
                             errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
                                           "step runs before the router's weights are submitted")
                     elif direct:
@@ -2598,6 +2735,7 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                         if mech1_early_test(child) == "deferred" and field == "body":
                             lst, j = where[id(child)]
                             before, after = lst[:j], lst[j + 1:]
+                        before = _on_the_path(before)
                         if not any(_calls_name(s, "save_state") for s in before):
                             errors.append(f"neurons/validator.py:{stmt.lineno} the mechanism-1 "
                                           "step runs before the router's epoch is saved")
@@ -2610,12 +2748,13 @@ def check_mechanism_1_isolated(errors: list[str], root: Path | None = None) -> N
                                 if _calls_name(s, name):
                                     errors.append(f"neurons/validator.py:{s.lineno} {name} runs "
                                                   "after the mechanism-1 step in the same epoch")
-    if (committed, failed, waiting, early) != (2, 1, 1, 1):
+    if (committed, failed, waiting, early) != (3, 1, 1, 1):
         errors.append(f"neurons/validator.py: main calls _inference_step at {committed} committed "
                       f"end(s) of the epoch, {failed} failed one(s), {waiting} wait(s) and "
-                      f"{early} early one(s); it must be 2, 1, 1 and 1 (the scored end, the "
-                      "no-proof end, after a failed epoch, asked again from the wait for the "
-                      "next epoch, and before a v5 spec's wait for the next boundary)")
+                      f"{early} early one(s); it must be 3, 1, 1 and 1 (the scored end, the "
+                      "no-proof end, the protocol v6 end, after a failed epoch, asked again "
+                      "from the wait for the next epoch, and before a v5 spec's wait for the "
+                      "next boundary)")
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and getattr(n.func, "id", "") == "_inference_step"]
     total = len(calls)
@@ -3189,7 +3328,8 @@ def v4_release_blockers(root: Path | None = None, cfg=None, *, signers: bytes | 
             earlier = getattr(cfg, finney_name, None)
             # Only earlier protocols' blocks must precede v4's (v5's, its commit fix and
             # v5.1/v5.1.1's come after).
-            if not finney_name.startswith(("FINNEY_V4_ACTIVATION_BLOCK", "FINNEY_V5_")) \
+            if not finney_name.startswith(("FINNEY_V4_ACTIVATION_BLOCK", "FINNEY_V5_",
+                                           "FINNEY_V6_")) \
                     and earlier is not None and int(block) <= int(earlier):
                 out.append(f"block: FINNEY_V4_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
@@ -3440,11 +3580,12 @@ def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
             # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0;
-            # v5.3: v0.14.0; v5.4: v0.15.0; v5.5: v0.16.0) come after v5's.
+            # v5.3: v0.14.0; v5.4: v0.15.0; v5.5: v0.16.0) and v6 (v0.17.0) come after v5's.
             if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
                                    "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK",
                                    "FINNEY_V5_2_BLOCK", "FINNEY_V5_3_BLOCK",
-                                   "FINNEY_V5_4_BLOCK", "FINNEY_V5_5_BLOCK") \
+                                   "FINNEY_V5_4_BLOCK", "FINNEY_V5_5_BLOCK",
+                                   "FINNEY_V6_ACTIVATION_BLOCK") \
                     and earlier is not None and block <= int(earlier):
                 out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
@@ -3532,6 +3673,7 @@ def main(argv: list[str] | None = None) -> None:
     check_pinned_system_prompt_v3(errors)
     check_pool_v3_data_pinned(errors)
     check_pinned_arena_grader(errors)
+    check_pinned_v6_grader(errors)
     check_pool_v5_data_pinned(errors)
     check_owner_decisions(errors)
     check_routing_data_mirrors_data(errors)
@@ -3556,6 +3698,7 @@ def main(argv: list[str] | None = None) -> None:
     check_tee_safety(errors)
     check_upstream_is_inside_the_measurement(errors)
     check_live_requires_app_identity(errors)
+    check_trainer_service(errors)
     check_live_composes_are_frozen(errors if args.release else launch_gate)
     check_release_composes_target_v2(errors if args.release else launch_gate)
     check_finney_compose_carries_compiled_blocks(errors)

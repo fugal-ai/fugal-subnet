@@ -29,6 +29,10 @@ three wrong on every release (memory: validator upgrade friction, 2026-11-17).
    names in FUGAL_TEE_MEASUREMENTS are not cut. With no v5.2 block every
    epoch gets the startup set itself.
 
+   Protocol v6: the v6 runner scores only v6 epochs, so it keeps only the
+   code's entries whose frozen compose sets FUGAL_V6_ACTIVATION_BLOCK to the
+   v6 block and runs the trainer service (`before_v6_only`).
+
 2. The pinned embeddings file is fetched at startup when it is missing or
    wrong, and verified against the pin before it replaces anything.
 
@@ -266,6 +270,85 @@ def before_v5_5_only(code_entries, v55_block: int | None, root: str | None = Non
     marks = _v5_2_marks(v55_block, root, V5_5_COMPOSE_VARIABLE)
     return {entry: name for entry, name in code_entries
             if not marks.get(_compose_half(entry), ("", False))[1]}
+
+
+# Protocol v6: the variable that marks a frozen compose as built for v6, and the service a v6
+# compose runs beside the miner (in-box training, D31). An image from before v6 cannot answer a
+# v6 plan or train in a sealed trainer, so the v6 runner, which scores only v6 epochs, accepts
+# from the code only the entries whose compose sets FUGAL_V6_ACTIVATION_BLOCK to the v6 block
+# and runs the trainer service.
+V6_COMPOSE_VARIABLE = "FUGAL_V6_ACTIVATION_BLOCK"
+V6_TRAINER_SERVICE = "trainer"
+
+_TOP_KEY = re.compile(r"^(?P<key>[A-Za-z0-9_.-]+)\s*:")
+
+
+def compose_services(compose_text: str) -> set[str]:
+    """The service names under a compose's top-level `services:` key (no YAML library: the
+    validator's runtime does not ship one). A key is a service when it sits at the first
+    indentation level inside `services:`."""
+    out: set[str] = set()
+    inside, indent = False, None
+    for line in compose_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        depth = len(line) - len(line.lstrip())
+        if depth == 0:
+            inside = stripped.split("#", 1)[0].rstrip() == "services:"
+            indent = None
+            continue
+        if not inside:
+            continue
+        if indent is None:
+            indent = depth
+        if depth == indent:
+            m = _TOP_KEY.match(stripped)
+            if m:
+                out.add(m.group("key"))
+    return out
+
+
+def _v6_marks(v6_block: int, root: str | None) -> dict[str, tuple[str, bool]]:
+    """{compose hash: (file name, whether it sets FUGAL_V6_ACTIVATION_BLOCK to the block and
+    runs the trainer service)} over both public networks' frozen composes in the checkout."""
+    import json
+
+    root = root or _repo_root()
+    out = {}
+    for net in ("finney", "test"):
+        for compose_hash, name, raw in _frozen_composes(net, root):
+            env = frozen_compose_environment(raw)
+            try:
+                text = json.loads(raw).get("docker_compose_file", "")
+            except (ValueError, AttributeError):
+                text = ""
+            carries = (env.get(V6_COMPOSE_VARIABLE) == str(int(v6_block))
+                       and isinstance(text, str) and V6_TRAINER_SERVICE in compose_services(text))
+            out.setdefault(compose_hash, (name, carries))
+    return out
+
+
+def before_v6_only(code_entries, v6_block: int | None, root: str | None = None
+                   ) -> dict[str, str]:
+    """before_v5_2_only for protocol v6: {entry: frozen file name} of the code's entries whose
+    frozen compose does not both set FUGAL_V6_ACTIVATION_BLOCK to `v6_block` and run the
+    trainer service. A compose hash no frozen compose in the checkout has is cut too. {} when
+    `v6_block` is None."""
+    if v6_block is None:
+        return {}
+    marks = _v6_marks(v6_block, root)
+    return {entry: name for entry, name in code_entries
+            if not marks.get(_compose_half(entry), ("", False))[1]}
+
+
+def v6_approved(entries, code_entries, v6_block: int | None, root: str | None = None
+                ) -> list[str]:
+    """The entries the v6 runner checks proofs against: `entries` (the startup set, in order)
+    without before_v6_only's. Entries the operator names in FUGAL_TEE_MEASUREMENTS are not
+    cut (the environment is the operator's)."""
+    cut = before_v6_only(code_entries, v6_block, root)
+    return [e for e in entries if e not in cut]
 
 
 class ApprovedByEpoch:

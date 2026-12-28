@@ -111,6 +111,20 @@ ALLOWED_FIELDS = frozenset({
     "v4_challenge_usd",
 })
 
+# Protocol v6's fields (tee/v6_options.FIELDS), a list of their own so the v4 allow-list
+# above stays exactly the registered v4 constant: the miner's gateway key (a secret, like
+# openrouter_api_key), its train.py, the published head it trains from, its day-0
+# request and the model entry it proposes. Each optional and checked in full by
+# validate_payload before anything is kept; tests/test_provision_schema.py reads this
+# literal too.
+V6_FIELDS = frozenset({
+    "fugal_api_key",
+    "v6_train_py_b64",
+    "v6_init_head_sha256",
+    "v6_day0",
+    "v6_propose",
+})
+
 # Fields an earlier v4 build took and the final one does not, each with what
 # replaced it: a push still carrying one is refused with that reason (the
 # operator's tooling is out of date), never silently ignored.
@@ -159,13 +173,13 @@ def validate_payload(payload: dict) -> dict[str, str]:
             "refusing removed provisioning field(s): "
             + "; ".join(f"{name} is no longer an option, {REMOVED_FIELDS[name]}"
                         for name in removed))
-    unknown = set(payload) - ALLOWED_FIELDS
+    unknown = set(payload) - ALLOWED_FIELDS - V6_FIELDS
     if unknown:
         # Names only. A rejected field's VALUE never reaches a log, because the
         # most likely unknown field is a secret someone added by mistake.
         raise ProvisionError(
             f"refusing unknown provisioning field(s): {sorted(unknown)}. "
-            f"Allowed: {sorted(ALLOWED_FIELDS)}. Adding one is a consensus "
+            f"Allowed: {sorted(ALLOWED_FIELDS | V6_FIELDS)}. Adding one is a consensus "
             f"review — see fugal_subnet/tee/provision.py."
         )
     for name, value in payload.items():
@@ -180,6 +194,13 @@ def validate_payload(payload: dict) -> dict[str, str]:
             v4_options.check_pushed(payload)
         except v4_options.OptionRefused as e:
             raise ProvisionError(f"refusing a protocol v4 option: {e}") from None
+    from fugal_subnet.tee import v6_options
+
+    if any(name in v6_options.FIELDS for name in payload):
+        try:
+            v6_options.check_pushed(payload)
+        except v6_options.OptionRefused as e:
+            raise ProvisionError(f"refusing a protocol v6 field: {e}") from None
     return dict(payload)
 
 
@@ -430,7 +451,7 @@ class ProvisionStore:
         logger.info("provisioned with fields: %s", sorted(self._values))
 
     def get(self, field: str) -> str:
-        if field not in ALLOWED_FIELDS:
+        if field not in ALLOWED_FIELDS and field not in V6_FIELDS:
             raise ProvisionError(f"{field!r} is not a provisioning field")
         return self._values.get(field, "")
 

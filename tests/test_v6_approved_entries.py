@@ -101,3 +101,20 @@ def test_the_validator_hands_the_v6_runner_the_cut_set():
     assert "v6_approved(" in body and "approved=approved" in body
     assert "approved=_c.TEE_APPROVED_MEASUREMENTS" not in body
     assert "code_entries=code_entries" in src
+
+
+def test_v6_bucket_on_a_follower_falls_back_to_the_public_reveal_bucket(monkeypatch):
+    import types
+
+    from fugal_subnet import config as cfg
+    from fugal_subnet import reveal_sync
+    from neurons import validator as v
+    monkeypatch.setattr(cfg, "REVEAL_BUCKET", "")
+    monkeypatch.setattr(cfg, "REFERENCE_BUCKET", "")
+    follower = types.SimpleNamespace(root=False)
+    assert v._v6_bucket(follower, on_finney=True) == reveal_sync.FINNEY_REFERENCE_BUCKET
+    assert v._v6_bucket(follower, on_finney=False) == ""
+    monkeypatch.setattr(cfg, "REFERENCE_BUCKET", "mirror-bucket")
+    assert v._v6_bucket(follower, on_finney=True) == "mirror-bucket"
+    monkeypatch.setattr(cfg, "REVEAL_BUCKET", "root-bucket")
+    assert v._v6_bucket(types.SimpleNamespace(root=True), on_finney=True) == "root-bucket"

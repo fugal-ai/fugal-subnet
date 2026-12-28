@@ -84,6 +84,9 @@ services:
       # Protocol v6: FUGAL_V6_ACTIVATION_BLOCK goes under this line when a release
       # compiles FINNEY_V6_ACTIVATION_BLOCK (scripts/set_v6_activation_block.py); until then
       # finney runs no v6 and the line is absent.
+      # Where the v6 miner reads the root's public plans, releases and the D28 dataset
+      # (the reveal bucket). Not a consensus input: every byte read is checked by hash.
+      - FUGAL_REFERENCE_BUCKET=fugal-reveals
       - FUGAL_EMBEDDING_CACHE=/app/results/embeddings
       # The v2 pool after its first manifest-verified load, so a restart does not
       # need Hugging Face. Verified on every read; rebuilt if it fails.

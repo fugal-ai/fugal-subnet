@@ -3328,7 +3328,8 @@ def v4_release_blockers(root: Path | None = None, cfg=None, *, signers: bytes | 
             earlier = getattr(cfg, finney_name, None)
             # Only earlier protocols' blocks must precede v4's (v5's, its commit fix and
             # v5.1/v5.1.1's come after).
-            if not finney_name.startswith(("FINNEY_V4_ACTIVATION_BLOCK", "FINNEY_V5_")) \
+            if not finney_name.startswith(("FINNEY_V4_ACTIVATION_BLOCK", "FINNEY_V5_",
+                                           "FINNEY_V6_")) \
                     and earlier is not None and int(block) <= int(earlier):
                 out.append(f"block: FINNEY_V4_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")
@@ -3579,11 +3580,12 @@ def v5_release_blockers(root: Path | None = None, cfg=None, *, probe=None,
                 | {"FINNEY_V2_ACTIVATION_BLOCK"}):
             earlier = getattr(cfg, finney_name, None)
             # Later v5 switches (the commit fix, v5.1, v5.1.1: v0.12.0; v5.2: v0.13.0;
-            # v5.3: v0.14.0; v5.4: v0.15.0; v5.5: v0.16.0) come after v5's.
+            # v5.3: v0.14.0; v5.4: v0.15.0; v5.5: v0.16.0) and v6 (v0.17.0) come after v5's.
             if finney_name not in ("FINNEY_V5_ACTIVATION_BLOCK", "FINNEY_V5_COMMIT_FIX_BLOCK",
                                    "FINNEY_V5_1_BLOCK", "FINNEY_V5_1_1_BLOCK",
                                    "FINNEY_V5_2_BLOCK", "FINNEY_V5_3_BLOCK",
-                                   "FINNEY_V5_4_BLOCK", "FINNEY_V5_5_BLOCK") \
+                                   "FINNEY_V5_4_BLOCK", "FINNEY_V5_5_BLOCK",
+                                   "FINNEY_V6_ACTIVATION_BLOCK") \
                     and earlier is not None and block <= int(earlier):
                 out.append(f"block: FINNEY_V5_ACTIVATION_BLOCK={block} is not after "
                            f"{finney_name}={earlier}")

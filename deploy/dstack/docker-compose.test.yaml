@@ -32,7 +32,7 @@
 # kept in the frozen app-compose files beside this one.
 services:
   miner:
-    image: ghcr.io/fugal-ai/fugal-miner@sha256:b30c712a3e139f5391608ed4359f011e9c454f0e0ab02723d3970347dce707b8
+    image: ghcr.io/fugal-ai/fugal-miner@sha256:690206ddfa35605a1ed1deb932c859bc7dc999cb54dfc176f39f6cdd79fe96ed
     restart: unless-stopped
     ports:
       - "8091:8091"   # axon: validators reach the miner here (open to the world)
@@ -100,7 +100,7 @@ services:
   # tmpfs it shares with the miner: inputs in, head.npz out (fugal_subnet/tee/trainer.py).
   # scripts/check_safety_invariants.py accepts exactly this service.
   trainer:
-    image: ghcr.io/fugal-ai/fugal-miner@sha256:b30c712a3e139f5391608ed4359f011e9c454f0e0ab02723d3970347dce707b8
+    image: ghcr.io/fugal-ai/fugal-miner@sha256:690206ddfa35605a1ed1deb932c859bc7dc999cb54dfc176f39f6cdd79fe96ed
     restart: unless-stopped
     user: "10002:10002"
     network_mode: none

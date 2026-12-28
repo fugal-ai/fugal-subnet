@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.17.4] - 2026-12-31 (validator-v0.17.4)
+
+Validator fixes for protocol v6 epochs. Miners change nothing (same image and compose, image-v2026.12.27b);
+consensus rules are unchanged.
+- Backbone: the validator downloads only the backbone's pinned files, and a hub snapshot that already holds
+  files the text model never loads (an earlier download of the whole repository) loads from a folder of the
+  pinned files alone, beside the cached snapshot. Nothing in the cache is deleted and no manual cleanup is
+  needed; every pinned file is still hash-checked before it loads. Before this, the embedding check could not
+  load the backbone and the validator refused every v6 epoch.
+- Embedding check: after a backbone load that failed, the next epoch loads it again (it stayed broken until
+  the validator restarted).
+- Root: the first v6 plan is built inside the last v5 epoch, after its weights and before the steps that wait
+  for the next boundary, so it is committed in time; and a root restarted after scoring an epoch still builds
+  the next epoch's plan at its cutoff (that epoch was void).
+
 ## [0.17.3] - 2026-12-29 (validator-v0.17.3, inference relay image 4)
 
 **Validators approve relay image 4 beside image 3; mechanism 0 and its miner image are unchanged

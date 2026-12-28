@@ -917,6 +917,34 @@ class ValidatorV6:
         """Whether the cutoff of the plan after `epoch_index` has been reached."""
         return int(block) >= P.cutoff_block(int(epoch_index) + 1, self.blocks_per_epoch)
 
+    def cutoff_block_of(self, epoch: int) -> int:
+        return P.cutoff_block(int(epoch), self.blocks_per_epoch)
+
+    def plan_committed(self, epoch: int) -> bool:
+        """Whether the root's commitment already names a plan for `epoch`: the field this
+        process committed, else the chain's commitment now."""
+        if P.parse_plan_field(self._plan_field, int(epoch)) is not None:
+            return True
+        fields = self._fields_at(int(self.subtensor.get_current_block()))
+        return root_plan_field(fields, self.root_hotkey, int(epoch)) is not None
+
+    def plan_due_at_start(self, block: int) -> int | None:
+        """The root, starting at `block`: the epoch whose next plan is still to be built (the
+        value the epoch loop holds as `v6_plan_due`), or None. The next epoch is a v6 epoch,
+        its boundary is still ahead by more than the commit slack, and no plan for it is
+        committed: a root restarted after scoring an epoch still builds the next plan."""
+        if not self.is_root:
+            return None
+        epoch = int(block) // self.blocks_per_epoch
+        nxt = epoch + 1
+        if not self.active(nxt):
+            return None
+        if int(block) >= nxt * self.blocks_per_epoch - P.commit_blocks(self.blocks_per_epoch):
+            return None
+        if self.plan_committed(nxt):
+            return None
+        return epoch
+
     def next_plan(self, epoch_index: int, *, copy_state=None):
         """The root, after scoring `epoch_index`: the plan of epoch_index + 1 at its cutoff,
         its ring THE RING of the saved state (node.ring_for). Nothing on a follower. A plan
@@ -938,6 +966,9 @@ class ValidatorV6:
 
         if self.batch is None:
             logger.error("v6: the root has no batch (FUGAL_V6_BATCH_DIR): no plan for %d", epoch)
+            return None
+        if P.parse_plan_field(self._plan_field, int(epoch)) is not None:
+            logger.info("v6: the plan of %d is already committed", epoch)
             return None
         self.copy_state = copy_state if copy_state is not None else self.copy_state
         block = P.cutoff_block(epoch, self.blocks_per_epoch)

@@ -450,15 +450,17 @@ def check_embeddings(sample: Sequence[Released],
 
 def cpu_embedder(directory=None) -> Callable[[Mapping], np.ndarray]:
     """The CPU embedding of a row: the pinned tokenizer and backbone over the router window
-    (router_input.encode, backbone.embed_ids). Loads the backbone on first use."""
+    (router_input.encode, backbone.embed_ids). Loads the backbone on first use; a load that
+    fails holds nothing, so the next call loads again."""
     from fugal_subnet.v6 import backbone, router_input
 
     state: dict = {}
 
     def compute(row: Mapping) -> np.ndarray:
-        if not state:
-            state["tok"] = backbone.load_tokenizer(directory)
-            state["model"] = backbone.load_model(directory)
+        if "model" not in state:
+            tok = backbone.load_tokenizer(directory)
+            model = backbone.load_model(directory)
+            state.update(tok=tok, model=model)
         ids, _n = router_input.encode(dict(row), state["tok"])
         return backbone.embed_ids(state["model"], ids)
 

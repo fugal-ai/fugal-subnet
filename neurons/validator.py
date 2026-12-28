@@ -1597,7 +1597,8 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     v6_runner = (_v6_setup(subtensor=subtensor, wallet=wallet, netuid=netuid,
                            dendrite=dendrite, role=role, root_hotkey=root_hotkey,
                            uploader=reveal_uploader, blocks_per_epoch=blocks_per_epoch,
-                           v6_block=v6_block, live=live, code_entries=code_entries)
+                           v6_block=v6_block, live=live, code_entries=code_entries,
+                           on_finney=on_finney)
                  if v6_block is not None else None)
     # The protocol schedule (docs/decisions/SIGNED_SCHEDULE.md): None until a
     # release compiles its start block for this chain (finney: none yet).
@@ -4447,7 +4448,7 @@ def _v4_head_publication(netuid: int):
 
 
 def _v6_setup(*, subtensor, wallet, netuid, dendrite, role, root_hotkey, uploader,
-              blocks_per_epoch, v6_block, live, code_entries=()):
+              blocks_per_epoch, v6_block, live, code_entries=(), on_finney: bool = False):
     """This validator's v6 runner (fugal_subnet/v6/wiring.ValidatorV6), from the release's
     configuration: the root builds plans from its private batch; every validator scores.
     It scores only v6 epochs, so of the entries the code approved (`code_entries`) it keeps
@@ -4469,12 +4470,23 @@ def _v6_setup(*, subtensor, wallet, netuid, dendrite, role, root_hotkey, uploade
     return wiring.build_validator(
         subtensor=subtensor, wallet=wallet, netuid=netuid, dendrite=dendrite,
         root=bool(role is not None and role.root), root_hotkey=root_hotkey or "",
-        reveal_bucket=_c.REVEAL_BUCKET, uploader=uploader, state_path=STATE_PATH,
+        reveal_bucket=_v6_bucket(role, on_finney=on_finney), uploader=uploader, state_path=STATE_PATH,
         epoch_dir=_dir, blocks_per_epoch=blocks_per_epoch, v6_block=v6_block,
         approved=approved,
         burn_uid=lambda block, mg: resolve_burn_uid(subtensor, netuid, block, mg, live),
         repo_dir=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         batch_dir=_c.BATCH_DIR_V6)
+
+
+def _v6_bucket(role, *, on_finney: bool) -> str:
+    """The bucket a v6 validator reads the root's plans, releases and reveals from: the root's
+    own reveal bucket on the root; on a follower FUGAL_REFERENCE_BUCKET, else on finney the
+    public reveal bucket (as the v5 reader does)."""
+    from fugal_subnet import config as _c
+    from fugal_subnet import reveal_sync
+    root = role is not None and role.root
+    return ((_c.REVEAL_BUCKET if root else "") or getattr(_c, "REFERENCE_BUCKET", "")
+            or (reveal_sync.FINNEY_REFERENCE_BUCKET if on_finney else ""))
 
 
 def _v5_setup(*, subtensor, netuid: int, role, cfg, on_finney: bool, blocks_per_epoch: int,

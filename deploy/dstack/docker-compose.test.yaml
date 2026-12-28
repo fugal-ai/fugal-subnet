@@ -63,6 +63,9 @@ services:
       - FUGAL_V2_ACTIVATION_BLOCK=8414640
       # Protocol v6: a testnet rehearsal sets FUGAL_V6_ACTIVATION_BLOCK here (the testnet
       # flip block, set on every testnet validator too); none is scheduled.
+      # Where the v6 miner reads the root's public plans, releases and the D28 dataset
+      # (the reveal bucket). Not a consensus input: every byte read is checked by hash.
+      - FUGAL_REFERENCE_BUCKET=fugal-reveals
       - FUGAL_EMBEDDING_CACHE=/app/results/embeddings
       # The v2 pool after its first manifest-verified load, so a restart does not
       # need Hugging Face. Verified on every read; rebuilt if it fails.

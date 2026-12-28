@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.17.2] - 2026-12-27 (validator-v0.17.2, image-v2026.12.27b)
+
+Fix before the v6 block: v6 miners and follower validators had no source for the root's public plans,
+releases and the D28 dataset on finney (the reveal bucket was set only on the root).
+- Miner compose: `FUGAL_REFERENCE_BUCKET=fugal-reveals` (same image digest as image-v2026.12.27; new frozen
+  compose, image-v2026.12.27b). Miners redeploy with the new compose; no new image pull.
+- Validators: a follower reads v6 plans from FUGAL_REFERENCE_BUCKET, else finney's public reveal bucket.
+Thanks to the miner who reported it.
+
 ## [0.17.1] - 2026-12-27 (validator-v0.17.1)
 
 Packaging only: `uv.lock` now records the project's own version, so `uv sync --locked` (the auto-updater

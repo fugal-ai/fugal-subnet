@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [0.17.1] - 2026-12-27 (validator-v0.17.1)
+
+Packaging only: `uv.lock` now records the project's own version, so `uv sync --locked` (the auto-updater
+and the validator guide) installs the release. Code, consensus and the miner image (image-v2026.12.27) are
+unchanged from 0.17.0; validators install 0.17.1 instead of 0.17.0.
+
 ## [0.17.0] - 2026-12-27 (validator-v0.17.0, image-v2026.12.27)
 
 **Protocol v6 for mechanism 0: a chat and agent router.** Activates at block 9,818,640 (epoch e00027274).

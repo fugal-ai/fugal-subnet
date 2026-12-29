@@ -738,7 +738,9 @@ ledger key with the two files' hashes and **one Merkle root per miner**
 
 **The approved relay list.** Relay images are approved by the release itself:
 both GCP bases with the committed relay composes (relay image 3,
-`deploy/relay/app-compose.frozen-2026-12-15-finney.json`, relay 2.0.0). There
+`deploy/relay/app-compose.frozen-2026-12-15-finney.json`, relay 2.0.0, and
+relay image 4, `deploy/relay/app-compose.frozen-2026-12-29-finney.json`, relay
+2.1.0, from the release that adds it). There
 is no variable to set, and on finney `FUGAL_INFERENCE_TEE_MEASUREMENTS` is
 ignored. The validator checks each relay key's attestation itself (Intel DCAP
 and the GCP TPM quote, as for router proofs), so install the `tee` extra as

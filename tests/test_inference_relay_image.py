@@ -273,6 +273,7 @@ def test_no_relay_compose_is_in_the_miners_directory():
         "app-compose.frozen-2026-11-29-finney.json",
         "app-compose.frozen-2026-12-01-finney.json",
         "app-compose.frozen-2026-12-15-finney.json",
+        "app-compose.frozen-2026-12-29-finney.json",
     ], "a frozen relay compose arrives with a release, by the release procedure"
     for path in frozen:
         app = json.loads(path.read_bytes())
@@ -286,8 +287,9 @@ def test_no_relay_compose_is_in_the_miners_directory():
 def test_the_released_relay_images_are_the_measured_ones():
     """Each released image's frozen compose hash and the digest it pins, as
     measured on a live TD: image 1 (inference-image-v2026.11.29, 2026-11-29),
-    image 2 (inference-image-v2026.12.01, 2026-11-30) and image 3 (relay
-    2.0.0, 2026-12-15). The checkout's compose is image 3's."""
+    image 2 (inference-image-v2026.12.01, 2026-11-30), image 3 (relay
+    2.0.0, 2026-12-15) and image 4 (relay 2.1.0, 2026-12-29). The checkout's
+    compose is image 4's."""
     import hashlib
 
     def sha(path):
@@ -303,12 +305,21 @@ def test_the_released_relay_images_are_the_measured_ones():
     assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
             "51b413534edc5bdd58f5826a06a6af75f93d35a3a3b47c27ea360bde8377c47e"
             ) in json.loads(image2.read_bytes())["docker_compose_file"]
-    # Image 3 (relay 2.0.0, built from 339d1e0, measured 2026-12-15): the
-    # checkout's compose.
+    # Image 3 (relay 2.0.0, built from 339d1e0, measured 2026-12-15).
     image3 = DEPLOY / "app-compose.frozen-2026-12-15-finney.json"
     assert sha(image3) == "a4264d9051e413ffa6aca8d2c31f527cfc4fae0985465223b575812b551dd018"
     assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
-            "08e3d9fd1726eacd7bad3d50e7f4303ef607053cd080de70aecb8900390ddd8f") in COMPOSE
+            "08e3d9fd1726eacd7bad3d50e7f4303ef607053cd080de70aecb8900390ddd8f"
+            ) in json.loads(image3.read_bytes())["docker_compose_file"]
+    # Image 4 (relay 2.1.0, built from 8ed72a3, measured 2026-12-29): the
+    # checkout's compose, image 3's with only the digest changed.
+    image4 = DEPLOY / "app-compose.frozen-2026-12-29-finney.json"
+    assert sha(image4) == "bd22606c0fd5443da3f802ed557a659bea40a73677f1980cc194dfef4e75bd0c"
+    assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
+            "1cf684f9dba3546cf298a2147277d2dbd3e1f19c1bdd77e1d817b0a64af75950") in COMPOSE
+    assert image4.read_bytes() == image3.read_bytes().replace(
+        b"08e3d9fd1726eacd7bad3d50e7f4303ef607053cd080de70aecb8900390ddd8f",
+        b"1cf684f9dba3546cf298a2147277d2dbd3e1f19c1bdd77e1d817b0a64af75950")
     # Image 2's upstream list had sha256 c4f2497b...d036, image 3's (relay
     # 2.0) 26a96cf2...f1b8. The checkout's list is relay 2.1's (image 4:
     # SayGM's generateContent entry, reasoning on SayGM and Venice): pinned

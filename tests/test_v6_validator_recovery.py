@@ -317,3 +317,20 @@ def test_the_first_plan_never_takes_the_v5_epoch_down():
             got.update(epoch=epoch, ring=ring)
     validator._v6_first_plan(Ok(), 10, MG(), {1: object(), 0: object()})
     assert got == {"epoch": 10, "ring": [("h0", "c0"), ("h1", "c1")]}
+
+
+def test_the_first_plan_is_due_even_when_the_last_v5_epoch_has_no_valid_proof():
+    """The "no valid proofs" path of a v5 epoch ends the epoch early (continue); the first v6
+    plan is still due, because v6_plan_due is set when the epoch starts, before that path, and
+    the wait builds it at the cutoff (rehearsed on a local chain, 2026-12-28)."""
+    main = _main()
+    (start,) = [n for n in ast.walk(main) if isinstance(n, ast.If)
+                and ast.unparse(n.test) == "v6_first_plan" and any(
+                    "v6_plan_due = epoch_index" in ast.unparse(b) for b in n.body)]
+    (no_proof,) = [n for n in ast.walk(main) if isinstance(n, ast.If)
+                   and ast.unparse(n.test) == "not verified_proofs"]
+    assert isinstance(no_proof.body[-1], ast.Continue)
+    assert start.lineno < no_proof.lineno
+    (wait,) = [n for n in ast.walk(main) if isinstance(n, ast.If)
+               and ast.unparse(n.test).startswith("v6_plan_due is not None and v6_runner.plan_due")]
+    assert "v6_runner.next_plan(v6_plan_due)" in ast.unparse(wait)

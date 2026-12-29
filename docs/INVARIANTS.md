@@ -8309,7 +8309,13 @@ Checks: `tests/test_v6_exam.py` (`test_cells_only_where_picks_differ_plus_bstar_
 - **B\*** is the menu entry with the best mean `u` on the coverage labels of the trailing 40
   epochs, among entries with at least 80 labels; ties to the cheaper, then the id. On day 1
   the window is seeded from the pilot's labels (`data/v6/pilot_labels.json`, sha256 pinned
-  in `PILOT_LABELS_SHA256`); with no pinned file B* waits for 80 labels.
+  in `PILOT_LABELS_SHA256`); with no pinned file B* waits for 80 labels. From v0.17.4 the
+  pilot's labels are a fixed base: every plan reads them from the pinned file and counts
+  them beside the window's live labels (once, also while their seed rows are still in the
+  window), so they never age out. When no entry qualifies, the B* of the node's newest spec
+  stays if it is still on the next menu, else there is no B*. Both come from the pinned file
+  and the committed plans, so the root and every follower compute the same B*
+  (`tests/test_v6_bstar_continuity.py`).
 
 Checks: `tests/test_v6_seat.py` (`test_a_holder_whose_owner_did_not_serve_keeps_the_seat_unpaid`,
 `test_an_empty_seat_is_filled_by_the_pay_test_on_one_epoch`,

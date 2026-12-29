@@ -1,4 +1,4 @@
-"""Protocol v6 validator fixes of v0.17.3 (live from 2026-12-28):
+"""Protocol v6 validator fixes of v0.17.4 (written 2026-12-28 for 0.17.3, released in 0.17.4):
 
 1. A hub snapshot holding files the text model never loads (a whole-repository download)
    still loads: the backbone is read from a directory of its pinned files alone.

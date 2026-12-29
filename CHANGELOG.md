@@ -4,8 +4,21 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [0.17.4] - 2026-12-31 (validator-v0.17.4)
 
-Validator fixes for protocol v6 epochs. Miners change nothing (same image and compose, image-v2026.12.27b);
-consensus rules are unchanged.
+**B\* no longer lapses, and the v6 validator fixes written for 0.17.3.** Validators upgrade; miners change nothing
+(same image and compose, image-v2026.12.27b). Followers score on the root's committed plan either way; until a
+follower upgrades, its logged plan audit reports a different B\*.
+
+B\* (the best single menu entry, the bar every head is paid against):
+- The pilot's labels (`data/v6/pilot_labels.json`, sha256 pinned) are now a fixed base of B\*'s count: every plan
+  reads them from the pinned file and counts them beside the trailing 40 epochs of live coverage labels (once, also
+  while the seed rows are still in the window). Before this they left the window 40 epochs after activation; live
+  coverage adds only a few labels per entry per epoch, so no entry reached 80 labels, B\* was empty, no seat could
+  fill and every share burned.
+- When no entry qualifies, the B\* of the previous plan stays while it is on the next menu (else there is no B\*,
+  as before). The previous plan's B\* is read from the specs every validator holds, so followers compute the same.
+- Nothing in the saved validator state changes form; the first plan after the upgrade names a B\* again.
+
+The validator fixes below were written for 0.17.3 (2026-12-28) and ship here:
 - Backbone: the validator downloads only the backbone's pinned files, and a hub snapshot that already holds
   files the text model never loads (an earlier download of the whole repository) loads from a folder of the
   pinned files alone, beside the cached snapshot. Nothing in the cache is deleted and no manual cleanup is

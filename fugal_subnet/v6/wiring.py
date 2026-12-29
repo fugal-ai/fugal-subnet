@@ -424,6 +424,13 @@ class ValidatorV6:
     _plan_field: str = ""
     pending: tuple = ((), ())
     last_result: object = None
+    _bstar_base: object = None                       # seat.Coverage, read once
+
+    def bstar_base(self):
+        """B*'s fixed base: the pinned pilot labels (node.bstar_base), read once."""
+        if self._bstar_base is None:
+            self._bstar_base = N.bstar_base(self.first_epoch, self.repo_dir)
+        return self._bstar_base
 
     @property
     def first_epoch(self) -> int:
@@ -795,7 +802,8 @@ class ValidatorV6:
             read = self.cutoff_read(epoch_index)
             self.observe_copies(read)
             self.fetch_heads(read)
-            diffs = N.audit(state, self, int(epoch_index), batch_count=table.manifest.count)
+            diffs = N.audit(state, self, int(epoch_index), batch_count=table.manifest.count,
+                            bstar_base=self.bstar_base())
         except Exception as e:  # noqa: BLE001 - an audit failure is logged, never fatal
             diffs = [f"the audit could not run ({type(e).__name__}: {e})"]
         path = self.state_path + ".audit.jsonl"
@@ -982,7 +990,7 @@ class ValidatorV6:
         self.fetch_heads(read)
         state = self._state()
         built = N.cutoff(state, self, int(epoch), ring, batch_id=self.batch.batch_id,
-                         batch_count=self.batch.count)
+                         batch_count=self.batch.count, bstar_base=self.bstar_base())
         late = int(self.subtensor.get_current_block()) >= int(epoch) * self.blocks_per_epoch
         logger.info("v6: plan of %d %s (%s): %d exam questions, B* %s", epoch,
                     "committed LATE (the epoch is void)" if late else "committed",

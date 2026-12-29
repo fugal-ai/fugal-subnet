@@ -269,6 +269,10 @@ class PlanInputs:
     # cutoff's hash becomes its key) and how many of its rows earlier plans released.
     batch_key: str = ""
     cursor: int = 0
+    # B* (seat.bstar): the pilot's labels as a fixed base (seat.seeded_coverage of the pinned
+    # file; empty with none pinned) and the B* of the last plan's spec (the node's state).
+    bstar_base: S.Coverage = S.Coverage()
+    previous_bstar: str = ""
 
     def key_and_cursor(self, read: CutoffRead) -> tuple[str, int]:
         if not self.batch_key:
@@ -336,7 +340,8 @@ def build(read: CutoffRead, inp: PlanInputs, heads: Sequence[HeadInfo],
         listing=inp.listing, order_key=read.key(), proposals=props,
         holder_picks=inp.holder_picks, health=inp.health, out_means=inp.out_means))
     menu = step.state
-    bstar = S.bstar(inp.coverage, menu.ids(), epoch - 1)
+    bstar = S.bstar(inp.coverage, menu.ids(), epoch - 1, base=inp.bstar_base,
+                    previous=inp.previous_bstar)
     ring = tuple(sorted(inp.ring))
     bkey, cursor = inp.key_and_cursor(read)
     if release_rows is None:

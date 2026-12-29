@@ -403,21 +403,27 @@ per boot" in Step 3).
 A new hotkey does not get unlimited traffic on its first day. The gateway
 gives each hotkey a **tier**, and the tier rises with the hotkey's **credited
 answers**. A tier caps two things for the hotkey, over all its workers: the
-requests the gateway has in flight to it at once, and the buyer dollars
-collected on its answers in one ledger epoch. When the dollar cap is reached,
-the hotkey's routes are left out until the next epoch.
+requests the gateway has in flight to it at once, and, if the tier sets one,
+the buyer dollars collected on its answers in one ledger epoch. When a dollar
+cap is reached, the hotkey's routes are left out until the next epoch.
 
-The tiers are a gateway setting, not part of this repository. In the gateway's
-release `gateway-tdx-v2026.12.23a` (`FUGAL_GATEWAY_MINER_RAMP_TIERS` in
-`deploy/tdx/docker-compose.yaml` of
-[fugal-ai/fugal-gateway](https://github.com/fugal-ai/fugal-gateway)) they are:
+The tiers are a gateway setting, not part of this repository
+(`FUGAL_GATEWAY_MINER_RAMP_TIERS` in `deploy/tdx/docker-compose.yaml` of
+[fugal-ai/fugal-gateway](https://github.com/fugal-ai/fugal-gateway)). From the
+gateway release that follows `gateway-tdx-v2026.12.29a` they are:
 
 | Credited answers | In flight | Collected per epoch |
 |---|---|---|
-| 0 to 19 | 16 | $60 |
-| 20 to 79 | 24 | $120 |
-| 80 to 249 | 32 | $240 |
+| 0 to 19 | 32 | no cap |
+| 20 to 79 | 48 | no cap |
+| 80 to 249 | 64 | no cap |
 | 250 and up | no cap | no cap |
+
+No tier has a dollar cap of its own. The one dollar limit is the pool: the
+gateway stops sending requests to every miner for the rest of an epoch once
+the earnings collected in it reach 95% of the epoch's miner pool. (In
+`gateway-tdx-v2026.12.23a` to `.29a` the tiers were 16, 24 and 32 in flight with
+$60, $120 and $240 an epoch.)
 
 A credited answer is one your relay served that a paying customer paid for in
 full:
@@ -462,11 +468,26 @@ the [Validator Guide](VALIDATOR_GUIDE.md); [INVARIANTS.md](INVARIANTS.md),
 that is paid for (paid credit, a stake allowance, or a funded wallet) and that
 the gateway could reserve the full bill for before calling anyone. A free-tier
 request never reaches a relay. A request left to the router (`fugal/auto`, or a
-model name the gateway does not list) reaches a relay only for a router entry
-whose pinned call has a passing, signed equivalence ("parity") record for that
-miner's route: the gateway's operator tests one entry on one worker at a time
-and publishes the record, and a re-registered worker needs a new one. Without
-a record the router's pick is served by the router's own supplier.
+model name the gateway does not list) reaches a relay in one of two ways:
+
+- a router entry whose pinned call has a passing, signed equivalence
+  ("parity") record for that miner's route (the gateway's operator tests one
+  entry on one worker at a time and publishes the record; a re-registered
+  worker needs a new one); or
+- from the gateway release that follows `gateway-tdx-v2026.12.29a`, without a
+  record, when your price for the picked model is at or under the price the
+  pick may be billed at (the model's official price), and your relay can send
+  every setting of the router entry's call unchanged except its OpenRouter
+  provider order, which is not sent. A router entry's reasoning effort is one
+  of those settings: it can reach your relay only through a provider entry
+  that documents a reasoning field in the relay's upstream list. Relay image
+  3's SayGM and Venice entries document none, and every entry on the current
+  router menu sets an effort, so under image 3 no router pick reaches a relay
+  this way yet.
+
+Otherwise the router's pick is served by the router's own supplier. A router
+pick a relay serves is billed and paid like any other request your relay
+serves.
 
 For a request your relay serves, you earn:
 
@@ -490,8 +511,9 @@ a cache write a provider reports is priced at your discounted input rate.
 You pay your provider for the same tokens at your own price. The gap between
 the two is yours to manage. It can be negative.
 
-**Promo bonus.** For a stated run of epochs the gateway may pay a bonus on top
-of this earning. During a run, a request that qualifies is in the ledger at its
+**Promo bonus and standing bonus.** The gateway may pay a bonus on top of this
+earning: a promo bonus for a stated run of epochs, and a standing bonus from a
+stated first epoch with no end. During a run, a request that qualifies is in the ledger at its
 earning plus the stated share:
 
     ledger earning = earning + earning x bonus
@@ -508,11 +530,22 @@ full it comes out of the share of earnings that carry no bonus. The ledger has
 no separate field for it: it is inside `earnings_ndollars`, in your rows and in
 your receipt leaves alike.
 
-A run has a first and a last epoch, both included, and ends by itself. The run
-in force, if any, is one line of the gateway's public compose file
+A promo run has a first and a last epoch, both included, and ends by itself.
+The run in force, if any, is one line of the gateway's public compose file
 (`FUGAL_GATEWAY_MINER_PROMO_BONUS`, written `<basis points>:<first epoch>:<last
-epoch>`), and is announced before it starts. A bonus promises nothing beyond
-its stated run. With no run in force, everything above is unchanged.
+epoch>`), and is announced before it starts. A promo promises nothing beyond
+its stated run.
+
+The standing bonus is another line of the same file
+(`FUGAL_GATEWAY_MINER_STANDING_BONUS`, written `<basis points>:<first epoch>`).
+It is paid on the same qualifying requests in every epoch from its first epoch
+on that a promo run does not cover; in a promo epoch the promo's rate is paid
+instead, never both. From the gateway release that follows
+`gateway-tdx-v2026.12.29a` the line is `1100:27475`: 11% from epoch 27475, the
+epoch after the current promo run (`1000:27195:27474`) ends. It has no end
+date, but it is a setting of the gateway's release: a later release may change
+or end it, and any change is announced before it applies. With no bonus in
+force, everything above is unchanged.
 
 Your earnings are measured in dollars, but they are paid in the subnet's alpha
 through mechanism-1 emission. Each epoch:

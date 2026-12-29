@@ -39,7 +39,13 @@ R2_PROVIDERS = ("anthropic", "openai", "google", "engy", "chutes", "openrouter",
 # stays in the reference list, and its code path stays tested. Venice's row
 # is new in the reference list; it still needs its own real request through a
 # real attested relay before image 3 is released.
-RELEASE_PROVIDERS = ("openrouter", "saygm", "venice")
+#
+# Relay 2.1 (image 4, owner decision 2026-12-29): image 3's three plus
+# `saygm_gemini`, SayGM's generateContent API (its Gemini models are served on
+# no other shape), and documented reasoning fields on SayGM and Venice. Each
+# was live-probed on 2026-12-29 (every SayGM Gemini text model answered on the
+# Gemini wire; an unlisted reasoning value is a 400 at both providers).
+RELEASE_PROVIDERS = ("openrouter", "saygm", "saygm_gemini", "venice")
 
 
 def load_reference() -> dict[str, upstreams.Upstream]:

@@ -782,21 +782,24 @@ def test_the_relay_list_pairs_both_gcp_bases_with_every_major_2_relay_compose(tm
 
 
 IMAGE_3_COMPOSE = "a4264d9051e413ffa6aca8d2c31f527cfc4fae0985465223b575812b551dd018"
+IMAGE_4_COMPOSE = "bd22606c0fd5443da3f802ed557a659bea40a73677f1980cc194dfef4e75bd0c"
+RELAY_2_COMPOSES = ("app-compose.frozen-2026-12-15-finney.json",
+                    "app-compose.frozen-2026-12-29-finney.json")
 
 
-def test_the_release_approves_relay_image_3_on_both_bases_and_no_1x_compose():
-    """Image 3 (relay 2.0.0) is the only major-2 compose; the 1.x composes stay
-    committed for the record and approve nothing for receipts."""
+def test_the_release_approves_relay_images_3_and_4_on_both_bases_and_no_1x_compose():
+    """Images 3 (relay 2.0.0) and 4 (relay 2.1.0) are the major-2 composes;
+    the 1.x composes stay committed for the record and approve nothing for
+    receipts. Image 3 stays approved while its relays move to image 4."""
     from fugal_subnet.validator_setup import PINNED_BASE_MEASUREMENTS
 
     got = attested.approved_entries("finney", env_value="")
     assert set(got.entries) == set(PINNED_BASE_MEASUREMENTS["finney"])
-    assert all(apps == {IMAGE_3_COMPOSE} for apps in got.entries.values())
+    assert all(apps == {IMAGE_3_COMPOSE, IMAGE_4_COMPOSE} for apps in got.entries.values())
     majors = {name: attested.compose_major(name)
               for _hash, name in attested.relay_compose_hashes("finney")}
-    assert majors["app-compose.frozen-2026-12-15-finney.json"] == 2
-    assert sorted(v for k, v in majors.items() if k != "app-compose.frozen-2026-12-15-finney.json"
-                  ) == [1, 1]
+    assert all(majors[name] == 2 for name in RELAY_2_COMPOSES)
+    assert sorted(v for k, v in majors.items() if k not in RELAY_2_COMPOSES) == [1, 1]
 
 
 def test_on_finney_the_local_relay_list_adds_nothing(tmp_path):
@@ -824,9 +827,9 @@ def test_the_release_check_refuses_a_receipts_block_without_a_relay_2_compose(mo
     monkeypatch.setattr(config, "FINNEY_INFERENCE_RECEIPTS_ON_BLOCK", block)
     errors: list[str] = []
     safety.check_mechanism_1_activation(errors)
-    assert not any("relay major" in e for e in errors)       # image 3 is committed
+    assert not any("relay major" in e for e in errors)       # images 3 and 4 are committed
     monkeypatch.setattr(attested, "RELAY_COMPOSE_VERSIONS", {
-        **attested.RELAY_COMPOSE_VERSIONS, "app-compose.frozen-2026-12-15-finney.json": "1.0.0"})
+        **attested.RELAY_COMPOSE_VERSIONS, **{name: "1.0.0" for name in RELAY_2_COMPOSES}})
     errors = []
     safety.check_mechanism_1_activation(errors)
     assert any("no committed finney relay compose is relay major 2" in e for e in errors)

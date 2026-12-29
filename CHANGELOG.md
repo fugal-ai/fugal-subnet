@@ -4,7 +4,7 @@ All notable changes to this project will be documented here. Releases follow [Se
 
 ## [Unreleased]
 
-**Relay 2.1 (inference relay image 4, mechanism 1).** Not yet built into a released image.
+**Relay 2.1 (inference relay image 4, mechanism 1).**
 - New upstream entry `saygm_gemini`: SayGM's Gemini-compatible `generateContent` API on `api.saygm.com`, so
   miners can serve the Gemini models SayGM offers (SayGM serves them on that shape only).
 - Two entries may share a host when they are one service's two APIs: the same class and auth style, and no
@@ -12,6 +12,10 @@ All notable changes to this project will be documented here. Releases follow [Se
 - `saygm` and `venice` carry `reasoning_effort` (none to max), so router picks, which all pin an effort, can
   be served through them.
 - `RELAY_VERSION` 2.1.0 (major 2: receipts and the approved list are unchanged in form).
+- Image 4 measured on a live GCP TD (2026-12-29): `ghcr.io/fugal-ai/fugal-inference-relay@sha256:1cf684f9…5950`
+  (from `8ed72a3`), frozen compose `deploy/relay/app-compose.frozen-2026-12-29-finney.json`
+  (compose hash `bd22606c…bd0c`), base `19420d69…f10e`. Validators approve it beside image 3 through
+  `attested.RELAY_COMPOSE_VERSIONS` (relay 2.1.0) from the release that carries this change.
 
 ## [0.17.2] - 2026-12-27 (validator-v0.17.2, image-v2026.12.27b)
 

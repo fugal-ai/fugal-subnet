@@ -309,11 +309,12 @@ def test_the_released_relay_images_are_the_measured_ones():
     assert sha(image3) == "a4264d9051e413ffa6aca8d2c31f527cfc4fae0985465223b575812b551dd018"
     assert ("ghcr.io/fugal-ai/fugal-inference-relay@sha256:"
             "08e3d9fd1726eacd7bad3d50e7f4303ef607053cd080de70aecb8900390ddd8f") in COMPOSE
-    # Image 2's upstream list had sha256 c4f2497b...d036. The checkout's list
-    # is relay 2.0's, the one inside image 3: pinned here so a change to it is
-    # a deliberate one (and a new image).
+    # Image 2's upstream list had sha256 c4f2497b...d036, image 3's (relay
+    # 2.0) 26a96cf2...f1b8. The checkout's list is relay 2.1's (image 4:
+    # SayGM's generateContent entry, reasoning on SayGM and Venice): pinned
+    # here so a change to it is a deliberate one (and a new image).
     upstreams = ROOT / "fugal_subnet" / "inference" / "relay" / "upstreams.json"
-    assert sha(upstreams) == "26a96cf218167088378837fc1f5968c831c7ff25720e65c9356cee7c3809f1b8"
+    assert sha(upstreams) == "aed8936b7b072ab5e1c2c39936475012d4ea53a4c3778afb03a575c7bb01f8f8"
 
 
 def test_the_readme_documents_only_flags_the_scripts_have():
@@ -378,7 +379,8 @@ def test_the_entrypoint_starts_answers_health_and_stops_on_sigterm():
 
 def test_the_image_ships_exactly_the_relay_2_providers():
     """Relay 2.0 (image 3) lists exactly OpenRouter, SayGM and Venice (owner
-    decision 2026-12-14). Each shipped row is its reference row unchanged, so
+    decision 2026-12-14); relay 2.1 (image 4) adds SayGM's generateContent API
+    as its own entry, `saygm_gemini` (owner decision 2026-12-29). Each shipped row is its reference row unchanged, so
     every rule the request-path tests hold for that row holds for the image,
     and each row's class is the supply label it gives. Adding a provider is
     copying its reference row back after its own real test: a new image and a
@@ -394,7 +396,8 @@ def test_the_image_ships_exactly_the_relay_2_providers():
 
     shipped_doc = json.loads(upstreams.UPSTREAMS_FILE.read_text(encoding="utf-8"))
     assert [row["provider"] for row in shipped_doc["upstreams"]] == list(RELEASE_PROVIDERS)
-    assert tuple(upstreams.load()) == RELEASE_PROVIDERS == ("openrouter", "saygm", "venice")
+    assert tuple(upstreams.load()) == RELEASE_PROVIDERS == (
+        "openrouter", "saygm", "saygm_gemini", "venice")
     assert set(R1_PROVIDERS) < set(R2_PROVIDERS)
     reference_doc = json.loads(REFERENCE_FILE.read_text(encoding="utf-8"))
     assert shipped_doc["schema"] == reference_doc["schema"]
@@ -407,7 +410,8 @@ def test_the_image_ships_exactly_the_relay_2_providers():
     # the supply label each class gives: a marketplace is Best price, an
     # aggregator Direct only behind a miner
     assert {p: u.cls for p, u in upstreams.load().items()} == {
-        "openrouter": "marketplace", "saygm": "marketplace", "venice": "aggregator"}
+        "openrouter": "marketplace", "saygm": "marketplace", "saygm_gemini": "marketplace",
+        "venice": "aggregator"}
     # nothing templated, no cloud token host, no logging check
     assert all(u.template is None and not u.token_host for u in upstreams.load().values())
     assert set(upstreams.load()) < set(load_reference())

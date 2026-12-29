@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+**Relay 2.1 (inference relay image 4, mechanism 1).** Not yet built into a released image.
+- New upstream entry `saygm_gemini`: SayGM's Gemini-compatible `generateContent` API on `api.saygm.com`, so
+  miners can serve the Gemini models SayGM offers (SayGM serves them on that shape only).
+- Two entries may share a host when they are one service's two APIs: the same class and auth style, and no
+  request path both entries cover (`upstreams._same_service_fixed`).
+- `saygm` and `venice` carry `reasoning_effort` (none to max), so router picks, which all pin an effort, can
+  be served through them.
+- `RELAY_VERSION` 2.1.0 (major 2: receipts and the approved list are unchanged in form).
+
 ## [0.17.2] - 2026-12-27 (validator-v0.17.2, image-v2026.12.27b)
 
 Fix before the v6 block: v6 miners and follower validators had no source for the root's public plans,

@@ -661,17 +661,43 @@ def _refused_prefixes(provider: str, row: dict) -> tuple[str, ...]:
     return tuple(prefixes)
 
 
+def _prefixes_overlap(a: str, b: str) -> bool:
+    """Could one request path be under path prefix `a` and under `b`
+    (`Upstream.allows_path`)? A prefix covers its own segments and what
+    follows them, so two prefixes overlap when one's segments equal, or start,
+    the other's."""
+    ra, rb = a.rstrip("/"), b.rstrip("/")
+    return ra == rb or ra.startswith(rb + "/") or rb.startswith(ra + "/")
+
+
+def _same_service_fixed(u: Upstream, other: Upstream) -> bool:
+    """Two fixed entries of one service on one host: the same class and auth
+    style (so the same kind of key, sent the same way, to the same company),
+    and no request path that both entries' prefixes cover, so every path on
+    the host belongs to exactly one entry and is held to that entry's rules
+    (its wire, its forced fields, its reasoning allowlist). SayGM's Chat
+    Completions and generateContent APIs are one such pair."""
+    return u.host == other.host and (u.cls, u.auth) == (other.cls, other.auth) and not any(
+        _prefixes_overlap(p, q) for p in u.paths for q in other.paths)
+
+
 def _no_shared_hosts(listed: dict[str, Upstream]) -> None:
     """One host, one entry: a key is only ever sent to its own provider's
     host. A template counts with every host it can make (the listed regions'
-    hosts). The one exception is two vertex_region entries of one service (same
-    suffix, class, auth and token service): they reach the same regional
-    hosts for two publishers, with the same kind of credential."""
+    hosts). Two exceptions: two vertex_region entries of one service (same
+    suffix, class, auth and token service), which reach the same regional
+    hosts for two publishers with the same kind of credential; and two fixed
+    entries of one service (`_same_service_fixed`: same host, class and auth,
+    disjoint paths), such as one provider's OpenAI-shaped and Gemini-shaped
+    APIs."""
     fixed = [u for u in listed.values() if u.template is None]
     templated = [u for u in listed.values() if u.template is not None]
     hosts = [u.host for u in fixed]
-    if len(set(hosts)) != len(hosts):
-        raise UpstreamListError("a host is listed under two providers")
+    for i, u in enumerate(fixed):
+        for other in fixed[i + 1:]:
+            if u.host == other.host and not _same_service_fixed(u, other):
+                raise UpstreamListError("a host is listed under two providers")
+    hosts = sorted(set(hosts))
     token_hosts = sorted({u.token_host for u in templated if u.token_host})
     for u in templated:
         t = u.template

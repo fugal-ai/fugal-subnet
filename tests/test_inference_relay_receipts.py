@@ -14,7 +14,7 @@ import json
 import pytest
 from aiohttp import web
 
-from fugal_subnet.inference.relay import contract, receipt
+from fugal_subnet.inference.relay import RELAY_VERSION, contract, receipt
 from tests import test_inference_relay_support as support
 from tests.inference_upstreams_reference import reference_upstreams
 
@@ -130,7 +130,7 @@ def test_an_openai_wire_stream_ends_with_a_signed_receipt_event(world, provider)
     assert isinstance(ts, int)
     upstream = __import__("fugal_subnet.inference.relay.upstreams", fromlist=["load"]).load()
     assert got == {
-        "schema": "fugal.inference.receipt/2", "relay_version": "2.0.0",
+        "schema": "fugal.inference.receipt/2", "relay_version": RELAY_VERSION,
         "hotkey": support.ALICE, "td_pubkey": world.relay.identity.td_pubkey.hex(),
         "epoch_index": 27050, "request_id": RID, "provider": provider,
         "upstream_host": upstream[provider].host, "model_requested": "m-test",
@@ -424,9 +424,9 @@ def test_the_receipt_constants_are_the_contracts():
     assert contract.SCHEMA_RECEIPT == "fugal.inference.receipt/2"
     assert contract.RECEIPT_EVENT_NAME == b"fugal_relay_receipt"
     assert contract.H_EPOCH == "x-fugal-epoch"
-    from fugal_subnet.inference.relay import RELAY_VERSION, server
+    from fugal_subnet.inference.relay import server
 
-    assert RELAY_VERSION == "2.0.0"
+    assert RELAY_VERSION == "2.1.0"
     assert server.RESERVED_EVENT_NAMES == {b"fugal_relay_cut", b"fugal_relay_receipt"}
     # the epoch header never goes upstream: only the listed headers do
     assert "x-fugal-epoch" not in server.FORWARD_REQUEST_HEADERS

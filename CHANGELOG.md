@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented here. Releases follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.17.3] - 2026-12-29 (validator-v0.17.3, inference relay image 4)
+
+**Validators approve relay image 4 beside image 3; mechanism 0 and its miner image are unchanged
+(image-v2026.12.27b).** Validators upgrade; router miners do nothing. Mechanism-1 miners move
+their relay to image 4 (docs/INFERENCE_MINING.md) when announced.
 
 **Relay 2.1 (inference relay image 4, mechanism 1).**
 - New upstream entry `saygm_gemini`: SayGM's Gemini-compatible `generateContent` API on `api.saygm.com`, so

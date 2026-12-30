@@ -26,4 +26,4 @@ Mechanism 0 imports nothing from here, and this package reads nothing a
 mechanism-0 score, proof or digest depends on.
 """
 
-RELAY_VERSION = "2.0.0"
+RELAY_VERSION = "2.1.0"

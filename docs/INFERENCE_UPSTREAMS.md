@@ -7,6 +7,25 @@ the status of each entry: where its API facts come from, what has and has not
 been checked, and what was left out. It is not part of the image, so it can be
 corrected without a new image; the list itself cannot.
 
+> **Relay 2.1 (image 4) ships four entries: image 3's three, now with
+> reasoning settings on `saygm` and `venice`, plus `saygm_gemini`** (owner
+> decision 2026-12-29). `saygm_gemini` is SayGM's Gemini-shaped API
+> (`POST /v1beta/models/{model}:generateContent`, and
+> `:streamGenerateContent?alt=sse`) on the same host as `saygm`: SayGM serves
+> its Gemini models on that shape only. The two SayGM entries are one service
+> on one host, with the same class and auth style and disjoint paths, the one
+> kind of host sharing the list allows besides Vertex's (`upstreams.py`,
+> `_same_service_fixed`); every path on the host belongs to exactly one entry.
+> A miner pushes its SayGM key under both ids to serve both. Live probe
+> 2026-12-29 (the miner's own keys, outside any relay): every SayGM Gemini
+> text model answered on the Gemini wire with the key as a bearer token;
+> `reasoning_effort` with a value outside the provider's set is a 400 at
+> SayGM and at Venice (so the field is read, not dropped), and a higher effort
+> spent more reasoning tokens at both; SayGM refuses the nested `reasoning`
+> object ("fields the buyer codec cannot preserve"); SayGM's generateContent
+> refuses an unknown `thinkingLevel`. The real request through an attested
+> relay running image 4 is recorded with the release.
+>
 > **Relay 2.0 (image 3) ships three entries: `venice` (aggregator), `saygm`
 > (marketplace) and `openrouter` (marketplace)** (owner decision 2026-12-14).
 > Every other entry is out of the image, including image 2's `openai`,
@@ -118,8 +137,9 @@ and path?
 | `tinfoil` | attested_host | `inference.tinfoil.sh` | `/v1/chat/completions` | bearer | openai | untested; the host is Tinfoil's "confidential model router", which "only forwards to enclaves it has verified against a fixed model-to-repository mapping"; customer containers get their own hostnames, not this path. Tinfoil says direct access "skips the automatic attestation verification our SDKs perform" | https://docs.tinfoil.sh/verification/attestation-architecture, https://docs.tinfoil.sh/sdk/direct-api-access.md |
 | `openrouter` | marketplace | `openrouter.ai` | `/api/v1/chat/completions` | bearer | openai | **in image 3**; real request through an attested relay 2026-11-28. **Class changed from `aggregator`**: behind a miner it is the miner's own keys and account configuration (its own provider keys, presets, routing settings) behind one API. Replies served with the account's own provider key are refused (below); `preset`, `models`, `route` and `@preset/` model ids refused; `provider.data_collection: "deny"` forced | https://openrouter.ai/docs/api/reference/overview, https://openrouter.ai/docs/guides/overview/auth/byok |
 | `cheaperinference` | reseller | `api.cheaperinference.com` | `/v1/chat/completions` | bearer | openai | untested; ZDR forced | https://www.cheaperinference.com/docs |
-| `saygm` | marketplace | `api.saygm.com` | `/v1/chat/completions` | bearer | openai | **in image 3**; real request through an attested relay 2026-11-30; miners' own provider keys behind one routing gateway | https://docs.saygm.com/api/overview/, https://docs.saygm.com/mining/overview/ |
-| `venice` | aggregator | `api.venice.ai` | `/api/v1/chat/completions` | bearer | openai | **in image 3**; new; `venice_parameters.include_venice_system_prompt: false` forced (the object forced whole); no reasoning settings forwarded. Venice runs some models itself and routes others on to other hosts, so it is labelled by the stricter class | the gateway's own Venice supplier entry (base URL `https://api.venice.ai/api/v1`, OpenAI wire); source recorded with the real test at release |
+| `saygm` | marketplace | `api.saygm.com` | `/v1/chat/completions` | bearer | openai | **in images 3 and 4**; real request through an attested relay 2026-11-30; miners' own provider keys behind one routing gateway. Image 4: `reasoning_effort` carried (below) | https://docs.saygm.com/api/overview/, https://docs.saygm.com/mining/overview/, https://saygm.com/llms.txt, https://saygm.com/openapi.json |
+| `saygm_gemini` | marketplace | `api.saygm.com` | `/v1beta/models/` | bearer | gemini | **in image 4**; new; SayGM's Gemini-compatible API ("Gemini uses `generateContent`", `POST https://api.saygm.com/v1beta/models/{model}:generateContent`; streaming needs `alt=sse`); the same service and key as `saygm`, on paths `saygm` does not cover. Gemini models on SayGM list only `generateContent`/`streamGenerateContent` as their API shapes (`GET /v1/models`, 2026-12-29). The relay forwards only `generateContent` and `streamGenerateContent` on one model (no model list, no `countTokens`) | https://saygm.com/llms.txt, https://saygm.com/openapi.json (read 2026-12-29) |
+| `venice` | aggregator | `api.venice.ai` | `/api/v1/chat/completions` | bearer | openai | **in images 3 and 4**; `venice_parameters.include_venice_system_prompt: false` forced (the object forced whole). Image 3 forwarded no reasoning settings; image 4 carries `reasoning_effort` (below). Venice runs some models itself and routes others on to other hosts, so it is labelled by the stricter class | the gateway's own Venice supplier entry (base URL `https://api.venice.ai/api/v1`, OpenAI wire); `GET /api/v1/models` (`reasoningEffortOptions` per model) |
 
 ## Vertex AI: a host that names a region
 
@@ -547,7 +567,10 @@ openai: reasoning inside `completion_tokens`, where documented):
 | `redpill` | `reasoning_effort` and `reasoning.effort` (none to max), `reasoning.max_tokens`, `reasoning.exclude` |
 | `tinfoil` | `reasoning_effort` (low, medium, high; values are per model, unsupported is 400) |
 | `cheaperinference` | `reasoning_effort` and `reasoning.effort` (low, medium, high), `reasoning.max_tokens` (1024 to 128000) |
-| `chutes`, `saygm`, `moonmath`, `nearai` | **cannot carry a reasoning setting**: none documented (Chutes, SayGM), or values not documented (Moonmath), or model-specific fields with undocumented values (NEAR AI); the gateway keeps effort-pinned entries off them |
+| `saygm` (image 4) | `reasoning_effort` (none, minimal, low, medium, high, xhigh, max: the union over SayGM's models; per model a subset, and SayGM maps some values on some models, for example GLM-5.3-Flash "minimal and medium map to low; xhigh maps to max", listed per model as `reasoning_efforts` and `reasoning_effort_aliases` in `GET /v1/models`); the nested `reasoning` object is refused by SayGM itself |
+| `venice` (image 4) | `reasoning_effort` (none, minimal, low, medium, high, xhigh, max: Venice's own enum, from its 400 on another value; per model `reasoningEffortOptions` in `GET /api/v1/models`) |
+| `saygm_gemini` (image 4, gemini wire) | Gemini's own fields, as `google`: `generationConfig.thinkingConfig.thinkingLevel` (MINIMAL, LOW, MEDIUM, HIGH, XHIGH), `.thinkingBudget` (-1 to 32768), `.includeThoughts`; reasoning tokens in `usageMetadata.thoughtsTokenCount` as for `google` |
+| `chutes`, `moonmath`, `nearai` | **cannot carry a reasoning setting**: none documented (Chutes), or values not documented (Moonmath), or model-specific fields with undocumented values (NEAR AI); the gateway keeps effort-pinned entries off them. (SayGM was here until relay 2.1.) |
 
 **Observed against the labs' own APIs (first relay run, 2026-11-29), for the
 gateway and for miners; no relay change was needed:**

@@ -303,7 +303,24 @@
       "host": "api.saygm.com",
       "paths": ["/v1/chat/completions"],
       "auth": "bearer",
-      "wire": "openai"
+      "wire": "openai",
+      "reasoning": {
+        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "provider": "saygm_gemini",
+      "class": "marketplace",
+      "host": "api.saygm.com",
+      "paths": ["/v1beta/models/"],
+      "auth": "bearer",
+      "wire": "gemini",
+      "reasoning": {
+        "generationConfig.thinkingConfig.thinkingLevel": ["MINIMAL", "LOW", "MEDIUM", "HIGH",
+                                                          "XHIGH"],
+        "generationConfig.thinkingConfig.thinkingBudget": {"min": -1, "max": 32768},
+        "generationConfig.thinkingConfig.includeThoughts": [true, false]
+      }
     },
     {
       "provider": "venice",
@@ -312,7 +329,10 @@
       "paths": ["/api/v1/chat/completions"],
       "auth": "bearer",
       "wire": "openai",
-      "force_body": {"venice_parameters": {"include_venice_system_prompt": false}}
+      "force_body": {"venice_parameters": {"include_venice_system_prompt": false}},
+      "reasoning": {
+        "reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+      }
     }
   ]
 }

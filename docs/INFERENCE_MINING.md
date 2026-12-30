@@ -1,5 +1,16 @@
 # Fugal Subnet - Inference Mining Guide
 
+> **Relay 2.1 (image 4), measured 2026-12-29.** Image 4 adds `saygm_gemini`
+> (SayGM's Gemini models, on SayGM's `generateContent` API) and lets `saygm` and
+> `venice` carry a reasoning effort, which router picks need. Its digest is
+> pinned in `deploy/relay/docker-compose.yaml`, its frozen compose is
+> `deploy/relay/app-compose.frozen-2026-12-29-finney.json`, and its approved
+> entry is in [deploy/relay/README.md](../deploy/relay/README.md). It serves
+> only once validators and the gateway carry its entry (announced separately);
+> until then keep running image 3. To move: deploy image 4 on a new VM, push your
+> keys (SayGM's key under both `saygm` and `saygm_gemini` to serve both), and
+> register the new relay.
+
 > **Relay 2.0 (image 3).** Mechanism 1 pays from the signed ledger the gateway
 > publishes each epoch (`FINNEY_INFERENCE_LEDGER_ON_BLOCK` in
 > `fugal_subnet/config.py`). Relay 2.0 adds a **signed receipt** for every
@@ -112,6 +123,7 @@ it, and you must offer each model under the provider that actually serves it.
 |---|---|---|---|
 | `venice` | aggregator | Best price | requests always carry `venice_parameters: {"include_venice_system_prompt": false}` (a request with any other `venice_parameters` is refused) |
 | `saygm` | marketplace | Best price | the model is run by independent operators, through their own keys behind one routing gateway |
+| `saygm_gemini` | marketplace | Best price | image 4 only: SayGM's Gemini models on SayGM's `generateContent` API (the same account and key as `saygm`) |
 | `openrouter` | marketplace | Best price | requests always carry `provider.data_collection: "deny"`, and replies served with an account's own provider key are refused |
 
 "Direct only" supply can serve both kinds of buyer (below); "Best price"
@@ -284,7 +296,8 @@ python scripts/inference_provision.py --terms-only --registry https://<gateway> 
 Keys never go on the command line. Each `--key-file` is `PROVIDER=PATH`: a file
 of one provider's keys, one per line, mode 0600 (the run refuses otherwise).
 Give one `--key-file` per provider you serve (`venice`, `saygm`,
-`openrouter`); the example pushes Venice keys only.
+`openrouter`, and on image 4 `saygm_gemini`, with the same SayGM key file as
+`saygm`); the example pushes Venice keys only.
 The node secret file is made (0600) if it does not exist. Only your hotkey's
 address is given; no hotkey private key is read or sent. `--dry-run` checks
 everything locally and contacts nothing.

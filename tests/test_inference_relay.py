@@ -20,7 +20,7 @@ import time
 import pytest
 from aiohttp import web
 
-from fugal_subnet.inference.relay import contract, server, upstreams
+from fugal_subnet.inference.relay import RELAY_VERSION, contract, server, upstreams
 from tests import test_inference_relay_support as support
 from tests.inference_upstreams_reference import load_reference, reference_upstreams
 from tests.test_inference_relay_support import ALICE, ALICE_PUBKEY, NODE_SECRET, PROVIDER_KEYS
@@ -427,6 +427,10 @@ SHIPPED_LIST = {
     "openrouter": ("marketplace", "openrouter.ai", ("/api/v1/chat/completions",), "bearer",
                    "openai", ()),
     "saygm": ("marketplace", "api.saygm.com", _OPENAI_CHAT, "bearer", "openai", ()),
+    # SayGM's Gemini-shaped API on the same host (one service, disjoint paths:
+    # upstreams._same_service_fixed)
+    "saygm_gemini": ("marketplace", "api.saygm.com", ("/v1beta/models/",), "bearer", "gemini",
+                     ()),
     # an aggregator whose default system prompt is turned off on every call
     "venice": ("aggregator", "api.venice.ai", ("/api/v1/chat/completions",), "bearer", "openai",
                (("venice_parameters", '{"include_venice_system_prompt":false}'),)),
@@ -483,10 +487,15 @@ def test_the_class_list_is_the_schemas_and_the_gateways():
 def test_every_shipped_host_is_one_fixed_name_of_its_own():
     """No wildcard, no per-account or per-customer name, no host shared by two
     providers: a key pushed for one provider can reach only that provider's
-    one host."""
+    one host. The one sharing is one service's two APIs (SayGM's Chat
+    Completions and generateContent): same class and auth, disjoint paths."""
     listed = {p: u for p, u in upstreams.load().items() if u.template is None}
-    hosts = [u.host for u in listed.values()]
-    assert len(set(hosts)) == len(hosts)
+    by_host: dict[str, list[str]] = {}
+    for p, u in listed.items():
+        by_host.setdefault(u.host, []).append(p)
+    assert {h: ps for h, ps in by_host.items() if len(ps) > 1} == {
+        "api.saygm.com": ["saygm", "saygm_gemini"]}
+    assert upstreams._same_service_fixed(listed["saygm"], listed["saygm_gemini"])
     for u in listed.values():
         assert "*" not in u.host and "{" not in u.host, u.host
         # per-customer cloud endpoints (a resource, project or deployment in
@@ -974,7 +983,7 @@ def test_a_whole_json_reply_carries_a_receipt_signed_by_the_td_key(world):
     ts = receipt.pop("ts")
     assert isinstance(ts, int) and ts > 1_700_000_000
     assert receipt == {
-        "schema": "fugal.inference.receipt/2", "relay_version": "2.0.0",
+        "schema": "fugal.inference.receipt/2", "relay_version": RELAY_VERSION,
         "hotkey": support.ALICE, "td_pubkey": doc["td_pubkey"], "epoch_index": 27050,
         "request_id": "01JTESTREQUESTID0000000000", "provider": "anthropic",
         "upstream_host": "api.anthropic.com", "model_requested": "claude-test-1",
@@ -1489,8 +1498,15 @@ REASONING = {
     "openrouter": {"reasoning.effort", "reasoning.max_tokens", "reasoning.exclude",
                    "reasoning.enabled"},
     "cheaperinference": {"reasoning_effort", "reasoning.effort", "reasoning.max_tokens"},
+    # relay 2.1 (image 4): SayGM and Venice take the flat field (live probe
+    # 2026-12-29: an unlisted value is a 400 at both; SayGM refuses the nested
+    # `reasoning` object); SayGM's generateContent takes Gemini's own fields
+    "saygm": {"reasoning_effort"}, "venice": {"reasoning_effort"},
+    "saygm_gemini": {"generationConfig.thinkingConfig.thinkingLevel",
+                     "generationConfig.thinkingConfig.thinkingBudget",
+                     "generationConfig.thinkingConfig.includeThoughts"},
 }
-CANNOT_CARRY_REASONING = {"chutes", "moonmath", "nearai", "otherreseller", "saygm", "venice"}
+CANNOT_CARRY_REASONING = {"chutes", "moonmath", "nearai", "otherreseller"}
 
 
 def test_the_reasoning_allowlists_are_the_reviewed_ones():
@@ -1511,6 +1527,8 @@ def test_the_reasoning_allowlists_are_the_reviewed_ones():
     assert values["xai"] == {"none", "low", "medium", "high", "xhigh"}
     assert values["deepseek"] == {"none", "low", "high", "max"}
     assert values["moonshot"] == {"low", "high", "max"}
+    assert values["saygm"] == values["venice"] == set(_EFFORT7)
+    assert dict(allowed["saygm_gemini"]) == dict(allowed["google"])
     assert allowed["openrouter"][("reasoning", "effort")] == \
         frozenset(json.dumps(v) for v in _EFFORT7)
 
@@ -1537,6 +1555,16 @@ def _gemini_call(body: bytes):
     ("moonshot", b'{"model":"m-test","reasoning_effort":"max"}'),
     ("redpill", b'{"model":"m-test","reasoning":{"max_tokens":8192,"exclude":true}}'),
     ("deepinfra", b'{"model":"Qwen/m-test","reasoning":{"enabled":true}}'),
+    # relay 2.1: a router pick's effort reaches SayGM and Venice in their own
+    # flat field (Venice's forced object already set, so nothing is added)
+    ("saygm", b'{"model":"m-test","max_tokens":131072,"reasoning_effort":"low"}'),
+    ("saygm", b'{"model":"m-test","reasoning_effort":"max"}'),
+    ("venice", b'{"venice_parameters":{"include_venice_system_prompt":false},'
+               b'"model":"m-test","max_tokens":128000,"reasoning_effort":"medium"}'),
+    ("saygm_gemini", b'{"contents":[],"generationConfig":{"maxOutputTokens":512,'
+                     b'"thinkingConfig":{"thinkingLevel":"LOW"}}}'),
+    ("saygm_gemini", b'{"contents":[],"generationConfig":{"thinkingConfig":'
+                     b'{"thinkingBudget":-1,"includeThoughts":false}}}'),
 ])
 def test_an_allowlisted_reasoning_field_goes_on_byte_for_byte(make_world, provider, raw):
     w = _all_world(make_world)
@@ -1593,6 +1621,11 @@ def test_reasoning_and_forced_fields_go_together(make_world):
     ("openrouter", b'{"model":"m-test","reasoning_effort":"high"}', "reasoning_not_allowed"),
     ("chutes", b'{"model":"m-test","reasoning_effort":"high"}', "reasoning_not_allowed"),
     ("saygm", b'{"model":"m-test","reasoning":{"effort":"high"}}', "reasoning_not_allowed"),
+    ("saygm", b'{"model":"m-test","reasoning_effort":"ultra"}', "reasoning_not_allowed"),
+    ("venice", b'{"model":"m-test","reasoning":{"effort":"high"}}', "reasoning_not_allowed"),
+    ("venice", b'{"model":"m-test","reasoning_effort":"High"}', "reasoning_not_allowed"),
+    ("saygm_gemini", b'{"contents":[],"generationConfig":{"thinkingConfig":'
+                     b'{"thinkingLevel":"ULTRA"}}}', "reasoning_not_allowed"),
     ("nearai", b'{"model":"m-test","chat_template_kwargs":{"enable_thinking":true}}',
      "reasoning_not_allowed"),
     ("otherreseller", b'{"model":"m-test","include_reasoning":true}', "reasoning_not_allowed"),
@@ -2000,3 +2033,64 @@ def test_the_reserved_event_filter_keeps_every_other_byte():
         f = ReservedEventFilter()
         out = b"".join(f.feed(stream[i:i + size]) for i in range(0, len(stream), size))
         assert out + f.flush() == expected, size
+
+
+# --- one service's two APIs on one host (relay 2.1) -----------------------------------
+
+def _two_on_one_host(a: dict, b: dict) -> str:
+    base = {"class": "marketplace", "host": "api.example.com", "auth": "bearer"}
+    return json.dumps({"schema": "fugal.inference.upstreams/1", "upstreams": [
+        {"provider": "one", **base, "paths": ["/v1/chat/completions"], "wire": "openai", **a},
+        {"provider": "two", **base, "paths": ["/v1beta/models/"], "wire": "gemini", **b}]})
+
+
+def test_one_services_two_apis_may_share_its_host():
+    listed = upstreams.parse(_two_on_one_host({}, {}))
+    assert listed["one"].host == listed["two"].host == "api.example.com"
+
+
+@pytest.mark.parametrize("a,b", [
+    ({}, {"auth": "x-goog-api-key"}),                        # another kind of credential
+    ({}, {"class": "aggregator"}),                           # another business
+    ({}, {"paths": ["/v1beta/models/", "/v1/chat/completions"]}),   # one path, two entries
+    ({"paths": ["/v1beta"]}, {}),                            # a prefix over the other's path
+    ({"paths": ["/v1beta/models"]}, {}),                     # the same root, slash or not
+    ({}, {"host": "api.example.org"}),                       # (control: two hosts)
+])
+def test_two_entries_on_one_host_must_be_one_service_on_disjoint_paths(a, b):
+    text = _two_on_one_host(a, b)
+    if b.get("host") == "api.example.org":
+        assert set(upstreams.parse(text)) == {"one", "two"}
+        return
+    with pytest.raises(upstreams.UpstreamListError, match="two providers"):
+        upstreams.parse(text)
+
+
+@pytest.mark.parametrize("a,b,overlap", [
+    ("/v1/chat/completions", "/v1beta/models/", False),
+    ("/v1", "/v1beta/models/", False),
+    ("/v1", "/v1/chat/completions", True),
+    ("/v1beta/models", "/v1beta/models/", True),
+    ("/v1beta/models/", "/v1beta/models/x", True),
+    ("/api/v1/chat/completions", "/v1/chat/completions", False),
+])
+def test_path_prefixes_overlap_when_one_request_path_is_under_both(a, b, overlap):
+    assert upstreams._prefixes_overlap(a, b) is overlap
+    assert upstreams._prefixes_overlap(b, a) is overlap
+
+
+def test_each_saygm_api_answers_only_on_its_own_paths(make_world):
+    """SayGM's two entries share api.saygm.com; a path of one is never
+    forwarded under the other, so each path keeps its own entry's rules."""
+    w = _all_world(make_world)
+    gemini = b'{"contents":[]}'
+    status, _h, answer = w.call("/v1beta/models/m-test:generateContent",
+                                headers=_headers_for("saygm"), body=gemini)
+    assert (status, _error(answer)) == (403, "path_not_allowed")
+    status, _h, answer = w.call("/v1/chat/completions", headers=_headers_for("saygm_gemini"),
+                                body={"model": "m-test", "messages": []})
+    assert status in (400, 403) and _error(answer) == "path_not_allowed"
+    assert w.upstream.calls == []
+    status, _h, _b = w.call("/v1beta/models/m-test:streamGenerateContent?alt=sse",
+                            headers=_headers_for("saygm_gemini"), body=gemini)
+    assert status == 200 and w.upstream.calls[-1]["body"] == gemini

@@ -210,6 +210,12 @@ def first_state(first_epoch: int, seed_menu: M.MenuState | None,
                      plan_epoch=first_epoch - 1)
 
 
+def bstar_base(first_epoch: int, root_dir: str) -> S.Coverage:
+    """B*'s fixed base: the pinned pilot labels as the epoch before the first v6 epoch (the
+    rows first_state seeds), read and hash-checked from the file; empty with none pinned."""
+    return S.seeded_coverage(first_epoch, load_pilot(root_dir) or {})
+
+
 def load_pilot(root_dir: str) -> dict[tuple[str, str], tuple[int, int]] | None:
     """The pinned pilot labels (constants.PILOT_LABELS_FILE), or None while none is pinned."""
     if not K.PILOT_LABELS_SHA256:
@@ -495,9 +501,15 @@ def caught_up(state: NodeState, reveal, epoch: int) -> NodeState:
 # --- the cutoff ----------------------------------------------------------------------------------
 
 
+def previous_bstar(state: NodeState) -> str:
+    """The B* of the last plan this node scored on (the newest spec of the state; a void
+    epoch has none, so the plan before it counts); "" before the first plan."""
+    return state.specs[-1].bstar if state.specs else ""
+
+
 def plan_inputs(state: NodeState, listing: Mapping[str, M.Listing],
-                ring: Sequence[tuple[str, str]], batch_id: str, batch_count: int
-                ) -> P.PlanInputs:
+                ring: Sequence[tuple[str, str]], batch_id: str, batch_count: int,
+                bstar_base: S.Coverage | None = None) -> P.PlanInputs:
     if state.menu is None:
         raise ValueError("no menu to step: the seed menu (D19) is missing")
     hp, health, outs = EP.menu_window_inputs(state.menu, [v for _e, v in state.votes],
@@ -509,7 +521,9 @@ def plan_inputs(state: NodeState, listing: Mapping[str, M.Listing],
                         coverage=state.carry.coverage, ring=tuple(sorted(ring)),
                         batch_id=batch_id, batch_count=int(batch_count),
                         batch_key=state.batch_key if same else "",
-                        cursor=state.cursor if same else 0)
+                        cursor=state.cursor if same else 0,
+                        bstar_base=S.Coverage() if bstar_base is None else bstar_base,
+                        previous_bstar=previous_bstar(state))
 
 
 def ring_for(state: NodeState, read: P.CutoffRead) -> tuple[tuple[str, str], ...]:
@@ -539,7 +553,7 @@ def heads_for(read: P.CutoffRead, state: NodeState, io: RootIO,
 
 def cutoff(state: NodeState, io: RootIO, epoch: int,
            ring: Sequence[tuple[str, str]] | None = None, *,
-           batch_id: str, batch_count: int) -> P.Built:
+           batch_id: str, batch_count: int, bstar_base: S.Coverage | None = None) -> P.Built:
     """The root, at the cutoff of `epoch` (= E+1, during E): build, publish and commit the
     plan. The state must be after epoch - 1. `ring` None: THE RING (`ring_for`); the
     first v6 plan is given the last v5 epoch's verified hotkeys."""
@@ -550,7 +564,7 @@ def cutoff(state: NodeState, io: RootIO, epoch: int,
     ring = ring_for(state, read) if ring is None else tuple(sorted(ring))
     models = {e.model for e in (state.menu.entries if state.menu else ())} | {
         p.model for p in P.proposals(read)}
-    inp = plan_inputs(state, io.listing(models), ring, batch_id, batch_count)
+    inp = plan_inputs(state, io.listing(models), ring, batch_id, batch_count, bstar_base)
     built = P.build(read, inp, heads_for(read, state, io, ring), io.rows, io.picks)
     io.publish_plan(epoch, built.plan_bytes(), built.release)
     if not io.commit_plan(epoch, P.plan_field(epoch, built.plan_hash())):
@@ -559,7 +573,8 @@ def cutoff(state: NodeState, io: RootIO, epoch: int,
 
 
 def audit(state: NodeState, io: RootIO, epoch: int,
-          ring: Sequence[tuple[str, str]] | None = None, *, batch_count: int) -> list[str]:
+          ring: Sequence[tuple[str, str]] | None = None, *, batch_count: int,
+          bstar_base: S.Coverage | None = None) -> list[str]:
     """A follower, once the root's plan of `epoch` is published: how its own recomputation
     differs ([] when it agrees). Logged: what is enforced is read_plan's."""
     if state.menu is None:
@@ -578,7 +593,8 @@ def audit(state: NodeState, io: RootIO, epoch: int,
         return [f"the plan does not check ({e})"]
     read = io.cutoff_read(epoch)
     ring = ring_for(state, read) if ring is None else tuple(sorted(ring))
-    inp = plan_inputs(state, plan.listing, ring, plan.doc["batch_id"], batch_count)
+    inp = plan_inputs(state, plan.listing, ring, plan.doc["batch_id"], batch_count,
+                      bstar_base)
     _key, cursor = (inp.batch_key, inp.cursor) if inp.batch_key else (
         plan.doc["batch_key"], plan.doc["cursor"])
     return P.verify(plan, read, inp, heads_for(read, state, io, ring), rows, io.picks,

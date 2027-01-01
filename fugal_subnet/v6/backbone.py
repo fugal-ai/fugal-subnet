@@ -43,29 +43,110 @@ TOKENIZER_FILE = "tokenizer.json"
 
 def resolve_dir() -> str:
     """The backbone's local directory: FUGAL_BACKBONE_V6 (config.BACKBONE_MODEL_V6) when set,
-    else the hub snapshot at REVISION (downloaded once, then read from the local cache)."""
+    else the hub snapshot at REVISION (only the pinned files downloaded, once, then read from
+    the local cache), through `loadable_dir`."""
     from fugal_subnet import config
 
     if config.BACKBONE_MODEL_V6:
         return config.BACKBONE_MODEL_V6
-    from huggingface_hub import snapshot_download
-
-    return snapshot_download(MODEL_ID, revision=REVISION)
+    return loadable_dir(_hub_snapshot(local_files_only=False))
 
 
 def cached_dir() -> str | None:
-    """The local hub snapshot at REVISION if it is already on disk, else None (never a
-    download; for tests and tools that must not reach the network)."""
+    """The local hub snapshot at REVISION if it is already on disk (through `loadable_dir`),
+    else None (never a download; for tests and tools that must not reach the network)."""
     from fugal_subnet import config
 
     if config.BACKBONE_MODEL_V6:
         return config.BACKBONE_MODEL_V6
     try:
-        from huggingface_hub import snapshot_download
-
-        return snapshot_download(MODEL_ID, revision=REVISION, local_files_only=True)
+        return loadable_dir(_hub_snapshot(local_files_only=True))
     except Exception:  # noqa: BLE001 - not cached (or no hub library): None
         return None
+
+
+def _hub_snapshot(*, local_files_only: bool) -> str:
+    """The hub snapshot at REVISION, asking only for the pinned files (the repository also
+    holds files the text model never loads)."""
+    from huggingface_hub import snapshot_download
+
+    return snapshot_download(MODEL_ID, revision=REVISION, allow_patterns=sorted(BACKBONE_FILES),
+                             local_files_only=local_files_only)
+
+
+STAGED_DIR = "fugal-pinned"
+
+
+# What backbones.check_backbone refuses when unpinned: a file of these suffixes, but for the
+# one unpinned name it permits.
+_LOADING_SUFFIXES = frozenset({".safetensors", ".bin", ".py", ".json"})
+_ALWAYS_PERMITTED = frozenset({"generation_config.json"})
+
+
+def _unpinned(directory: Path, files) -> list[str]:
+    """The files of `directory` that check_files refuses as unpinned loading files."""
+    return sorted(p.name for p in directory.iterdir()
+                  if p.suffix in _LOADING_SUFFIXES and p.name not in files
+                  and p.name not in _ALWAYS_PERMITTED)
+
+
+def loadable_dir(snapshot, files=None) -> str:
+    """`snapshot` itself when it holds no unpinned loading file, else a directory of its
+    pinned files alone: symlinks to them, beside the snapshot (`<repo folder>/fugal-pinned/
+    <snapshot name>`). A snapshot made by an earlier download of the whole repository keeps
+    the files that download brought (a download with allow_patterns adds files, it removes
+    none); this loads it as it is, with nothing deleted. The hashes are checked when the
+    files load (load_model, load_tokenizer), not here."""
+    files = BACKBONE_FILES if files is None else files
+    snap = Path(snapshot)
+    extra = _unpinned(snap, files)
+    if not extra:
+        return str(snap)
+    out = snap.parent.parent / STAGED_DIR / snap.name
+    want = {}
+    for name in sorted(files):
+        try:
+            want[name] = (snap / name).resolve(strict=True)
+        except OSError:
+            raise ValueError(f"the backbone snapshot has no {name}") from None
+    if _staged_ok(out, want):
+        return str(out)
+    import os
+    import shutil
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.parent / f".{out.name}.{os.getpid()}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    for name, target in want.items():
+        os.symlink(target, tmp / name)
+    if out.exists() or out.is_symlink():
+        shutil.rmtree(out, ignore_errors=True)
+    try:
+        os.rename(tmp, out)
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if not _staged_ok(out, want):   # another process staged it at the same moment
+            raise
+    import logging
+
+    logging.getLogger(__name__).info(
+        "v6 backbone: the snapshot also holds %s; loading its pinned files from %s",
+        ", ".join(extra), out)
+    return str(out)
+
+
+def _staged_ok(out: Path, want) -> bool:
+    try:
+        names = {p.name for p in out.iterdir()}
+    except OSError:
+        return False
+    if names != set(want):
+        return False
+    try:
+        return all((out / n).resolve(strict=True) == t for n, t in want.items())
+    except OSError:
+        return False
 
 
 def check_files(directory, files=None) -> None:

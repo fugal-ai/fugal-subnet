@@ -52,8 +52,10 @@ BSTAR_MIN_LABELS labels there; ties to the cheaper (the lower mean cost of its l
 the entry id. Recomputed every epoch, no switch margin. DAY 1: the window is seeded at
 activation with the pilot's labels (every pilot entry on the same questions: coverage-grade
 data), read from a file whose sha256 is pinned in constants (PILOT_LABELS_SHA256), as the
-epoch before the first v6 epoch; so B* exists at the first v6 epoch and slides out of the
-window like any other epoch.
+epoch before the first v6 epoch; so B* exists at the first v6 epoch. From 0.17.4 the pilot's
+labels stay in B*'s count as a fixed base, read from the pinned file on every plan (they do
+not slide out of the window); the live coverage labels keep the trailing window. When no
+entry qualifies, the previous plan's B* stays while it is on the menu (else there is no B*).
 
 STATE. `SeatState` (holder, since, history, pair evidence, pay buffers) and `Coverage` (the
 window's per-epoch, per-entry label sums) are integers and strings with one canonical JSON
@@ -329,16 +331,22 @@ def add_coverage(cov: Coverage, epoch: int, labels: Mapping[tuple[str, str], tup
     return out
 
 
-def bstar(cov: Coverage, menu_ids: Iterable[str], epoch: int) -> str:
+def bstar(cov: Coverage, menu_ids: Iterable[str], epoch: int, *,
+          base: Coverage | None = None, previous: str = "") -> str:
     """B* for the exam after `epoch`: over the window's epochs (epoch - BSTAR_WINDOW_EPOCHS,
-    epoch], the entry of `menu_ids` with the best mean u among those with at least
-    BSTAR_MIN_LABELS labels; ties to the lower mean cost, then the id. "" when none
-    qualifies."""
+    epoch] plus the fixed `base` (the pilot's labels, seeded_coverage: they never leave the
+    window; a row of `cov` at one of the base's epochs is the same label and is not counted
+    twice), the entry of `menu_ids` with the best mean u among those with at least
+    BSTAR_MIN_LABELS labels; ties to the lower mean cost, then the id. When none qualifies,
+    `previous` (the B* of the last plan's spec) if it is still in `menu_ids`, else ""."""
     lo = int(epoch) - K.BSTAR_WINDOW_EPOCHS + 1
     ids = set(menu_ids)
+    base_rows = () if base is None else base.rows
+    base_epochs = {r[0] for r in base_rows}
     acc: dict[str, list[int]] = {}
-    for e, x, n, u, c in cov.rows:
-        if lo <= e <= epoch and x in ids:
+    rows = [r for r in cov.rows if lo <= r[0] <= epoch and r[0] not in base_epochs]
+    for _e, x, n, u, c in sorted(rows + list(base_rows)):
+        if x in ids:
             s = acc.setdefault(x, [0, 0, 0])
             s[0] += n
             s[1] += u
@@ -351,7 +359,9 @@ def bstar(cov: Coverage, menu_ids: Iterable[str], epoch: int) -> str:
         key = (Fraction(u, n), -Fraction(c, n))
         if best is None or key > best[0]:
             best = (key, x)
-    return "" if best is None else best[1]
+    if best is not None:
+        return best[1]
+    return str(previous) if previous and str(previous) in ids else ""
 
 
 def parse_pilot_labels(raw: bytes, *, sha256: str | None = None

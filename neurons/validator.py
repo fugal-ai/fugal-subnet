@@ -1626,7 +1626,9 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
     # wait below needs to ask again, and when (`_inference_step`).
     inference_retry = None
     # Protocol v6, the root: the epoch whose next plan is still to be built at its cutoff.
-    v6_plan_due = None
+    # Set at startup too, so a root restarted after scoring an epoch still builds the next
+    # epoch's plan (wiring.ValidatorV6.plan_due_at_start).
+    v6_plan_due = _v6_plan_due_at_start(v6_runner, subtensor)
     while True:
         try:
             epoch_failed = False
@@ -1700,9 +1702,13 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                     break
                 time.sleep(60)
                 continue
-            # The root, in the last epoch before v6: the first v6 plan at its cutoff.
+            # The root, in the last epoch before v6: the first v6 plan at its cutoff, built
+            # in this epoch after its weights (below), before the steps that wait for the
+            # next boundary. Should this epoch fail first, the wait builds it instead.
             v6_first_plan = (v6_runner is not None and v6_runner.is_root
                              and v6_runner.active(epoch_index + 1))
+            if v6_first_plan:
+                v6_plan_due = epoch_index
 
             # Everything from the boundary block, so every peer and every retry
             # of this epoch derives the same nonce and scores it under the same
@@ -2715,6 +2721,13 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                 _took, inference_retry = _inference_step(
                     subtensor, wallet, netuid, boundary_block, metagraph, live, epoch_index,
                     blocks_per_epoch, schedule=schedule_tracker, settle=True)
+            # --- PROTOCOL v6, THE ROOT IN THE LAST EPOCH BEFORE IT: THE FIRST v6 PLAN ---
+            # At its cutoff, its ring this epoch's verified (hotkey, coldkey); here, before
+            # the next exam spec below waits for the next boundary (a plan not committed by
+            # the boundary leaves the first v6 epoch void).
+            if v6_first_plan:
+                v6_first_plan, v6_plan_due = False, None
+                _v6_first_plan(v6_runner, epoch_index + 1, metagraph, verified_proofs)
             # --- v5 (v0.12.0): THE NEXT EXAM SPEC ON THE NEXT EPOCH'S MENU ---
             # Root and followers alike: MenuState(k + 1) read at its boundary,
             # its join delta applied (v5_epoch.spec_menu_epoch).
@@ -2810,10 +2823,6 @@ def main(network, netuid, coldkey, hotkey, wallet_path, once, log_level, live, c
                        v2_window=v2_window, published=pub_holder)
             if protocol_version >= 5 and v5_commit is not None:
                 v5_commit()
-            if v6_first_plan:
-                # the ring of the first v6 plan: this epoch's verified (hotkey, coldkey)
-                v6_runner.cutoff(epoch_index + 1, sorted(
-                    (metagraph.hotkeys[u], metagraph.coldkeys[u]) for u in verified_proofs))
 
             # --- PUBLISH HEADS ---
             # Last, after the weights, the reveal and the saved state: the due
@@ -4476,6 +4485,33 @@ def _v6_setup(*, subtensor, wallet, netuid, dendrite, role, root_hotkey, uploade
         burn_uid=lambda block, mg: resolve_burn_uid(subtensor, netuid, block, mg, live),
         repo_dir=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         batch_dir=_c.BATCH_DIR_V6)
+
+
+def _v6_plan_due_at_start(v6_runner, subtensor):
+    """The epoch loop's `v6_plan_due` at startup (wiring.ValidatorV6.plan_due_at_start):
+    None off the root, before v6, or when the chain cannot be read (logged)."""
+    if v6_runner is None or not v6_runner.is_root:
+        return None
+    try:
+        due = v6_runner.plan_due_at_start(int(subtensor.get_current_block()))
+    except Exception:  # noqa: BLE001 - logged; the next plan then waits for an epoch scored
+        logger.exception("v6: could not tell at startup whether the next plan is due")
+        return None
+    if due is not None:
+        logger.info("v6: the plan of %d is due at its cutoff (block %d)", due + 1,
+                    v6_runner.cutoff_block_of(due + 1))
+    return due
+
+
+def _v6_first_plan(v6_runner, epoch: int, metagraph, verified_proofs) -> None:
+    """The root, in the last epoch before v6: the first v6 plan (epoch `epoch`) at its
+    cutoff, its ring the epoch's verified (hotkey, coldkey). Never raises (logged: the
+    epoch's remaining steps still run)."""
+    try:
+        v6_runner.cutoff(int(epoch), sorted(
+            (metagraph.hotkeys[u], metagraph.coldkeys[u]) for u in verified_proofs))
+    except Exception:  # noqa: BLE001 - logged; the first v6 epoch is void without a plan
+        logger.exception("v6: the first plan (%d) failed", int(epoch))
 
 
 def _v6_bucket(role, *, on_finney: bool) -> str:

@@ -424,6 +424,13 @@ class ValidatorV6:
     _plan_field: str = ""
     pending: tuple = ((), ())
     last_result: object = None
+    _bstar_base: object = None                       # seat.Coverage, read once
+
+    def bstar_base(self):
+        """B*'s fixed base: the pinned pilot labels (node.bstar_base), read once."""
+        if self._bstar_base is None:
+            self._bstar_base = N.bstar_base(self.first_epoch, self.repo_dir)
+        return self._bstar_base
 
     @property
     def first_epoch(self) -> int:
@@ -795,7 +802,8 @@ class ValidatorV6:
             read = self.cutoff_read(epoch_index)
             self.observe_copies(read)
             self.fetch_heads(read)
-            diffs = N.audit(state, self, int(epoch_index), batch_count=table.manifest.count)
+            diffs = N.audit(state, self, int(epoch_index), batch_count=table.manifest.count,
+                            bstar_base=self.bstar_base())
         except Exception as e:  # noqa: BLE001 - an audit failure is logged, never fatal
             diffs = [f"the audit could not run ({type(e).__name__}: {e})"]
         path = self.state_path + ".audit.jsonl"
@@ -917,6 +925,34 @@ class ValidatorV6:
         """Whether the cutoff of the plan after `epoch_index` has been reached."""
         return int(block) >= P.cutoff_block(int(epoch_index) + 1, self.blocks_per_epoch)
 
+    def cutoff_block_of(self, epoch: int) -> int:
+        return P.cutoff_block(int(epoch), self.blocks_per_epoch)
+
+    def plan_committed(self, epoch: int) -> bool:
+        """Whether the root's commitment already names a plan for `epoch`: the field this
+        process committed, else the chain's commitment now."""
+        if P.parse_plan_field(self._plan_field, int(epoch)) is not None:
+            return True
+        fields = self._fields_at(int(self.subtensor.get_current_block()))
+        return root_plan_field(fields, self.root_hotkey, int(epoch)) is not None
+
+    def plan_due_at_start(self, block: int) -> int | None:
+        """The root, starting at `block`: the epoch whose next plan is still to be built (the
+        value the epoch loop holds as `v6_plan_due`), or None. The next epoch is a v6 epoch,
+        its boundary is still ahead by more than the commit slack, and no plan for it is
+        committed: a root restarted after scoring an epoch still builds the next plan."""
+        if not self.is_root:
+            return None
+        epoch = int(block) // self.blocks_per_epoch
+        nxt = epoch + 1
+        if not self.active(nxt):
+            return None
+        if int(block) >= nxt * self.blocks_per_epoch - P.commit_blocks(self.blocks_per_epoch):
+            return None
+        if self.plan_committed(nxt):
+            return None
+        return epoch
+
     def next_plan(self, epoch_index: int, *, copy_state=None):
         """The root, after scoring `epoch_index`: the plan of epoch_index + 1 at its cutoff,
         its ring THE RING of the saved state (node.ring_for). Nothing on a follower. A plan
@@ -939,6 +975,9 @@ class ValidatorV6:
         if self.batch is None:
             logger.error("v6: the root has no batch (FUGAL_V6_BATCH_DIR): no plan for %d", epoch)
             return None
+        if P.parse_plan_field(self._plan_field, int(epoch)) is not None:
+            logger.info("v6: the plan of %d is already committed", epoch)
+            return None
         self.copy_state = copy_state if copy_state is not None else self.copy_state
         block = P.cutoff_block(epoch, self.blocks_per_epoch)
         while int(self.subtensor.get_current_block()) < block:
@@ -951,7 +990,7 @@ class ValidatorV6:
         self.fetch_heads(read)
         state = self._state()
         built = N.cutoff(state, self, int(epoch), ring, batch_id=self.batch.batch_id,
-                         batch_count=self.batch.count)
+                         batch_count=self.batch.count, bstar_base=self.bstar_base())
         late = int(self.subtensor.get_current_block()) >= int(epoch) * self.blocks_per_epoch
         logger.info("v6: plan of %d %s (%s): %d exam questions, B* %s", epoch,
                     "committed LATE (the epoch is void)" if late else "committed",
